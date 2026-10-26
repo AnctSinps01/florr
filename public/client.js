@@ -435,8 +435,6 @@ function event(e) {
   if (e.type === "hit") {
     effects.hit(e, performance.now());
     if (prefs.damage && e.kind !== "petal") addDamageNumber(e);
-    if (e.kind !== "petal" && e.cause !== "poison")
-      burst(e.x, e.y, e.kind === "player" ? "#f3ac85" : "#fff4ca", 4);
     if (e.kind === "player" && e.cause !== "poison") sound("hit");
   }
   if (e.type === "kill") {
@@ -1897,8 +1895,8 @@ function frame(now) {
     ctx.font = '700 ' + (fontSize * scale) + 'px "Segoe UI",sans-serif';
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.strokeStyle = "#445d3b99";
-    ctx.lineWidth = 3 * scale;
+    ctx.strokeStyle = "#000000";
+    ctx.lineWidth = 2.5 * scale;
     ctx.strokeText(f.text, x, y);
     ctx.fillStyle = f.color;
     ctx.fillText(f.text, x, y);
