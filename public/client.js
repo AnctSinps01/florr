@@ -9,6 +9,7 @@ import {
   petalStats,
 } from "/shared/catalog.js";
 import { projectPetalOutside } from "/shared/petal-physics.js";
+import { FLOWER_RADIUS } from "/shared/balance.js";
 import { CanvasUI } from "/canvas-ui.js";
 import { SnapshotBuffer } from "/snapshot-buffer.js";
 import { GameEffects, drawDropCard } from "/game-effects.js";
@@ -34,6 +35,9 @@ const storage = {
     } catch {}
   },
 };
+let inventoryExpanded = storage.get("florr-inventory-expanded") === "true";
+let profileRevision = 0, moveSequence = 0;
+const pendingMoves = new Map();
 let prefs = { sound: true, mouse: false, damage: true, motion: false };
 try {
   Object.assign(prefs, JSON.parse(storage.get("florr-settings") || "{}"));
@@ -191,6 +195,50 @@ function send(data) {
   }
   return false;
 }
+function finishMove(requestId, ok) {
+  const pending = pendingMoves.get(requestId);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingMoves.delete(requestId);
+  pending.resolve(ok);
+}
+function cancelMoves() {
+  for (const id of pendingMoves.keys()) finishMove(id, false);
+}
+function moveEquipment(from, to) {
+  if (pendingMoves.size || craftMode || !snapshot?.players.find(p => p.id === myId)?.alive)
+    return Promise.resolve(false);
+  const requestId = "move-" + Date.now() + "-" + (++moveSequence);
+  return new Promise(resolve => {
+    const timer = setTimeout(() => finishMove(requestId, false), 8000);
+    pendingMoves.set(requestId, { resolve, timer });
+    if (!send({ type: "movePetal", from, to, requestId })) finishMove(requestId, false);
+  });
+}
+function toggleInventoryLayout() {
+  inventoryExpanded = !inventoryExpanded;
+  storage.set("florr-inventory-expanded", String(inventoryExpanded));
+  renderInventory();
+}
+function closeCraft() {
+  visible("craftWindow", false);
+  visible("craftPanel", false);
+  craftMode = false;
+}
+function togglePanel(name) {
+  const ids = { inventory: "inventoryPanel", craft: "craftWindow", settings: "settingsModal" };
+  const id = ids[name];
+  if (!id) return;
+  const same = !$(id).classList.contains("hidden");
+  ui?.cancel();
+  for (const panel of Object.values(ids)) visible(panel, false);
+  craftMode = !same && name === "craft";
+  visible("craftPanel", craftMode);
+  $("bagTab").classList.toggle("active", !craftMode);
+  $("craftTab").classList.toggle("active", craftMode);
+  if (!same) visible(id, true);
+  renderCraft();
+}
 function status(text) {
   $("connectionText").textContent = text;
   visible("connection", true);
@@ -244,6 +292,7 @@ function connect() {
     if (socket !== ws) return;
     clearTimeout(connectTimer);
     socket = null;
+    cancelMoves();
     ui?.cancel();
     keys.clear();
     pointer.attack = pointer.defend = false;
@@ -272,6 +321,7 @@ function connect() {
 function handle(m) {
   switch (m.type) {
     case "welcome":
+      cancelMoves();
       clearTimeout(connectTimer);
       myId = m.id;
       world = m.world || WORLD;
@@ -287,6 +337,7 @@ function handle(m) {
       ui?.cancel();
       if (m.token) storage.set("florr-token", m.token);
       profile = m.profile;
+      profileRevision++;
       joined = true;
       retryCount = 0;
       visible("connection", false);
@@ -323,8 +374,17 @@ function handle(m) {
         }
       }
       break;
+    case "moveResult":
+      if (m.ok && m.profile) {
+        profile = m.profile;
+        profileRevision++;
+        renderProfile();
+      }
+      finishMove(m.requestId, !!m.ok);
+      break;
     case "profile":
       profile = m.profile;
+      profileRevision++;
       craftPending = false;
       renderProfile();
       break;
@@ -335,6 +395,7 @@ function handle(m) {
       latency = Math.max(0, Date.now() - m.at);
       break;
     case "error":
+      if (m.requestId) finishMove(m.requestId, false);
       craftPending = false;
       toast(m.message || "操作暂时无法完成");
       if (!joined) {
@@ -367,7 +428,10 @@ function burst(x, y, color, n = 12) {
   if (particles.length > 450) particles.splice(0, particles.length - 450);
 }
 function event(e) {
-  if (e.type === "dropSpawn") effects.dropSpawn(e, performance.now());
+  if (e.type === "dropSpawn") {
+    effects.dropSpawn(e, performance.now());
+    burst(e.fromX ?? e.x, e.fromY ?? e.y, RARITIES[e.rarity]?.color || RARITIES[0].color, 16);
+  }
   if (e.type === "hit") {
     effects.hit(e, performance.now());
     if (prefs.damage && e.kind !== "petal") addDamageNumber(e);
@@ -377,12 +441,10 @@ function event(e) {
   }
   if (e.type === "kill") {
     queueMobDeath(e);
-    burst(e.x, e.y, RARITIES[e.rarity]?.color || "#d8e6ad", 20);
   }
   if (e.type === "pickup") {
     effects.removeDrop(e.dropId);
     const type = e.petal;
-    burst(e.x, e.y, PETALS[type]?.color || "#fff4cf", 12);
     recent.unshift({ type, rarity: e.rarity, time: Date.now() });
     recent.splice(5);
     renderDrops();
@@ -655,11 +717,10 @@ $("reconnectBtn").onclick = () => {
   clearTimeout(retryTimer);
   connect();
 };
-$("inventoryBtn").onclick = () => toggle("inventoryPanel");
+$("inventoryBtn").onclick = () => togglePanel("inventory");
 $("closeInventory").onclick = () => visible("inventoryPanel", false);
-$("helpBtn").onclick = () => toggle("helpPanel");
-$("closeHelp").onclick = () => visible("helpPanel", false);
-$("settingsBtn").onclick = () => toggle("settingsModal");
+$("closeCraft").onclick = closeCraft;
+$("settingsBtn").onclick = () => togglePanel("settings");
 $("closeSettings").onclick = () => visible("settingsModal", false);
 $("settingsModal").onclick = (e) => {
   if (e.target === $("settingsModal")) visible("settingsModal", false);
@@ -692,26 +753,13 @@ $("fullscreenBtn").onclick = async () => {
     toast("当前浏览器暂不支持全屏");
   }
 };
-$("bagTab").onclick = () => {
-  craftMode = false;
-  $("bagTab").classList.add("active");
-  $("craftTab").classList.remove("active");
-  visible("craftPanel", false);
-  $("inventoryHint").textContent = "选择花瓣，再点击底部槽位装备";
-};
-$("craftTab").onclick = () => {
-  craftMode = true;
-  $("craftTab").classList.add("active");
-  $("bagTab").classList.remove("active");
-  visible("craftPanel", true);
-  $("inventoryHint").textContent = "未装备数量达到 5 枚即可合成";
-  renderCraft();
-};
+$("bagTab").onclick = () => togglePanel("inventory");
+$("craftTab").onclick = () => togglePanel("craft");
 function shiftCraft() {
   return keys.has("ShiftLeft") || keys.has("ShiftRight");
 }
 function requestCraft(all = false) {
-  if (craftPending || !selected || CRAFT_CHANCE[selected.rarity] === undefined ||
+  if (!craftMode || craftPending || !selected || CRAFT_CHANCE[selected.rarity] === undefined ||
       freeCount(selected.type, selected.rarity) < 5) return;
   craftPending = send({ type: "craft", petal: selected.type,
     rarity: selected.rarity, all: all || shiftCraft() });
@@ -755,7 +803,7 @@ window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !e.isComposing) closeChat();
     return;
   }
-  if (!joined) return;
+  if (!joined || e.ctrlKey || e.metaKey || e.altKey) return;
   if (
     [" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab"].includes(
       e.key,
@@ -774,12 +822,13 @@ window.addEventListener("keydown", (e) => {
       snapshot?.players.find((p) => p.id === myId)?.alive
     ) {
       ui?.cancel();
-      send({ type: "swap", slot });
+      if (!pendingMoves.size && send({ type: "swap", slot })) ui?.animateSwap?.(slot);
     }
     return;
   }
-  if (e.code === "KeyB") toggle("inventoryPanel");
-  if (e.code === "KeyH") toggle("helpPanel");
+  if (e.code === "KeyB") togglePanel("inventory");
+  if (e.code === "KeyC") togglePanel("craft");
+  if (e.code === "KeyO") togglePanel("settings");
   if (e.code === "KeyM") {
     prefs.mouse = !prefs.mouse;
     savePrefs();
@@ -790,8 +839,8 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.code === "Escape") {
     visible("inventoryPanel", false);
+    closeCraft();
     visible("settingsModal", false);
-    visible("helpPanel", false);
   }
 });
 window.addEventListener("keyup", (e) => {
@@ -1076,11 +1125,11 @@ function drawPetal(c, type = "basic", rarity = 0, t = 0) {
 function flower(c, p, t, self = false) {
   c.save();
   c.translate(p.x, p.y);
-  const radius = 24;
-  ellipse(c, 2, 9, 27, 17, "#325b3320", null);
+  const radius = FLOWER_RADIUS, bodyScale = radius / 24;
+  ellipse(c, 2 * bodyScale, 9 * bodyScale, 27 * bodyScale, 17 * bodyScale, "#325b3320", null);
   if (p.invulnerable) {
     c.beginPath();
-    c.arc(0, 0, 37 + Math.sin(t * 4) * 2, 0, TAU);
+    c.arc(0, 0, radius + 13 + Math.sin(t * 4) * 2, 0, TAU);
     c.strokeStyle = "#fff7cb99";
     c.lineWidth = 3;
     c.stroke();
@@ -1108,7 +1157,9 @@ function flower(c, p, t, self = false) {
     );
     c.restore();
   }
-  ellipse(c, 0, 0, radius, radius, "#f6d75f", "#8c8b46", 2.8);
+  c.save();
+  c.scale(bodyScale, bodyScale);
+  ellipse(c, 0, 0, 24, 24, "#f6d75f", "#8c8b46", 2.8);
   ellipse(c, -8, -7, 8, 4, "#ffe995", null);
   c.save();
   const a = p.angle || 0,
@@ -1124,16 +1175,17 @@ function flower(c, p, t, self = false) {
   ellipse(c, -13, 4, 3, 1.7, "#eab36c88", null);
   ellipse(c, 13, 4, 3, 1.7, "#eab36c88", null);
   c.restore();
+  c.restore();
   if (p.name) {
     c.font = '600 11px "Microsoft YaHei", sans-serif';
     c.textAlign = "center";
     c.fillStyle = "#2f503b";
-    c.fillText(p.name, 0, -47);
+    c.fillText(p.name, 0, -radius - 23);
     if (!self) {
       c.fillStyle = "#49654540";
-      c.fillRect(-22, 36, 44, 4);
+      c.fillRect(-radius + 2, radius + 12, (radius - 2) * 2, 4);
       c.fillStyle = "#d2e3a0";
-      c.fillRect(-22, 36, 44 * clamp(p.hp / p.maxHp, 0, 1), 4);
+      c.fillRect(-radius + 2, radius + 12, (radius - 2) * 2 * clamp(p.hp / p.maxHp, 0, 1), 4);
     }
   }
   c.restore();
@@ -1245,16 +1297,10 @@ function mob(c, m, t, death = null) {
         }
         c.restore();
         ellipse(c, -20, 0, 10, 11, "#d8b44a", dark, 2);
-        ellipse(c, -23, -4, 2, 2, dark, null);
-        line(
-          c,
-          [
-            [-24, -8],
-            [-29, -16],
-          ],
-          dark,
-          1.5,
-        );
+        for (const side of [-1, 1]) {
+          ellipse(c, -23, side * 4, 2, 2, dark, null);
+          line(c, [[-24, side * 8], [-29, side * 16]], dark, 1.5);
+        }
         line(
           c,
           [
@@ -1889,6 +1935,8 @@ ui = new CanvasUI({
       !snapshot.players.find((p) => p.id === myId).alive,
     connected: socket?.readyState === WebSocket.OPEN,
     recent,
+    inventoryExpanded,
+    profileRevision,
     latency,
     touch,
     coarse:
@@ -1898,18 +1946,16 @@ ui = new CanvasUI({
   actions: {
     click: (id) => $(id)?.click(),
     craft: requestCraft,
+    togglePanel,
+    toggleInventoryLayout,
     select: (petal) => {
       selected = { ...petal };
       renderInventory();
       renderCraft();
     },
     freeCount,
-    move: (from, to) => {
-      if (craftMode || !snapshot?.players.find((p) => p.id === myId)?.alive)
-        return false;
-      return send({ type: "movePetal", from, to });
-    },
-    openInventory: () => visible("inventoryPanel", true),
+    move: moveEquipment,
+    openInventory: () => { if ($("inventoryPanel").classList.contains("hidden") || craftMode) togglePanel("inventory"); },
     openChat,
     closeChat,
     setting: (key) => {

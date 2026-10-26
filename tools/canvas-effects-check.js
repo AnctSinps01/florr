@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { RARITIES } from "../shared/catalog.js";
 import { FLASH_OPACITY } from "../public/game-effects.js";
+import { DROP_FLIGHT_SECONDS } from "../shared/simulation.js";
 import {
   artifacts,
   nextFrame,
@@ -9,7 +10,7 @@ import {
   maybeClose,
 } from "./canvas-test-utils.js";
 
-function mixMatches(before, flashed, tolerance = 8) {
+function mixMatches(before, flashed, opacity = FLASH_OPACITY, tolerance = 8) {
   if (!Array.isArray(before) || !Array.isArray(flashed))
     return { matches: 0, changed: 0 };
   const count = Math.min(before.length, flashed.length);
@@ -26,7 +27,7 @@ function mixMatches(before, flashed, tolerance = 8) {
       continue;
     changed++;
     const expected = base.map((value) =>
-      Math.round(value * (1 - FLASH_OPACITY) + 255 * FLASH_OPACITY),
+      Math.round(value * (1 - opacity) + 255 * opacity),
     );
     if (
       Math.max(
@@ -55,18 +56,12 @@ function restoredPixels(before, after, tolerance = 12) {
   return same / Math.max(1, count / 3);
 }
 
-function bestMix(frames, identity, pixels, baseline) {
+function bestSameFrameMix(draws, model) {
   let best = { matches: 0, changed: 0 };
-  for (let i = 0; i < frames.length; i++) {
-    if (!frames[i].effects.flashes.includes(JSON.stringify(identity))) continue;
-    const current = pixels(frames[i]);
-    const before = i > 0 ? (pixels(frames[i - 1]) ?? baseline) : baseline;
-    const score = mixMatches(before, current);
-    if (
-      score.matches > best.matches ||
-      (score.matches === best.matches && score.changed > best.changed)
-    )
-      best = score;
+  for (const draw of draws) {
+    if ((model === "petal" ? draw.width !== draw.height : draw.width === draw.height) || draw.opacity < FLASH_OPACITY * 0.8) continue;
+    const score = mixMatches(draw.before, draw.after, draw.opacity);
+    if (score.matches > best.matches) best = score;
   }
   return best;
 }
@@ -129,14 +124,14 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
       const original = proto.fillRect;
       proto.fillRect = function (x, y, width, height) {
         const probe = window.__flashPixelProbe;
-        const isWhiteMask = this.globalCompositeOperation === "source-atop" && String(this.fillStyle).toLowerCase() === "#fff" && this.globalAlpha > 0 && this.globalAlpha <= 0.4;
+        const isWhiteMask = this.globalCompositeOperation === "source-atop" && String(this.fillStyle).toLowerCase() === "#ffffff" && this.globalAlpha > 0 && this.globalAlpha <= 0.4;
         if (!probe?.active || !isWhiteMask || width !== this.canvas.width || height !== this.canvas.height)
           return original.call(this, x, y, width, height);
         const before = this.getImageData(0, 0, this.canvas.width, this.canvas.height).data;
         const result = original.call(this, x, y, width, height);
         const after = this.getImageData(0, 0, this.canvas.width, this.canvas.height).data;
-        const toRgb = (data) => { const rgb = []; for (let i = 0; i < data.length; i += 4) rgb.push(data[i], data[i + 1], data[i + 2]); return rgb; };
-        probe.draws.push({ before: toRgb(before), after: toRgb(after), width: this.canvas.width, height: this.canvas.height, opacity: this.globalAlpha });
+        const opaqueRgb = (data) => { const rgb = []; for (let i = 0; i < data.length; i += 4) if (before[i + 3] === 255 && after[i + 3] === 255) rgb.push(data[i], data[i + 1], data[i + 2]); return rgb; };
+        probe.draws.push({ before: opaqueRgb(before), after: opaqueRgb(after), width: this.canvas.width, height: this.canvas.height, opacity: this.globalAlpha });
         return result;
       };
       proto.__florrFlashProbeInstalled = true;
@@ -227,12 +222,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   const mobFrames = await page.evaluate(
     () => window.__canvasEffectsProbe.frames,
   );
-  const mobMix = bestMix(
-    mobFrames,
-    ["mob", target.id],
-    (frame) => frame.targetPixels,
-    mobBaseline,
-  );
+  const mobMix = bestSameFrameMix(await page.evaluate(() => window.__flashPixelProbe.draws), "mob");
   assert.ok(
     mobMix.changed > 20 &&
       mobMix.matches >= Math.max(8, Math.floor(mobMix.changed * 0.05)),
@@ -292,12 +282,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   const petalFrames = await page.evaluate(
     () => window.__canvasEffectsProbe.frames,
   );
-  const petalMix = bestMix(
-    petalFrames,
-    ["petal", p.id, 0],
-    (frame) => frame.petals[0]?.pixels,
-    petalBaseline,
-  );
+  const petalMix = bestSameFrameMix(await page.evaluate(() => window.__flashPixelProbe.draws), "petal");
   assert.ok(
     petalMix.changed > 8 &&
       petalMix.matches >= Math.max(4, Math.floor(petalMix.changed * 0.05)),
@@ -338,7 +323,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   );
   assert.equal(drops.length, 1);
   const drop = drops[0];
-  assert.equal(Number((drop.availableAt - drop.born).toFixed(2)), 0.26);
+  assert.equal(Number((drop.availableAt - drop.born).toFixed(2)), DROP_FLIGHT_SECONDS);
   assert.ok(Math.hypot(drop.x - drop.fromX, drop.y - drop.fromY) >= 18);
   await page.waitForFunction(
     (id) =>
@@ -418,7 +403,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
     "real animation rotates over multiple frames",
   );
   pass(
-    "真实kill掉落在0.26秒内散落旋转；落地后位置/角度/缩放完全静止且Canvas方卡底色准确",
+    "真实kill掉落按配置时长散落旋转；落地后位置/角度/缩放完全静止且Canvas方卡底色准确",
   );
 
   // A new kill within pickup radius may only credit inventory AFTER its flight.
@@ -436,7 +421,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   assert.ok(closeDrop);
   await page.waitForTimeout(100);
   assert.ok(
-    app.world.time - killTime < 0.26,
+    app.world.time - killTime < DROP_FLIGHT_SECONDS,
     "sample still inside real flight period",
   );
   assert.ok(
@@ -457,7 +442,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   assert.equal(p.profile.inventory[key], (previous[key] || 0) + 1);
   assert.ok(app.world.time >= closeDrop.availableAt);
   pass(
-    "拾取半径内真实掉落在0.26秒动画完成前不入库存，完成后自动拾取且effects清理",
+    "拾取半径内真实掉落在配置动画完成前不入库存，完成后自动拾取且effects清理",
   );
   await page.evaluate(() => {
     window.__canvasEffectsProbe.active = false;
@@ -469,6 +454,6 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
     petalWhiteMax: Math.max(...petalFrames.map((f) => f.petals[0]?.white || 0)),
     scatterFrames: poses.filter((p) => p.active).length,
     dropRGB: sampled,
-    dropDuration: 0.26,
+    dropDuration: DROP_FLIGHT_SECONDS,
   };
 }

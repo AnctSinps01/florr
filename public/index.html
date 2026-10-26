@@ -93,8 +93,6 @@
           class="glass rail-btn"
         >
           ▦ <span>花瓣背包</span><kbd>B</kbd></button
-        ><button id="helpBtn" class="glass rail-btn">
-          ? <span>冒险指南</span><kbd>H</kbd></button
         ><button id="mouseBtn" class="glass rail-btn">
           ⌖ <span id="mouseLabel">鼠标跟随 · 关</span><kbd>M</kbd>
         </button>
@@ -117,6 +115,9 @@
         <div class="inventory-list" role="region" aria-label="花瓣列表">
           <div id="inventoryGrid" class="inventory-grid"></div>
         </div>
+      </aside>
+      <aside id="craftWindow" class="panel craft-window glass hidden" aria-label="合成">
+        <button id="closeCraft" class="icon-close" aria-label="关闭合成">×</button>
         <div id="craftPanel" class="craft-panel hidden">
           <div id="craftPreview">选择一种花瓣，开始合成</div>
           <p id="craftInfo" class="muted">
@@ -152,20 +153,6 @@
           </div>
         </section>
       </aside>
-      <section id="helpPanel" class="help-card glass">
-        <button id="closeHelp" class="icon-close" aria-label="关闭帮助">
-          ×
-        </button>
-        <h3>你好，小小冒险家</h3>
-        <p><kbd>WASD</kbd> / 方向键移动 · <kbd>M</kbd> 鼠标跟随</p>
-        <p><kbd>Space</kbd> / 左键进攻 · <kbd>Shift</kbd> / 右键防御</p>
-        <p><kbd>B</kbd> 背包与合成 · <kbd>Enter</kbd> 聊天</p>
-        <p><kbd>1–9 / 0</kbd> 交换对应主、副槽（0 对应第十槽）</p>
-        <p>装备背包、主槽、副槽间拖拽；靠近槽位吸附，远离松开回包。</p>
-        <small
-          >合成模式禁止拖拽。靠近掉落即可拾取；安全圈内可以稍作休息。</small
-        >
-      </section>
       <div class="equipment-wrap">
         <div id="stanceLabel" class="stance-label">自在盛开 · NEUTRAL</div>
         <div id="equipment" class="equipment glass"></div>

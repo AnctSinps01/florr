@@ -3,6 +3,7 @@ import test from "node:test";
 import { GameWorld } from "../server/world.js";
 import { freshProfile, validateProfile } from "../server/store.js";
 import { WORLD } from "../shared/catalog.js";
+import { FLOWER_RADIUS } from "../shared/balance.js";
 
 function fixture(profile = freshProfile("测试花")) {
   const events = [],
@@ -67,9 +68,9 @@ test("invalid input does not poison movement, expired input stops, world edges c
   }
   world.input(player, { x: 1, y: 0, stance: "teleport" });
   assert.equal(player.stance, "neutral");
-  player.x = WORLD.width - 31;
+  player.x = WORLD.width - FLOWER_RADIUS - 1;
   world.update(0.1);
-  assert.equal(player.x, WORLD.width - 30);
+  assert.equal(player.x, WORLD.width - FLOWER_RADIUS);
   advance(world, 0.75);
   const stopped = player.x;
   world.update(0.1);
@@ -125,7 +126,7 @@ test("physical kill awards XP and quest credit once; owner pickup increases inve
     before = player.profile.inventory[key] || 0;
   player.x = drop.x;
   player.y = drop.y;
-  advance(world, 0.28);
+  advance(world, Math.max(0, drop.availableAt - world.time) + 0.02);
   world.update(0.01);
   assert.equal(player.profile.inventory[key], before + 1);
   assert.equal(world.drops.size, 0);

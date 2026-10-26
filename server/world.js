@@ -12,6 +12,7 @@ import {
 
 import { advancePetal, projectPetalOutside } from "../shared/petal-physics.js";
 import { TICK_SECONDS, DROP_FLIGHT_SECONDS } from "../shared/simulation.js";
+import { FLOWER_RADIUS, mobStats } from "../shared/balance.js";
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -360,8 +361,7 @@ export class GameWorld {
         5,
       );
     }
-    const base = MOBS[type],
-      s = RARITIES[rarity].scale;
+    const stats = mobStats(type, rarity);
     const m = {
       id: this.id("m"),
       type,
@@ -370,9 +370,9 @@ export class GameWorld {
       y,
       homeX: x,
       homeY: y,
-      hp: base.hp * s,
-      maxHp: base.hp * s,
-      radius: base.radius * (1 + rarity * 0.12),
+      hp: stats.hp,
+      maxHp: stats.hp,
+      radius: stats.radius,
       angle: this.random() * TAU,
       walkAngle: this.random() * TAU,
       walkUntil: 0,
@@ -501,10 +501,8 @@ export class GameWorld {
           if (!mob || petal.hits.get(id) === this.tick) continue;
           petal.hits.set(id, this.tick);
           this.damageMob(mob, stats.damage, p);
-          petal.hp -=
-            MOBS[mob.type].damage *
-            Math.sqrt(RARITIES[mob.rarity].scale) *
-            0.65;
+          const mobDamage = mobStats(mob.type, mob.rarity).damage;
+          petal.hp -= mobDamage * 0.65;
           petal.hurtAt = this.time;
           this.emit({
             type: "hit",
@@ -514,11 +512,7 @@ export class GameWorld {
             slot: petal.slot,
             x: petal.x,
             y: petal.y,
-            damage: round(
-              MOBS[mob.type].damage *
-                Math.sqrt(RARITIES[mob.rarity].scale) *
-                0.65,
-            ),
+            damage: round(mobDamage * 0.65),
           });
           if (stats.poison && this.mobs.has(id)) {
             mob.poison = stats.poison;
@@ -539,18 +533,22 @@ export class GameWorld {
   resolveBodyContacts(living) {
     for (const m of this.mobs.values()) {
       for (const p of living) {
-        if (!p.alive || dist2(m, p) >= (m.radius + 24) ** 2) continue;
+        if (
+          !p.alive ||
+          dist2(m, p) >= (m.radius + FLOWER_RADIUS) ** 2
+        )
+          continue;
         const angle = Math.atan2(p.y - m.y, p.x - m.x);
-        const overlap = m.radius + 24 - Math.sqrt(dist2(m, p));
+        const overlap = m.radius + FLOWER_RADIUS - Math.sqrt(dist2(m, p));
         p.x = clamp(
           p.x + Math.cos(angle) * overlap * 0.7,
-          30,
-          WORLD.width - 30,
+          FLOWER_RADIUS,
+          WORLD.width - FLOWER_RADIUS,
         );
         p.y = clamp(
           p.y + Math.sin(angle) * overlap * 0.7,
-          30,
-          WORLD.height - 30,
+          FLOWER_RADIUS,
+          WORLD.height - FLOWER_RADIUS,
         );
         if (MOBS[m.type].training) continue;
         if (
@@ -559,8 +557,7 @@ export class GameWorld {
         )
           continue;
         const damage =
-          MOBS[m.type].damage *
-          Math.sqrt(RARITIES[m.rarity].scale) *
+          mobStats(m.type, m.rarity).damage *
           (p.stance === "defend" ? 0.6 : 1);
         p.hp -= damage;
         m.lastHit.set(p.id, this.tick);
@@ -600,8 +597,16 @@ export class GameWorld {
           0,
         );
       const safe = dist2(p, WORLD.spawn) < WORLD.safeRadius ** 2;
-      p.x = clamp(p.x + p.input.x * speed * dt, 30, WORLD.width - 30);
-      p.y = clamp(p.y + p.input.y * speed * dt, 30, WORLD.height - 30);
+      p.x = clamp(
+        p.x + p.input.x * speed * dt,
+        FLOWER_RADIUS,
+        WORLD.width - FLOWER_RADIUS,
+      );
+      p.y = clamp(
+        p.y + p.input.y * speed * dt,
+        FLOWER_RADIUS,
+        WORLD.height - FLOWER_RADIUS,
+      );
       const spin =
         1.9 +
         p.petals.reduce(
@@ -673,7 +678,10 @@ export class GameWorld {
         let target = null,
           best = base.aggro ** 2;
         for (const p of living) {
-          if (!p.alive || dist2(p, WORLD.spawn) < (WORLD.safeRadius - 30) ** 2)
+          if (
+          !p.alive ||
+          dist2(p, WORLD.spawn) < (WORLD.safeRadius - FLOWER_RADIUS) ** 2
+        )
             continue;
           const d = dist2(m, p);
           if (d < best) {

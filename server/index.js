@@ -243,12 +243,18 @@ export function createGameServer({
         return;
       }
       if (--session.actions < 0) {
-        send(ws, { type: "error", message: "操作太快了，请稍候" });
+        send(ws, { type: "error", message: "操作太快了，请稍候",
+          requestId: typeof msg.requestId === "string" ? msg.requestId.slice(0, 64) : undefined });
         return;
       }
       let error;
       if (msg.type === "equip") error = world.equip(p, msg);
-      else if (msg.type === "movePetal") error = world.movePetal(p, msg);
+      else if (msg.type === "movePetal") {
+        error = world.movePetal(p, msg);
+        if (typeof msg.requestId === "string" && msg.requestId.length <= 64)
+          send(ws, { type: "moveResult", requestId: msg.requestId, ok: !error,
+            ...(!error ? { profile: p.profile } : {}) });
+      }
       else if (msg.type === "swap") error = world.swap(p, msg);
       else if (msg.type === "craft") error = world.craft(p, msg);
       else if (msg.type === "respawn") world.respawn(p);

@@ -25,9 +25,9 @@
 | ---------- | ----------------------------------------------- | ----------------------------------------------- |
 | input      | x,y∈[-1,1]，stance=neutral/attack/defend        | 移动/攻防输入，建议20Hz，对角线归一化           |
 | equip      | slot，petal或null，rarity，bank可选main/reserve | 兼容旧装备命令，默认main；null卸下              |
-| movePetal  | from,to                                         | 原子拖动，格式见下                              |
+| movePetal  | from,to，requestId可选                            | 原子拖动，格式见下                              |
 | swap       | slot=0..9整数                                   | 交换对应主副槽，数字键1–9对应0–8，第10槽按数字0 |
-| craft      | petal,rarity                                    | 五枚未装备卡尝试升级；失败消耗2枚               |
+| craft      | petal,rarity，all可选布尔值                     | 五枚未装备卡尝试升级；all=true执行至可用数不足5 |
 | respawn    | 无                                              | 死亡后回出生点恢复花瓣，保留成长和装备          |
 | claimQuest | 无                                              | 达标后领取服务器计算的奖励                      |
 | chat       | text                                            | 最多120字，每秒一条                             |
@@ -43,13 +43,17 @@
 
 库存→槽：装备目标卡，原目标卡回到未装备库存。槽→槽：两张卡原子交换。槽→库存：卸下。所有这些操作都不改变拥有总数。空来源、伪造卡、锁定槽、非法bank/slot以及死亡时装备操作均拒绝且不修改状态。合成页面的拖拽由客户端禁用，点击选择和合成仍可用；保留原版死亡时可合成的行为。
 
+新版拖拽附带最多64字符的`requestId`；服务器返回`moveResult={requestId,ok,profile?}`，成功携带完整权威profile。客户端先替换profile，再结束本地预览；失败、断线或超时回滚。旧客户端不带requestId时继续按原profile流更新。批量合成仍逐次按原概率判定，成功耗5、失败耗2，只处理所选花瓣与当前稀有度；返回一次craft事件，附加`all,attempts,successes,failures,consumed`统计。
+
 每连接每2秒140条消息、10次非移动操作。畸形JSON返回error；超大包/超限关闭。客户端不能上报坐标、伤害、经验、库存或战利品结果。
 
 ## 碰撞、阻尼和吸附
 
-`shared/petal-physics.js`集中配置：`PETAL_MOTION.stiffness=300`，`damping=16`。使用解析弹簧积分保持25Hz下的轻微欠阻尼回弹。主花瓣保存独立实际位置和速度；轨道点只作牵引目标。
+[shared/petal-physics.js](../shared/petal-physics.js)集中配置`PETAL_MOTION`（刚度、阻尼、限速），保留用户调参。解析弹簧积分支持25Hz；主花瓣保存独立实际位置和速度，预期轨道点作牵引及感知中心。非空主槽均匀分配轨道角度，空槽不占位置，冷却中的已装备花瓣仍计入；装备槽编号不变。
 
-`PETAL_ATTRACTION={radiusMultiplier:2,weight:2}`：默认检测总半径为花瓣碰撞半径的2倍，即碰撞边界外再扩一个花瓣半径；怪物进入感知圈后，只有花瓣沿怪物中心方向受到单向拉力，怪物的位置和速度不变。力在感知边界平滑线性衰减，在实体边界达到最大值；默认基础半径8时等效目标偏移上限约16单位。`weight`设0即可关闭；传入显式`range`时它覆盖由`radiusMultiplier`计算的外扩距离。只选最近目标，怪群不会叠成无限吸力。参数为共享物理配置，修改后重启生效。
+`PETAL_ATTRACTION.radiusMultiplier`控制围绕预期轨道点的感知圈倍数，`weight`控制力度（0关闭）；显式`range`可覆盖碰撞边界外扩距离。按轨道点到怪物碰撞圆的距离选择最近目标并计算线性衰减，力的方向从实际花瓣指向怪物中心。实际花瓣被拉走不带走感知圈，怪物不受反作用。参数修改需重启。
+
+主体与怪物成长集中在 [shared/balance.js](../shared/balance.js)：`FLOWER_RADIUS`统一花朵绘制及碰撞；怪物伤害、半径、HP分别为基础值乘`MOB_GROWTH.damage / size / hp`的稀有度次方。花瓣稀有度成长不受此改动影响。训练假人使用同一碰撞、花瓣损耗和伤害事件，但无限生命、不移动、不伤花朵且不奖励。
 
 实体接触只取消相对法线向内速度，保留切向速度，没有接触摩擦或碰撞反弹；感知吸附也不能穿入实体。每对就绪花瓣/怪物每tick最多一次伤害，每对花朵身体/怪物每tick最多一次伤害，不再有0.28/0.65秒接触间隔。毒伤按原每秒数值乘当前dt结算。冷却花瓣不碰撞。生成/重生清空旧动量。
 
@@ -59,22 +63,22 @@
 
 玩家、花瓣、怪物快照新增`vx,vy`绘制切线元数据，表示实际运动速度；花瓣快照为`type,rarity,x,y,vx,vy,hp,maxHp,ready,slot,hurtAt`，怪物为`id,type,rarity,x,y,vx,vy,hp,maxHp,radius,angle,hurtAt`。角度精度提高至0.0001弧度，避免原0.1弧度量化造成朝向跳动。hurtAt为最近受伤的世界时间，无受伤时-1。花瓣闪白身份由玩家id+slot确定，不能只按花瓣类型。
 
-掉落：`id,type,rarity,x,y,fromX,fromY,born,availableAt`。x/y是最终落点，fromX/fromY是死亡中心，born是出生世界时间。飞行0.26秒后方可拾取；归属保护18秒、90秒消失不变。
+掉落：`id,type,rarity,x,y,fromX,fromY,born,availableAt`。x/y是最终落点，fromX/fromY是死亡中心，born是出生世界时间。飞行达到`shared/simulation.js`的`DROP_FLIGHT_SECONDS`后方可拾取；归属保护18秒、90秒消失不变。
 
 `profile`消息只发本人。`events`数组包含：
 
-- hit：`id,x,y,damage,kind`；kind=mob/player/petal，petal另有`owner,slot`。
-- kill：`x,y,mob,rarity`。
-- dropSpawn：`id,petal,rarity,x,y,fromX,fromY,born,duration:0.26`；petal保存类型，避免与事件type冲突。受归属保护，只发所属玩家。
+- hit：`id,x,y,damage,kind,cause?`；kind=mob/player/petal，petal另有`owner,slot`；cause=poison为毒伤，其他为物理。毒伤事件携带未逐tick取整的实际伤害，供客户端累计。
+- kill：`id,x,y,mob,rarity,radius,angle`，支持按实体身份保留死亡模型，围绕碰撞圆心放大淡出。
+- dropSpawn：`id,petal,rarity,x,y,fromX,fromY,born,duration:实际飞行时长`；petal保存类型，避免与事件type冲突。受归属保护，只发所属玩家。
 - pickup：`dropId,x,y,petal,rarity`，本人。
 - level：`id,level`；death：`id`；craft：`success,petal,rarity`，目标阶且仅本人。
 - chat：`name,text`；notice：`text`。
 
-怪物/花瓣主体使用透明离屏层沿模型轮廓闪白，不覆盖地形或整个矩形。掉落在0.26秒内旋转两圈并迅速减速归正，从死亡中心散向小偏移落点；迟到快照、后来进入视野不会重播旧动画，拾取后清掉动画缓存。减少动态设置关闭旋转/弹跳并保留位置反馈。客户端只对渲染副本做防穿透投影，不参与权威碰撞或伤害。
+怪物/花瓣主体使用透明离屏层沿模型轮廓叠加40%白色，不覆盖地形或整个矩形。掉落在共享飞行时长内旋转并减速归正，从死亡中心散向小偏移落点；迟到快照、后来进入视野不会重播旧动画，拾取后清掉动画缓存。减少动态设置关闭旋转/弹跳并保留位置反馈。客户端只对渲染副本做防穿透投影，不参与权威碰撞或伤害。
 
 ## Canvas界面与存档
 
-游戏内可见HUD、主副槽、背包合成、地图、任务、聊天、设置、帮助、断线和死亡面板均由Canvas绘制。卡片使用稀有度原色背景、圆角正方形。主副槽无统一白色底板。HTML仅保留首屏及无可见绘制的IME/输入和语义桥梁。数字键在聊天焦点/输入法组合态不触发，长按不连续切换。
+游戏内可见HUD、主副槽、背包合成、地图、任务、聊天、设置、帮助、断线和死亡面板均由Canvas绘制。卡片使用稀有度原色背景、圆角正方形。主副槽无统一白色底板。HTML仅保留首屏及无可见绘制的IME/输入和语义桥梁。数字键在聊天焦点/输入法组合态不触发，长按不连续切换。B/C/H/O打开背包、合成、帮助、设置，入口小方图标竖排在左下聊天上方，面板自下弹出。背包默认每种花瓣占一格并堆叠稀有度，可切回展开；数量仅显示右上倾斜xN（N为未装备数量，1不显示）。副槽整体按比例缩小，主副槽互换有飞行动画。
 
 背包装备tab、主槽、副槽可互拖；槽附近释放吸附，远离槽释放时主副卡卸回库存，卡旋转缩小飞向背包图标。鼠标直接拖；手机短竖滑滚列表，长按约180ms后拖卡。合成tab保留固定底栏并禁止装备拖动。
 

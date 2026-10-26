@@ -114,8 +114,8 @@ test("old and legacy drops never restart; duration follows availableAt and stays
   );
   near(dropPose(drop, 10).duration, DROP_DURATION);
   assert.equal(dropPose({ ...drop, duration: 0.24 }, 10).duration, 0.24);
-  assert.equal(dropPose({ ...drop, duration: 4 }, 10).duration, 0.3);
-  assert.equal(dropPose({ ...drop, duration: 0.1 }, 10).duration, 0.22);
+  assert.equal(dropPose({ ...drop, duration: 4 }, 10).duration, 1);
+  assert.equal(dropPose({ ...drop, duration: 0.1 }, 10).duration, 0.2);
   assert.equal(dropPose({ ...drop, duration: -1 }, 10).duration, DROP_DURATION);
 });
 
@@ -138,7 +138,7 @@ test("dropSpawn before first state immediately renders, survives an older state 
     effects.getDrops(1080)[0],
     effects.worldNow(1080),
   );
-  assert.ok(before.progress > 0.3);
+  near(before.progress, 0.08 / DROP_DURATION);
   effects.syncSnapshot(snapshot(9.96), 1080);
   assert.equal(effects.getDrops(1080).length, 1);
   effects.syncSnapshot(snapshot(10.08, [drop]), 1100);

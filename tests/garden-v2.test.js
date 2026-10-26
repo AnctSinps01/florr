@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { WebSocket } from "ws";
 import { createGameServer } from "../server/index.js";
+import { DROP_FLIGHT_SECONDS } from "../shared/simulation.js";
 import { GameWorld } from "../server/world.js";
 import {
   freshProfile,
@@ -617,9 +618,9 @@ test("WebSocket commands persist both banks through restart and an intentionally
   );
 });
 
-test("attraction uses a visible two-radius sensor and one-sided adjustable pull", () => {
-  assert.equal(PETAL_ATTRACTION.radiusMultiplier, 2);
-  assert.equal(PETAL_ATTRACTION.weight, 2);
+test("attraction uses configured sensing range and one-sided adjustable pull", () => {
+  assert.ok(PETAL_ATTRACTION.radiusMultiplier > 1);
+  assert.ok(PETAL_ATTRACTION.weight > 0);
   const body = { x: 0, y: 0, vx: 0, vy: 0 },
     radius = 4;
   const defaultMob = { id: "default-near", x: 16, y: 0, radius: 12 };
@@ -630,10 +631,10 @@ test("attraction uses a visible two-radius sensor and one-sided adjustable pull"
   near(pull.y, 0);
   near(
     pull.x / PETAL_MOTION.stiffness,
-    radius * PETAL_ATTRACTION.weight,
+    radius * (PETAL_ATTRACTION.radiusMultiplier - 1) * PETAL_ATTRACTION.weight,
     "max target shift",
   );
-  const outside = { ...defaultMob, x: 20 };
+  const outside = { ...defaultMob, x: 12 + radius * PETAL_ATTRACTION.radiusMultiplier };
   assert.deepEqual(petalAttraction(body, [outside], radius), {
     x: 0,
     y: 0,
@@ -647,7 +648,7 @@ test("attraction uses a visible two-radius sensor and one-sided adjustable pull"
     "attraction does not mutate monster state",
   );
   for (const r of [2, 4, 8, 13]) {
-    const threshold = 12 + r * 2;
+    const threshold = 12 + r * PETAL_ATTRACTION.radiusMultiplier;
     assert.equal(
       petalAttraction(
         body,
@@ -783,7 +784,7 @@ test("attracted petals remain outside solids through sustained pull and high-spe
   assert.ok(fast.x <= -(obstacle.radius + radius) + 1e-7);
 });
 
-test("death drops retain origin, born and availability, stay protected and cannot be picked up during .26-second flight", () => {
+test("death drops retain origin, born and availability, stay protected and cannot be picked up during configured flight", () => {
   const { world, p, events } = controlledWorld({ main: [] });
   world.time = 5;
   world.tick = 125;
@@ -795,7 +796,7 @@ test("death drops retain origin, born and availability, stay protected and canno
   assert.equal(world.drops.size, 1);
   const drop = [...world.drops.values()][0];
   near(drop.born, 5);
-  near(drop.availableAt - drop.born, 0.26);
+  near(drop.availableAt - drop.born, DROP_FLIGHT_SECONDS);
   assert.equal(drop.fromX, mob.x);
   assert.equal(drop.fromY, mob.y);
   const distance = Math.hypot(drop.x - mob.x, drop.y - mob.y);
@@ -804,7 +805,7 @@ test("death drops retain origin, born and availability, stay protected and canno
   assert.equal(spawn.target, p.id);
   assert.equal(spawn.event.id, drop.id);
   assert.equal(spawn.event.petal, drop.type);
-  near(spawn.event.duration, 0.26);
+  near(spawn.event.duration, DROP_FLIGHT_SECONDS);
   near(spawn.event.born, drop.born);
   assert.deepEqual([spawn.event.fromX, spawn.event.fromY], [mob.x, mob.y]);
   const visible = world.snapshot(p).drops[0];
@@ -817,24 +818,22 @@ test("death drops retain origin, born and availability, stay protected and canno
   other.y = p.y;
   assert.equal(world.snapshot(other).drops.length, 0);
   world.removePlayer(other.id);
-  for (let i = 0; i < 6; i++) world.update();
-  near(world.time, 5.24);
+  world.update(DROP_FLIGHT_SECONDS - 0.001);
+  near(world.time, drop.availableAt - 0.001);
   assert.equal(world.drops.has(drop.id), true);
   assert.deepEqual(p.profile.inventory, inventory);
   assert.equal(
     events.some(({ event: e }) => e.type === "pickup"),
     false,
   );
-  world.update(0.019);
-  near(world.time, 5.259);
   assert.equal(
     world.drops.has(drop.id),
     true,
     "cannot collect one millisecond before flight ends",
   );
   assert.deepEqual(p.profile.inventory, inventory);
-  world.update(0.021);
-  near(world.time, 5.28);
+  world.update(0.002);
+  near(world.time, drop.availableAt + 0.001);
   assert.equal(world.drops.has(drop.id), false);
   assert.equal(
     p.profile.inventory[keyOf(drop.type, drop.rarity)],

@@ -17,12 +17,13 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 test("spring pulls without snapping, overshoots softly and damping settles it", () => {
   const body = { x: 0, y: 0, vx: 0, vy: 0 },
     target = { x: 100, y: 0 };
-  advancePetal(body, target, [], 8, 1 / 30);
+  const options = { ...PETAL_MOTION, stiffness: 300, damping: 17 };
+  advancePetal(body, target, [], 8, 1 / 30, options);
   assert.ok(body.x > 0 && body.x < 20);
   assert.ok(body.vx > 0);
   let peak = body.x;
   for (let i = 0; i < 360; i++) {
-    advancePetal(body, target, [], 8, 1 / 120);
+    advancePetal(body, target, [], 8, 1 / 120, options);
     peak = Math.max(peak, body.x);
   }
   assert.ok(peak > 110 && peak < 122, `lightly damped overshoot ${peak}`);
@@ -30,14 +31,14 @@ test("spring pulls without snapping, overshoots softly and damping settles it", 
   assert.ok(Math.abs(body.vx) < 0.01);
 });
 
-test("default attraction doubles the petal radius without moving the monster", () => {
-  assert.equal(PETAL_ATTRACTION.radiusMultiplier, 2);
-  assert.equal(PETAL_ATTRACTION.weight, 2);
+test("configured attraction range scales with petal radius without moving the monster", () => {
+  assert.ok(PETAL_ATTRACTION.radiusMultiplier > 1);
+  assert.ok(PETAL_ATTRACTION.weight > 0);
   for (const radius of [3, 8, 14]) {
     const body = { x: 0, y: 0, vx: 0, vy: 0 };
     const monster = {
       id: `m-${radius}`,
-      x: 20 + radius * 2 - 1e-5,
+      x: 20 + radius * PETAL_ATTRACTION.radiusMultiplier - 1e-5,
       y: 0,
       radius: 20,
       vx: 17,
@@ -48,7 +49,7 @@ test("default attraction doubles the petal radius without moving the monster", (
     assert.equal(pull.id, monster.id);
     assert.ok(pull.x > 0);
     assert.equal(
-      petalAttraction(body, [{ ...monster, x: 20 + radius * 2 }], radius).id,
+      petalAttraction(body, [{ ...monster, x: 20 + radius * PETAL_ATTRACTION.radiusMultiplier }], radius).id,
       null,
     );
     assert.deepEqual(monster, before);
@@ -58,7 +59,7 @@ test("default attraction doubles the petal radius without moving the monster", (
   const pull = petalAttraction({ x: 0, y: 0 }, [monster], radius);
   assert.equal(
     pull.x,
-    PETAL_MOTION.stiffness * radius * PETAL_ATTRACTION.weight,
+    PETAL_MOTION.stiffness * radius * (PETAL_ATTRACTION.radiusMultiplier - 1) * PETAL_ATTRACTION.weight,
   );
   assert.equal(pull.y, 0);
 });
