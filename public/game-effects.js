@@ -1,0 +1,419 @@
+/**
+ * Canvas presentation effects. Local `now` is performance.now() milliseconds;
+ * snapshot.time, hurtAt, born and worldNow are world seconds. Import needs no DOM.
+ *
+ * Integration after other client/UI edits finish:
+ *   const effects = new GameEffects();
+ *   // welcome/new world: effects.reset();
+ *   // state handler, using interpolation's exact received timestamp:
+ *   effects.syncSnapshot(snapshot, received);
+ *   // events:
+ *   effects.hit(event, performance.now());       // hit
+ *   effects.dropSpawn(event, performance.now()); // dropSpawn
+ *   effects.removeDrop(event.dropId);           // pickup
+ *   // frame: do NOT interpolate drop positions or add idle bob/rotation:
+ *   const worldNow = effects.worldNow(now);
+ *   for (const drop of effects.getDrops(now)) {
+ *     const pose = effects.dropPose(drop, worldNow, prefs);
+ *     ctx.save();
+ *     ctx.translate(pose.x, pose.y);
+ *     ctx.rotate(pose.angle);
+ *     ctx.scale(pose.scale, pose.scale);
+ *     drawDropCard(ctx, RARITIES[drop.rarity].color,
+ *       (c) => drawPetal(c, drop.type, drop.rarity, 0));
+ *     ctx.restore();
+ *   }
+ *   // flower(): after translating to a petal, outside its rarity glow:
+ *   effects.drawFlashed(c, `petal:${petal.type}`,
+ *     (body) => drawPetal(body, petal.type, petal.rarity, t * .8),
+ *     effects.flashStrength("petal", player.id, petal.slot ?? slot, now),
+ *     { x: -17, y: -17, width: 34, height: 34 });
+ *   // Flashing preserves the model's original colors and blends white at FLASH_OPACITY.
+ *   // Wrap only body after current rotate/scale. Callback must use its `body`
+ *   // argument, not a captured outer context. Bounds covering all current models:
+ *   // { x: -48, y: -40, width: 96, height: 80 }, cache key `mob:${mob.type}`.
+ *   // effects.flashStrength("mob", mob.id, undefined, now)
+ */
+
+export const DROP_DURATION = 0.5;
+export const FLASH_DURATION = 0.16;
+export const FLASH_OPACITY = 0.4;
+const TAU = Math.PI * 2;
+const PENDING_DROP_TTL_MS = 1250;
+const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
+const finite = (n) => typeof n === "number" && Number.isFinite(n);
+const localNow = () => globalThis.performance?.now() ?? Date.now();
+
+/** A petal's identity is owner + slot, never type or world position. */
+export function effectIdentity(kind, id, slot) {
+  if (!["mob", "petal", "player"].includes(kind) || id == null) return null;
+  if (kind === "petal" && (!Number.isInteger(slot) || slot < 0)) return null;
+  return JSON.stringify(kind === "petal" ? [kind, id, slot] : [kind, id]);
+}
+
+/** Original model colors blended with translucent white; age is seconds. */
+export function flashEnvelope(age) {
+  if (!finite(age) || age < -0.01 || age >= FLASH_DURATION) return 0;
+  if (age <= 0.035) return 1;
+  const p = (age - 0.035) / (FLASH_DURATION - 0.035);
+  return 1 - p * p * (3 - 2 * p);
+}
+
+function dropDuration(drop) {
+  const duration = finite(drop.duration)
+    ? drop.duration
+    : finite(drop.availableAt) && finite(drop.born)
+      ? drop.availableAt - drop.born
+      : DROP_DURATION;
+  return duration > 0 ? clamp(duration, 0.2, 1.0) : DROP_DURATION;
+}
+
+function spinDirection(id) {
+  let hash = 0;
+  for (const char of String(id ?? ""))
+    hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  return hash & 1 ? -1 : 1;
+}
+
+/**
+ * Stateless, frame-rate-independent launch pose. Late-join drops are stationary
+ * after born + duration. prefs.motion is the existing reduce-motion checkbox.
+ */
+export function dropPose(drop, worldNow, prefs = {}) {
+  const duration = dropDuration(drop);
+  const age =
+    finite(drop.born) && finite(worldNow)
+      ? Math.max(0, worldNow - drop.born)
+      : duration;
+  const progress = age >= duration - 1e-9 ? 1 : clamp(age / duration, 0, 1);
+  const active = progress < 1;
+  const eased = 1 - (1 - progress) ** 3;
+  const fromX = finite(drop.fromX) ? drop.fromX : drop.x;
+  const fromY = finite(drop.fromY) ? drop.fromY : drop.y;
+  const reduced = Boolean(prefs?.motion || prefs?.reducedMotion);
+  const arc =
+    reduced || !active
+      ? 0
+      : Math.sin(Math.PI * progress) *
+        Math.min(12, Math.hypot(drop.x - fromX, drop.y - fromY) * 0.16);
+  return {
+    x: active ? fromX + (drop.x - fromX) * eased : drop.x,
+    y: active ? fromY + (drop.y - fromY) * eased - arc : drop.y,
+    // Two fast turns; angular velocity decays quadratically to zero. At the
+    // endpoint 4π equals zero, leaving the original icon upright and readable.
+    angle: reduced || !active ? 0 : spinDirection(drop.id) * TAU * 2 * eased,
+    scale:
+      reduced || !active
+        ? 1
+        : 0.8 + 0.2 * eased + 0.05 * Math.sin(Math.PI * progress),
+    alpha: 1,
+    age,
+    progress,
+    duration,
+    active,
+  };
+}
+
+/** Draw at a pose-transformed origin; the WHOLE square has the rarity color. */
+export function drawDropCard(ctx, color, drawIcon, options = {}) {
+  const size = options.size ?? 30;
+  ctx.save();
+  try {
+    ctx.fillStyle = color;
+    ctx.strokeStyle = options.borderColor ?? "#36544088";
+    ctx.lineWidth = options.lineWidth ?? 2;
+    ctx.beginPath();
+    ctx.roundRect(-size / 2, -size / 2, size, size, options.radius ?? 7);
+    ctx.fill();
+    ctx.stroke();
+    drawIcon?.(ctx);
+  } finally {
+    ctx.restore();
+  }
+}
+
+function defaultCanvasFactory(width, height) {
+  if (typeof globalThis.OffscreenCanvas === "function")
+    return new globalThis.OffscreenCanvas(width, height);
+  if (globalThis.document?.createElement) {
+    const canvas = globalThis.document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  }
+  return null;
+}
+
+export class GameEffects {
+  constructor({
+    now = localNow,
+    canvasFactory = defaultCanvasFactory,
+    maxLayers = 24,
+  } = {}) {
+    this.now = now;
+    this.canvasFactory = canvasFactory;
+    this.maxLayers = Math.max(1, Math.floor(maxLayers) || 24);
+    // Scratch buffers are shared by type/size, not by entity or animation frame.
+    this.layers = new Map();
+    this.reset();
+  }
+
+  /** Reset on welcome/world replacement; drawing surfaces remain reusable. */
+  reset() {
+    this.anchorWorld = null;
+    this.anchorLocal = 0;
+    this.lastWorld = 0;
+    this.snapshotTime = -Infinity;
+    this.flashes = new Map();
+    this.snapshotDrops = new Map();
+    this.pendingDrops = new Map();
+    this.removedDrops = new Map();
+  }
+
+  worldNow(now = this.now()) {
+    if (this.anchorWorld === null) return 0;
+    const projected =
+      this.anchorWorld + Math.max(0, now - this.anchorLocal) / 1000;
+    this.lastWorld = Math.max(this.lastWorld, projected);
+    return this.lastWorld;
+  }
+
+  anchor(worldTime, now) {
+    if (!finite(worldTime)) return;
+    // Packet jitter must not rewind an already visible spin or repeat a flash.
+    const projected =
+      this.anchorWorld === null ? worldTime : this.worldNow(now);
+    this.anchorWorld = Math.max(worldTime, projected);
+    this.anchorLocal = now;
+    this.lastWorld = this.anchorWorld;
+  }
+
+  hit(event, now = this.now()) {
+    const key = effectIdentity(
+      event.kind,
+      event.kind === "petal" ? event.owner : event.id,
+      event.slot,
+    );
+    if (!key) return false;
+    const record = this.flashes.get(key) ?? {
+      hurtAt: -Infinity,
+      eventAt: -Infinity,
+    };
+    record.eventAt = now;
+    this.flashes.set(key, record);
+    return true;
+  }
+
+  rememberHurt(kind, id, slot, hurtAt) {
+    if (!finite(hurtAt) || hurtAt <= 0) return;
+    const key = effectIdentity(kind, id, slot);
+    if (!key) return;
+    const record = this.flashes.get(key) ?? {
+      hurtAt: -Infinity,
+      eventAt: -Infinity,
+    };
+    record.hurtAt = Math.max(record.hurtAt, hurtAt);
+    this.flashes.set(key, record);
+  }
+
+  syncSnapshot(snapshot, receivedNow = this.now()) {
+    const time = snapshot.time;
+    if (!finite(time) || time < this.snapshotTime) return false;
+    this.anchor(time, receivedNow);
+    this.snapshotTime = time;
+    for (const mob of snapshot.mobs ?? [])
+      this.rememberHurt("mob", mob.id, undefined, mob.hurtAt);
+    for (const player of snapshot.players ?? []) {
+      this.rememberHurt("player", player.id, undefined, player.hurtAt);
+      for (const [slot, petal] of (player.petals ?? []).entries()) {
+        if (petal)
+          this.rememberHurt(
+            "petal",
+            player.id,
+            petal.slot ?? slot,
+            petal.hurtAt,
+          );
+      }
+    }
+    const current = new Map();
+    for (const drop of snapshot.drops ?? []) {
+      if (drop.id == null || this.removedDrops.has(drop.id)) continue;
+      const pending = this.pendingDrops.get(drop.id);
+      current.set(drop.id, { ...pending?.drop, ...drop });
+      this.pendingDrops.delete(drop.id);
+    }
+    this.snapshotDrops = current;
+    // A state generated BEFORE born cannot confirm/refute a new event. Once it
+    // reaches born, omission means pickup, expiry, visibility change or removal.
+    for (const [id, pending] of this.pendingDrops)
+      if (time >= pending.drop.born) this.pendingDrops.delete(id);
+    const worldNow = this.worldNow(receivedNow);
+    for (const [key, record] of this.flashes) {
+      if (
+        receivedNow - record.eventAt >= FLASH_DURATION * 1000 &&
+        worldNow - record.hurtAt >= FLASH_DURATION
+      )
+        this.flashes.delete(key);
+    }
+    this.prune(receivedNow);
+    return true;
+  }
+
+  flashStrength(kind, id, slot, now = this.now()) {
+    const record = this.flashes.get(effectIdentity(kind, id, slot));
+    if (!record) return 0;
+    const worldAge =
+      this.anchorWorld === null ? Infinity : this.worldNow(now) - record.hurtAt;
+    return Math.max(
+      flashEnvelope((now - record.eventAt) / 1000),
+      flashEnvelope(worldAge),
+    );
+  }
+
+  dropSpawn(event, now = this.now()) {
+    if (
+      event.id == null ||
+      !finite(event.born) ||
+      !finite(event.x) ||
+      !finite(event.y)
+    )
+      return false;
+    if (
+      this.removedDrops.has(event.id) ||
+      this.snapshotDrops.has(event.id) ||
+      this.pendingDrops.has(event.id)
+    )
+      return false;
+    // Exact spawn ticks also anchor events arriving before the first state.
+    // If the mapped clock is later than born, preserve the remaining age.
+    this.anchor(event.born, now);
+    // Authoritative state at/after born omitting this ID wins over a late event.
+    if (this.snapshotTime >= event.born) return false;
+    const { type: _eventType, ...drop } = event;
+    // Event envelopes reserve type:"dropSpawn". Use petal/dropType for the icon,
+    // or pass the extracted {id,type:<petal>,...} drop payload directly.
+    drop.type =
+      event.type === "dropSpawn" ? (event.petal ?? event.dropType) : event.type;
+    this.pendingDrops.set(event.id, { drop, received: now });
+    return true;
+  }
+
+  removeDrop(id, now = this.now()) {
+    if (id == null) return;
+    this.pendingDrops.delete(id);
+    this.snapshotDrops.delete(id);
+    this.removedDrops.set(id, now);
+  }
+
+  prune(now) {
+    for (const [id, pending] of this.pendingDrops)
+      if (now - pending.received >= PENDING_DROP_TTL_MS)
+        this.pendingDrops.delete(id);
+    for (const [id, removedAt] of this.removedDrops)
+      if (now - removedAt >= 10000) this.removedDrops.delete(id);
+  }
+
+  /** Authoritative drops plus short-lived event previews awaiting a state. */
+  getDrops(now = this.now()) {
+    this.prune(now);
+    return [
+      ...this.snapshotDrops.values(),
+      ...Array.from(this.pendingDrops.values(), (pending) => pending.drop),
+    ];
+  }
+
+  dropPose(drop, worldNow, prefs) {
+    return dropPose(drop, worldNow, prefs);
+  }
+
+  /**
+   * Entity LOCAL coordinates; outer ctx may be translated/rotated/scaled.
+   * drawFn must use its argument and balance save/restore. Bounds include
+   * strokes/legs, exclude shadows/labels/bars. Only this scratch canvas receives
+   * source-atop, so terrain/world pixels can never get the white overlay.
+   */
+  drawFlashed(ctx, key, drawFn, amount, bounds) {
+    amount = finite(amount) ? clamp(amount, 0, 1) : 0;
+    if (!amount) {
+      drawFn(ctx);
+      return;
+    }
+    const { x, y, width, height } = bounds;
+    if (![x, y, width, height].every(finite) || width <= 0 || height <= 0)
+      throw new RangeError("drawFlashed requires finite positive local bounds");
+    const transform = ctx.getTransform();
+    // Quantize so changing camera scales do not allocate new buffers each frame.
+    const scale = clamp(
+      Math.ceil(
+        Math.max(
+          Math.hypot(transform.a, transform.b),
+          Math.hypot(transform.c, transform.d),
+        ),
+      ),
+      1,
+      4,
+    );
+    const pixelWidth = Math.ceil(width * scale);
+    const pixelHeight = Math.ceil(height * scale);
+    const layerKey = JSON.stringify([key, pixelWidth, pixelHeight]);
+    let layer = this.layers.get(layerKey);
+    if (!layer) {
+      const canvas = this.canvasFactory(pixelWidth, pixelHeight);
+      const context = canvas?.getContext("2d");
+      if (!context) {
+        drawFn(ctx);
+        return;
+      }
+      layer = { canvas, context };
+      this.layers.set(layerKey, layer);
+      if (this.layers.size > this.maxLayers)
+        this.layers.delete(this.layers.keys().next().value);
+    } else {
+      this.layers.delete(layerKey);
+      this.layers.set(layerKey, layer);
+    }
+    const body = layer.context;
+    body.save();
+    try {
+      body.setTransform(1, 0, 0, 1, 0, 0);
+      body.clearRect(0, 0, pixelWidth, pixelHeight);
+      body.globalAlpha = 1;
+      body.globalCompositeOperation = "source-over";
+      body.setTransform(scale, 0, 0, scale, -x * scale, -y * scale);
+      for (const property of [
+        "fillStyle",
+        "strokeStyle",
+        "lineWidth",
+        "lineCap",
+        "lineJoin",
+        "miterLimit",
+        "font",
+        "textAlign",
+        "textBaseline",
+        "direction",
+        "imageSmoothingEnabled",
+      ])
+        body[property] = ctx[property];
+      drawFn(body);
+      // A callback's local transforms cannot offset the overlay mask.
+      body.setTransform(1, 0, 0, 1, 0, 0);
+      body.globalCompositeOperation = "source-atop";
+      body.globalAlpha = amount * FLASH_OPACITY;
+      body.fillStyle = "#fff";
+      body.fillRect(0, 0, pixelWidth, pixelHeight);
+    } finally {
+      body.restore();
+    }
+    ctx.drawImage(
+      layer.canvas,
+      0,
+      0,
+      pixelWidth,
+      pixelHeight,
+      x,
+      y,
+      width,
+      height,
+    );
+  }
+}

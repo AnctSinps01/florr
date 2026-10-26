@@ -1,0 +1,131 @@
+# Florr 本地服务器工作区
+
+当前继续开发和体验的版本是 **花间**。Flowrix 保留完整源码、配套产物和存档作为参考，默认不启动。二者均独立于官方 florr.io，不连接官方账号或服务器。
+
+| 版本                 | 地址                  | 启动                                                | 适合什么                                       |
+| -------------------- | --------------------- | --------------------------------------------------- | ---------------------------------------------- |
+| Flowrix 开源替代     | http://127.0.0.1:3001 | 双击 `start-flowrix.cmd` 或 `npm run start:flowrix` | 更丰富的现有玩法、地图、花瓣和账户系统         |
+| 花间：本目录独立实现 | http://127.0.0.1:3000 | 双击 `start-garden.cmd` 或 `npm start`              | 直接修改 JavaScript 权威服务器和 Canvas 客户端 |
+
+要求 Node.js 22+（本次使用24.18.0），本次已安装依赖和下载预编译产物。重新下载工作区后，在本目录运行：
+
+```powershell
+npm ci --cache .cache/npm
+npm start
+```
+
+Flowrix 运行仓库内已配套的 WASM 产物，不需要安装 C++ 编译器，也不需要安装其可选 WebTransport 依赖。启动器默认只监听127.0.0.1；游戏窗口打开上述地址即可。终端保持运行，Ctrl+C退出。不要同时重复启动同一端口。
+
+## Flowrix
+
+来源：[flowrix-io/florr_clone](https://github.com/flowrix-io/florr_clone)，下载于2026-10-25，`web` 分支，完整源码和许可证位于 `upstream/flowrix/`。
+
+```powershell
+npm run start:flowrix
+```
+
+默认端口3001。自定义端口：
+
+```powershell
+$env:FLOWRIX_PORT='3101'
+npm run start:flowrix
+```
+
+上游 `npm run start_nobuild` 使用 POSIX 环境表达式，不适用于 Windows cmd；本工作区的启动器已经处理。`tools/loopback.cjs` 把 Node 网络监听绑定到本机，并把Windows数据库路径转换成WASM可识别的正斜杠路径；这是避免“能玩但存档只在内存中”的关键适配，没有修改上游生成的双端代码。服务端数据库保存在 `data/flowrix-inventory.json`，管理密钥由上游生成到 `data/admin_db_key.txt`，均不属于公开静态资源。
+
+第一次进入会建立游客账户；使用游戏账户菜单设定用户名/密码后便于跨浏览器找回。上游有账户创建速率限制，自动化反复清空浏览器身份会消耗这个额度。正常刷新保留浏览器身份即可。
+
+上游含完整 C++ 源码、地图与JSON图鉴。
+
+本地管理员：先在游戏内创建自己的账户并设定名字；正常停止服务后，在 `data/flowrix-inventory.json` 的 `users` 表中找到该用户名，添加 `"admin": true`，再启动。不要在服务运行时编辑，因为内存存档会覆盖修改。管理员进入后可用皇冠图标或聊天 `/admin gui` 打开刷怪、发放花瓣等面板。详细说明见[上游管理文档](upstream/flowrix/cpp/docs/admin-dashboard.md)。验证脚本仅创建公开测试账户 `localcheck`，未给任何账户设置管理员。
+
+**修改地图或协议后必须用其 Emscripten 工具链一起重建客户端和服务端**：内容哈希和协议版本必须配套。此次已验证的是仓库预编译产物，不是本机从C++源码重建。详细规则见上游 `AGENTS.md` 和源代码文档；根目录研究说明有项目对比。
+
+## 花间操作与规则
+
+- WASD／方向键移动，M切换鼠标跟随；左键／Space进攻，右键／Shift防御。
+- B打开背包，背包/主槽/副槽可互相拖动；槽附近释放会吸附，远处释放会卸回背包并旋转缩小飞向背包图标。也可保留原来的选择后点击装备和右键卸下。
+- 数字键1–9切换前九组主副槽，第10组按 **0**；数字小键盘也支持，长按和聊天/输入法组合态不会误切。手机短竖滑滚背包，长按约180ms后拖卡。H显示帮助，Enter聊天。
+- 背包切到合成工坊；同类同稀有度的**五枚未装备花瓣**尝试合成一枚高阶花瓣。普通100%，后续80%/60%/40%/25%/15%；失败消耗2枚。界面显示实际概率。
+- 靠近掉落自动拾取。安全圈内加速恢复生命。死亡后点击“再次盛开”，保留背包、等级和经验，回出生点重生。
+- 完成击杀任务可领取花瓣奖励。每5级解锁一个槽，最多10个。
+- 三个连续区域：花园、沙漠、暮色森林；越向东难度越高。蚁后位于森林区域。
+- 权威模拟25 tick/s，每tick统一结算碰撞和接触伤害；快照平均10次/秒，画面平滑插值。
+- 花瓣保持刚度300，阻尼降为16；轨道弹簧有惯性回弹，碰撞保持实体、切向无摩擦。`shared/petal-physics.js` 的 `PETAL_ATTRACTION` 默认检测总半径为花瓣碰撞半径的2倍、吸附权重为2，怪物只向花瓣施加朝向自身中心的单向拉力，怪物本身不受反作用。调 `weight` 控制强度，设0关闭；显式 `range` 可覆盖外扩感知距离，参数修改后重启。
+- 游戏内可见界面统一Canvas绘制。背包、主副槽、最近拾取与地面掉落均为稀有度原色的圆角正方形卡片，装备栏没有整块白底。
+- 花瓣和怪物受伤短暂沿模型轮廓闪白；掉落从死亡中心用约0.26秒快速旋转散开、减速归正，落定后可自动拾取。
+- 背包和装备卡片直接使用稀有度原色，选中不盖掉底色；列表独立滚动，合成栏固定在面板底部，手机和短屏也能直接点击。
+- 9种花瓣、8种生物、7阶稀有度，具体数值在 `shared/catalog.js`，均为独立设计。
+- 同一存档在另一窗口登录会接管连接；原窗口停止自动重试，避免互相踢出。想两人联机请用不同浏览器、浏览器配置或隐私窗口。
+- 移动、HP、碰撞、冷却、掉落、等级、背包、合成和任务均由服务器计算；客户端只提交输入和操作。
+
+花间存档：`data/players.json`。浏览器 `localStorage` 保留48位随机身份令牌；清除站点数据会失去自动找回能力。它是本地开发身份系统，尚无账号密码找回功能。服务器每2秒原子保存，正常Ctrl+C会先保存；强制结束进程可能丢失最近2秒进度。
+
+如需局域网体验花间，可明确设置：
+
+```powershell
+$env:HOST='0.0.0.0'
+$env:PORT='3000'
+npm start
+```
+
+本次未改防火墙、系统服务、反向代理或公网设置。默认保持本机访问。公网部署需另配HTTPS/WSS和正式账户方案。
+
+## 验证
+
+```powershell
+npm test
+npm run test:browser
+npm run test:ux
+```
+
+服务端测试覆盖权威移动、碰撞击杀、花瓣耐久、经验掉落、拾取、装备限制、合成成功/失败、任务、死亡复活、存档重启、真实双客户端WebSocket与畸形消息。测试使用 `tests/` 内独立临时存档。
+
+浏览器测试需要项目内 Playwright Chromium：
+
+```powershell
+$env:PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/ms-playwright"
+$env:TEMP="$PWD/.cache"
+$env:TMP=$env:TEMP
+node node_modules/playwright/cli.js install chromium
+npm run test:browser
+```
+
+本次已下载。浏览器测试自启动隔离服务器，不需要占用3000；截图和报告在 `artifacts/`。`node tools/inspect-flowrix.js` 检查3001的上游页面，会建立测试浏览器账户，不建议频繁重复清空身份运行。
+
+浏览器控制台可看 `window.__florrDebug.state` / `.player` / `.metrics`。调试接口不提供绕过服务器权限的路径。网络协议说明见 `docs/PROTOCOL.md`；来源与Canvas实验见 `docs/RESEARCH.md`。
+
+## 目录与后续修改
+
+```text
+server/             花间 HTTP/WebSocket、存档、权威世界模拟
+public/             花间 Canvas 客户端与界面
+shared/catalog.js   花瓣、生物、稀有度、地图、合成规则
+upstream/flowrix/   已部署的AGPL社区替代（含源码及预编译产物）
+upstream/rrolf/     AGPL研究参考，未编译
+upstream/libreflorr/ GPL研究参考，未运行
+tools/              启动、Windows适配及浏览器验证
+tests/              世界、存档、真实WS/HTTP回归测试
+data/               运行时存档，勿公开
+artifacts/          浏览器截图及验证报告
+.cache/             npm与浏览器缓存，仅本目录
+```
+
+当前范围：花间是单进程共享PvE世界，未实现官方完整图鉴、海洋洞穴、交易、公会、跨服、账号恢复或官方协议；Flowrix拥有更多社区功能，但不应把它标为官方游戏。研究遇到官方Cloudflare验证，没有取得官方客户端源码或复制官方账号数据。
+
+## 许可证
+
+根目录自写的 `server/`、`public/`、`shared/`、`tools/`、`tests/` 采用MIT。`upstream/` 各自遵循原有许可证，**不受根MIT重新授权**：Flowrix/rrolf为AGPL，LibreFlorr为GPL。分发或对外运行修改过的AGPL版本时应按上游许可证提供相应源码。完整第三方来源见 `THIRD_PARTY.md`。
+
+## 本机服务启停（新增）
+
+| 服务               | 启动                                               | 保存存档后停止                                   |
+| ------------------ | -------------------------------------------------- | ------------------------------------------------ |
+| 花间，默认 3000    | `npm start` 或双击 `start-garden.cmd`              | `npm stop` 或双击 `stop-garden.cmd`              |
+| Flowrix，默认 3001 | `npm run start:flowrix` 或双击 `start-flowrix.cmd` | `npm run stop:flowrix` 或双击 `stop-flowrix.cmd` |
+
+停止命令可以从另一个终端执行，也适用于通过这些启动脚本在隐藏窗口启动的服务；端口修改后会自动读取实际监听地址。停止 Flowrix 只退出服务，保留上游源码、参考资料和存档。停止命令等待服务的现有退出处理完成；花间写入 `data/players.json`，Flowrix 写入 `data/flowrix-inventory.json`。Flowrix 启动终端的 Ctrl+C 也通过本机控制入口通知子进程保存退出。
+
+启动时会在项目根目录 `.runtime/garden.json` 或 `.runtime/flowrix.json` 写入本机地址及随机控制凭证；该目录已排除版本控制，不在公开静态目录内，请勿分享凭证。控制入口仅允许本机来源、正确凭证和 `POST /__local/control/stop`，不按进程名称结束程序。退出时仅清理凭证仍匹配的本实例记录。
+
+这些停止命令只适用于加载新版启动脚本的实例；修改前已运行的进程需要先在原终端正常 Ctrl+C 退出，再用上表命令启动。记录缺失、过期或鉴权失败时命令会说明原因，不会强杀进程；收到退出请求后超过 15 秒仍未确认退出，也会提示检查服务日志。

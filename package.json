@@ -1,0 +1,28 @@
+{
+  "name": "florr-garden-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Independent Florr-inspired multiplayer garden, authoritative Node.js server and Canvas client",
+  "type": "module",
+  "scripts": {
+    "start": "node --require ./tools/service-control.cjs server/index.js",
+    "stop": "node tools/stop-service.js garden",
+    "stop:flowrix": "node tools/stop-service.js flowrix",
+    "start:flowrix": "node tools/start-flowrix.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test tests/*.test.js",
+    "test:browser": "node tools/browser-check.js",
+    "test:ux": "node tools/ux-check.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.1",
+    "prettier": "^3.9.10"
+  }
+}

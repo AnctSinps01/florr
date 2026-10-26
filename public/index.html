@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
+    />
+    <meta name="theme-color" content="#244d3d" />
+    <title>花间 · 微小的冒险</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <canvas id="gameCanvas" aria-label="花间游戏世界"></canvas>
+    <div class="vignette"></div>
+    <div id="connection" class="connection hidden" role="status">
+      <span class="pulse"></span><span id="connectionText">正在连接花园…</span
+      ><button id="reconnectBtn">重新连接</button>
+    </div>
+    <header id="brand" class="brand">
+      <span class="brand-flower">✿</span>
+      <div>花间<span>FLORR · A LITTLE ADVENTURE</span></div>
+    </header>
+    <div class="top-tools">
+      <button id="soundBtn" title="切换音效" aria-label="切换音效">♫</button
+      ><button id="fullscreenBtn" title="全屏" aria-label="全屏">⛶</button
+      ><button id="settingsBtn" title="设置" aria-label="设置">⚙</button>
+    </div>
+    <main id="startScreen" class="start-screen">
+      <section class="start-card">
+        <div class="eyebrow">让好奇心，带你出发</div>
+        <div class="title-flower">✿<span>·</span></div>
+        <h1>花间</h1>
+        <p class="subtitle">微小的花朵，也有广阔的世界。</p>
+        <label for="nameInput">这朵花的名字</label
+        ><input
+          id="nameInput"
+          data-testid="name-input"
+          maxlength="18"
+          placeholder="给自己起个名字"
+          autocomplete="nickname"
+          value="小花"
+        /><button id="startBtn" data-testid="start-button" class="primary">
+          进入花园 <span>→</span>
+        </button>
+        <p id="startStatus" class="start-status" role="status">
+          无需注册 · 即刻出发
+        </p>
+        <div class="start-controls">
+          <span><kbd>W A S D</kbd> 自由移动</span
+          ><span><kbd>Space</kbd> 展开花瓣</span
+          ><span><kbd>Shift</kbd> 收拢防御</span>
+        </div>
+      </section>
+      <div class="scene-caption">
+        <span class="dot"></span> 花园 · GARDEN
+        <small>每一场冒险，都从盛开开始</small>
+      </div>
+    </main>
+    <div id="gameHud" class="hidden">
+      <section class="player-card glass">
+        <div class="avatar">✿</div>
+        <div class="player-info">
+          <div class="player-name">
+            <strong id="playerName">小花</strong
+            ><span id="playerLevel">Lv. 1</span>
+          </div>
+          <div class="bar health">
+            <i id="healthFill"></i><span id="healthText">100 / 100</span>
+          </div>
+          <div class="bar xp"><i id="xpFill"></i></div>
+          <div id="xpText" class="tiny">0 / 60 XP</div>
+        </div>
+      </section>
+      <section class="map-card glass">
+        <div class="map-title">
+          <span id="biomeLabel">花园</span><span id="onlineText">● 1 在线</span>
+        </div>
+        <canvas
+          id="minimap"
+          width="184"
+          height="184"
+          aria-label="圆形世界小地图"
+        ></canvas>
+        <div class="map-foot">
+          <span id="coords">0, 0</span><span id="latency">— ms</span>
+        </div>
+      </section>
+      <div class="left-rail">
+        <button
+          id="inventoryBtn"
+          data-testid="inventory-toggle"
+          class="glass rail-btn"
+        >
+          ▦ <span>花瓣背包</span><kbd>B</kbd></button
+        ><button id="helpBtn" class="glass rail-btn">
+          ? <span>冒险指南</span><kbd>H</kbd></button
+        ><button id="mouseBtn" class="glass rail-btn">
+          ⌖ <span id="mouseLabel">鼠标跟随 · 关</span><kbd>M</kbd>
+        </button>
+      </div>
+      <aside id="inventoryPanel" class="panel inventory-panel glass hidden">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">YOUR COLLECTION</span>
+            <h2>花瓣收藏</h2>
+          </div>
+          <button id="closeInventory" class="icon-close" aria-label="关闭背包">
+            ×
+          </button>
+        </div>
+        <div class="tabs">
+          <button id="bagTab" class="active">背包</button
+          ><button id="craftTab">合成工坊</button>
+        </div>
+        <p id="inventoryHint" class="muted">选择花瓣，再点击底部槽位装备</p>
+        <div class="inventory-list" role="region" aria-label="花瓣列表">
+          <div id="inventoryGrid" class="inventory-grid"></div>
+        </div>
+        <div id="craftPanel" class="craft-panel hidden">
+          <div id="craftPreview">选择一种花瓣，开始合成</div>
+          <p id="craftInfo" class="muted">
+            5 枚同品质花瓣 → 1 枚更高品质<br />失败消耗 2
+            枚，已装备花瓣不参与合成
+          </p>
+          <button
+            id="craftBtn"
+            data-testid="craft-button"
+            class="primary"
+            disabled
+          >
+            选择花瓣
+          </button>
+          <div id="craftResult" role="status"></div>
+        </div>
+      </aside>
+      <aside class="right-rail">
+        <section class="quest-card glass">
+          <div class="eyebrow">A SMALL CHALLENGE</div>
+          <h3>花园巡游</h3>
+          <p>击败花园里的小生物</p>
+          <div class="quest-progress"><i id="questFill"></i></div>
+          <div class="quest-bottom">
+            <span id="questText">0 / 10</span
+            ><button id="claimQuestBtn" disabled>领取奖励</button>
+          </div>
+        </section>
+        <section class="drops-card glass">
+          <h3>最近拾取 <span>✧</span></h3>
+          <div id="recentDrops" class="drop-list">
+            <p class="muted">下一枚惊喜，藏在草丛里。</p>
+          </div>
+        </section>
+      </aside>
+      <section id="helpPanel" class="help-card glass">
+        <button id="closeHelp" class="icon-close" aria-label="关闭帮助">
+          ×
+        </button>
+        <h3>你好，小小冒险家</h3>
+        <p><kbd>WASD</kbd> / 方向键移动 · <kbd>M</kbd> 鼠标跟随</p>
+        <p><kbd>Space</kbd> / 左键进攻 · <kbd>Shift</kbd> / 右键防御</p>
+        <p><kbd>B</kbd> 背包与合成 · <kbd>Enter</kbd> 聊天</p>
+        <p><kbd>1–9 / 0</kbd> 交换对应主、副槽（0 对应第十槽）</p>
+        <p>装备背包、主槽、副槽间拖拽；靠近槽位吸附，远离松开回包。</p>
+        <small
+          >合成模式禁止拖拽。靠近掉落即可拾取；安全圈内可以稍作休息。</small
+        >
+      </section>
+      <div class="equipment-wrap">
+        <div id="stanceLabel" class="stance-label">自在盛开 · NEUTRAL</div>
+        <div id="equipment" class="equipment glass"></div>
+        <div class="equipment-note">
+          花瓣环绕，勇气生长 <span>点击槽位装备所选花瓣 · 右键卸下</span>
+        </div>
+      </div>
+      <div class="chat-wrap">
+        <div id="chatLog" class="chat-log" aria-live="polite"></div>
+        <form id="chatForm" class="hidden">
+          <input
+            id="chatInput"
+            maxlength="140"
+            placeholder="Enter 发送 · Esc 关闭"
+            autocomplete="off"
+            aria-label="聊天消息"
+          />
+        </form>
+        <button id="chatBtn" class="chat-trigger">↵ 说点什么…</button>
+      </div>
+      <div id="touchControls">
+        <div id="joystick"><div id="joystickKnob"></div></div>
+        <div class="touch-actions">
+          <button id="touchDefend">防御</button
+          ><button id="touchAttack">进攻</button>
+        </div>
+      </div>
+    </div>
+    <div id="deathScreen" class="modal-backdrop hidden">
+      <section class="modal death-card">
+        <span class="death-flower">❀</span>
+        <div class="eyebrow">TAKE A LITTLE BREATH</div>
+        <h2>花朵需要片刻休息</h2>
+        <p>每次重新盛开，都是新的冒险。</p>
+        <button id="respawnBtn" data-testid="respawn-button" class="primary">
+          再次盛开 ↗
+        </button>
+      </section>
+    </div>
+    <div id="settingsModal" class="modal-backdrop hidden">
+      <section class="modal">
+        <div class="panel-heading">
+          <h2>花园设置</h2>
+          <button id="closeSettings" class="icon-close" aria-label="关闭设置">
+            ×
+          </button>
+        </div>
+        <label class="setting-row"
+          >音效 <input type="checkbox" id="soundSetting" checked /></label
+        ><label class="setting-row"
+          >鼠标跟随移动 <input type="checkbox" id="mouseSetting" /></label
+        ><label class="setting-row"
+          >显示伤害数字
+          <input type="checkbox" id="damageSetting" checked /></label
+        ><label class="setting-row"
+          >减少动态效果 <input type="checkbox" id="motionSetting"
+        /></label>
+        <p class="muted">设置会自动保存在当前浏览器。</p>
+      </section>
+    </div>
+    <div id="toastArea" class="toast-area" aria-live="polite"></div>
+    <script type="module" src="/client.js"></script>
+  </body>
+</html>

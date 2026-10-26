@@ -1,0 +1,871 @@
+import {
+  WORLD,
+  MOBS,
+  PETALS,
+  RARITIES,
+  CRAFT_CHANCE,
+  petalStats,
+  keyOf,
+  xpForLevel,
+  slotsForLevel,
+} from "../shared/catalog.js";
+
+import { advancePetal, projectPetalOutside } from "../shared/petal-physics.js";
+import { TICK_SECONDS, DROP_FLIGHT_SECONDS } from "../shared/simulation.js";
+
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+const round = (v) => Math.round(v * 10) / 10;
+export class GameWorld {
+  constructor({
+    random = Math.random,
+    onProfile = () => {},
+    onEvent = () => {},
+  } = {}) {
+    this.random = random;
+    this.onProfile = onProfile;
+    this.onEvent = onEvent;
+    this.players = new Map();
+    this.mobs = new Map();
+    this.drops = new Map();
+    this.time = 0;
+    this.tick = 0;
+    this.sequence = 0;
+    this.events = [];
+    this.spawnTimer = 0;
+    for (let i = 0; i < 120; i++) this.spawnMob();
+    this.spawnMob("ladybug", 0, { x: 1060, y: 1980 });
+    this.spawnMob("ladybug", 0, { x: 1050, y: 2220 });
+    this.spawnMob("ant", 0, { x: 1230, y: 2100 });
+    this.spawnMob("queen", 3, { x: 5520, y: 2200 });
+    this.spawnMob("dummy", 0, { x: WORLD.spawn.x + 180, y: WORLD.spawn.y });
+  }
+  id(prefix) {
+    return `${prefix}${++this.sequence}`;
+  }
+  emit(event, target) {
+    this.onEvent(event, target);
+  }
+  profile(player) {
+    this.onProfile(player);
+  }
+  addPlayer(id, profile) {
+    profile.loadout = Array.from(
+      { length: slotsForLevel(profile.level) },
+      (_, i) => profile.loadout?.[i] || null,
+    );
+    profile.reserve = Array.from(
+      { length: slotsForLevel(profile.level) },
+      (_, i) => profile.reserve?.[i] || null,
+    );
+    const player = {
+      id,
+      profile,
+      name: profile.name,
+      x: WORLD.spawn.x + (this.random() - 0.5) * 100,
+      y: WORLD.spawn.y + (this.random() - 0.5) * 100,
+      hp: 100,
+      maxHp: 100,
+      alive: true,
+      angle: this.random() * TAU,
+      stance: "neutral",
+      input: { x: 0, y: 0 },
+      inputAt: this.time,
+      invulnerableUntil: this.time + 5,
+      petals: [],
+      lastBodyHit: 0,
+      deathTime: 0,
+    };
+    this.players.set(id, player);
+    this.rebuildPetals(player, true);
+    player.hp = player.maxHp;
+    return player;
+  }
+  removePlayer(id) {
+    this.players.delete(id);
+  }
+  rebuildPetals(p, initial = false) {
+    const old = p.petals;
+    const orbitCount = Math.max(1, p.profile.loadout.filter(Boolean).length);
+    let orbitIndex = 0;
+    p.petals = p.profile.loadout.map((item, i) => {
+      if (!item) return null;
+      const rank = orbitIndex++;
+      const stats = petalStats(item.type, item.rarity);
+      const existing = old[i];
+      if (
+        !initial &&
+        existing &&
+        existing.type === item.type &&
+        existing.rarity === item.rarity
+      )
+        return existing;
+      const angle = p.angle + (TAU * rank) / orbitCount;
+      const orbit =
+        p.stance === "attack" ? 112 : p.stance === "defend" ? 42 : 68;
+      return {
+        ...item,
+        slot: i,
+        hurtAt: -1,
+        hp: initial ? stats.hp : 0,
+        maxHp: stats.hp,
+        ready: initial,
+        cooldown: initial ? 0 : stats.reload,
+        x: p.x + Math.cos(angle) * orbit,
+        y: p.y + Math.sin(angle) * orbit,
+        vx: 0,
+        vy: 0,
+        hits: new Map(),
+      };
+    });
+    this.refreshStats(p);
+  }
+  refreshStats(p) {
+    p.maxHp =
+      100 +
+      (p.profile.level - 1) * 12 +
+      p.petals.reduce(
+        (sum, item) =>
+          sum + (item ? petalStats(item.type, item.rarity).bonusHp : 0),
+        0,
+      );
+    p.hp = Math.min(p.hp, p.maxHp);
+  }
+  input(p, msg) {
+    if (!Number.isFinite(msg.x) || !Number.isFinite(msg.y)) return false;
+    let x = clamp(msg.x, -1, 1),
+      y = clamp(msg.y, -1, 1);
+    const mag = Math.hypot(x, y);
+    if (mag > 1) {
+      x /= mag;
+      y /= mag;
+    }
+    p.input = { x, y };
+    p.inputAt = this.time;
+    p.stance = ["neutral", "attack", "defend"].includes(msg.stance)
+      ? msg.stance
+      : "neutral";
+    return true;
+  }
+  equipmentBank(p, name) {
+    if (name === "main") return p.profile.loadout;
+    if (name === "reserve") return p.profile.reserve;
+    return null;
+  }
+  validSlot(p, bank, slot) {
+    return (
+      !!this.equipmentBank(p, bank) &&
+      Number.isInteger(slot) &&
+      slot >= 0 &&
+      slot < slotsForLevel(p.profile.level)
+    );
+  }
+  available(p, type, rarity, except = -1, bank = "main") {
+    let used = 0;
+    for (const name of ["main", "reserve"])
+      for (const [i, item] of (this.equipmentBank(p, name) || []).entries())
+        if (
+          !(name === bank && i === except) &&
+          item?.type === type &&
+          item.rarity === rarity
+        )
+          used++;
+    return (p.profile.inventory[keyOf(type, rarity)] || 0) - used;
+  }
+  equip(p, msg) {
+    const { slot, petal, rarity } = msg,
+      bank = msg.bank === undefined ? "main" : msg.bank;
+    if (!p.alive) return "复活后可以更换花瓣";
+    if (!this.validSlot(p, bank, slot)) return "装备槽尚未解锁";
+    const items = this.equipmentBank(p, bank);
+    if (petal !== null) {
+      if (
+        typeof petal !== "string" ||
+        !Object.hasOwn(PETALS, petal) ||
+        !Number.isInteger(rarity) ||
+        rarity < 0 ||
+        rarity >= RARITIES.length
+      )
+        return "未知花瓣";
+      if (this.available(p, petal, rarity, slot, bank) < 1)
+        return "没有可用的同类花瓣";
+    }
+    items[slot] = petal === null ? null : { type: petal, rarity };
+    if (bank === "main") this.rebuildPetals(p);
+    this.profile(p);
+  }
+  movePetal(p, msg) {
+    if (!p.alive) return "复活后可以更换花瓣";
+    const { from, to } = msg;
+    if (!from || !to || typeof from !== "object" || typeof to !== "object")
+      return "无效的拖动";
+    if (from.bank === "inventory") {
+      if (
+        typeof from.petal !== "string" ||
+        !Object.hasOwn(PETALS, from.petal) ||
+        !Number.isInteger(from.rarity) ||
+        from.rarity < 0 ||
+        from.rarity >= RARITIES.length
+      )
+        return "无效的来源花瓣";
+      if (to.bank === "inventory") return;
+      if (!this.validSlot(p, to.bank, to.slot)) return "装备槽尚未解锁";
+      // Inventory is a count, not a physical slot: replacing a target returns
+      // its previous card to the free inventory without changing total counts.
+      return this.equip(p, {
+        bank: to.bank,
+        slot: to.slot,
+        petal: from.petal,
+        rarity: from.rarity,
+      });
+    }
+    if (!this.validSlot(p, from.bank, from.slot)) return "无效的来源槽";
+    const source = this.equipmentBank(p, from.bank),
+      item = source[from.slot];
+    if (!item) return "来源槽没有花瓣";
+    if (to.bank === "inventory") {
+      source[from.slot] = null;
+      if (from.bank === "main") this.rebuildPetals(p);
+      this.profile(p);
+      return;
+    }
+    if (!this.validSlot(p, to.bank, to.slot)) return "装备槽尚未解锁";
+    if (from.bank === to.bank && from.slot === to.slot) return;
+    const destination = this.equipmentBank(p, to.bank);
+    source[from.slot] = destination[to.slot] || null;
+    destination[to.slot] = item;
+    if (from.bank === "main" || to.bank === "main") this.rebuildPetals(p);
+    this.profile(p);
+  }
+  swap(p, msg) {
+    if (!p.alive) return "复活后可以切换花瓣";
+    if (!this.validSlot(p, "main", msg.slot)) return "装备槽尚未解锁";
+    const main = p.profile.loadout,
+      reserve = p.profile.reserve,
+      i = msg.slot;
+    [main[i], reserve[i]] = [reserve[i] || null, main[i] || null];
+    this.rebuildPetals(p);
+    this.profile(p);
+  }
+  craft(p, msg) {
+    const { petal, rarity } = msg;
+    if (
+      typeof petal !== "string" ||
+      !Object.hasOwn(PETALS, petal) ||
+      !Number.isInteger(rarity) ||
+      rarity < 0 ||
+      rarity >= CRAFT_CHANCE.length
+    )
+      return "此花瓣无法继续合成";
+    let available = this.available(p, petal, rarity);
+    if (available < 5) return "需要五个未装备的同类同稀有度花瓣";
+    const all = msg.all === true, chance = CRAFT_CHANCE[rarity];
+    let attempts = 0, successes = 0, consumed = 0;
+    if (all && chance === 1) {
+      successes = attempts = Math.floor(available / 5);
+      consumed = attempts * 5;
+    } else {
+      do {
+        const success = this.random() < chance;
+        const cost = success ? 5 : 2;
+        attempts++;
+        if (success) successes++;
+        consumed += cost;
+        available -= cost;
+      } while (all && available >= 5);
+    }
+    p.profile.inventory[keyOf(petal, rarity)] -= consumed;
+    if (successes) {
+      const key = keyOf(petal, rarity + 1);
+      p.profile.inventory[key] = (p.profile.inventory[key] || 0) + successes;
+    }
+    this.profile(p);
+    this.emit({ type: "craft", success: successes > 0, petal, rarity: rarity + 1,
+      all, attempts, successes, failures: attempts - successes, consumed }, p.id);
+  }
+  claimQuest(p) {
+    const q = p.profile.quest;
+    if (q.kills < q.target) return "任务尚未完成";
+    const rarity = Math.min(4, Math.floor(q.completed / 3));
+    const reward = q.reward;
+    const types = [
+      "basic",
+      "light",
+      "rose",
+      "rock",
+      "leaf",
+      "stinger",
+      "cactus",
+      "iris",
+    ];
+    for (let i = 0; i < reward; i++) {
+      const type = types[Math.floor(this.random() * types.length)];
+      const key = keyOf(type, rarity);
+      p.profile.inventory[key] = (p.profile.inventory[key] || 0) + 1;
+    }
+    q.completed++;
+    q.kills = 0;
+    q.target = 5 + Math.min(25, q.completed * 3);
+    q.reward = 3 + Math.min(7, q.completed);
+    this.profile(p);
+    this.emit(
+      {
+        type: "notice",
+        text: `任务完成，获得 ${reward} 个${RARITIES[rarity].zh}花瓣！`,
+      },
+      p.id,
+    );
+  }
+  respawn(p) {
+    if (p.alive) return;
+    p.x = WORLD.spawn.x;
+    p.y = WORLD.spawn.y;
+    p.alive = true;
+    p.input = { x: 0, y: 0 };
+    p.stance = "neutral";
+    this.rebuildPetals(p, true);
+    p.hp = p.maxHp;
+    p.invulnerableUntil = this.time + 5;
+    this.emit({ type: "notice", text: "在花园重生。背包和经验已保留。" }, p.id);
+  }
+  spawnMob(type, rarity, position) {
+    let x = position?.x ?? 360 + this.random() * (WORLD.width - 500),
+      y = position?.y ?? 160 + this.random() * (WORLD.height - 320);
+    if (
+      type !== "dummy" &&
+      Math.hypot(x - WORLD.spawn.x, y - WORLD.spawn.y) <
+      WORLD.safeRadius + 150
+    ) {
+      x += 650;
+    }
+    const region = x < 2200 ? 0 : x < 4400 ? 1 : 2;
+    if (!type) {
+      const types =
+        region === 0
+          ? ["ladybug", "ladybug", "bee", "ant", "beetle"]
+          : region === 1
+            ? ["cactus", "cactus", "scorpion", "ant", "beetle"]
+            : ["spider", "beetle", "bee", "ant"];
+      type = types[Math.floor(this.random() * types.length)];
+    }
+    if (rarity === undefined) {
+      const distance = clamp((x - 900) / 5000, 0, 1);
+      const roll = this.random();
+      rarity = clamp(
+        (region === 0 ? 0 : region === 1 ? 1 : 2) +
+          (roll > 0.92 ? 2 : roll > 0.55 ? 1 : 0) +
+          (distance > 0.8 && roll > 0.8 ? 1 : 0),
+        0,
+        5,
+      );
+    }
+    const base = MOBS[type],
+      s = RARITIES[rarity].scale;
+    const m = {
+      id: this.id("m"),
+      type,
+      rarity,
+      x,
+      y,
+      homeX: x,
+      homeY: y,
+      hp: base.hp * s,
+      maxHp: base.hp * s,
+      radius: base.radius * (1 + rarity * 0.12),
+      angle: this.random() * TAU,
+      walkAngle: this.random() * TAU,
+      walkUntil: 0,
+      poison: 0,
+      poisonUntil: 0,
+      poisonOwner: null,
+      contributors: new Map(),
+      lastHit: new Map(),
+      hurtAt: -1,
+    };
+    this.mobs.set(m.id, m);
+    return m;
+  }
+  addXp(p, xp) {
+    p.profile.xp += xp;
+    while (
+      p.profile.level < 100 &&
+      p.profile.xp >= xpForLevel(p.profile.level)
+    ) {
+      p.profile.xp -= xpForLevel(p.profile.level);
+      p.profile.level++;
+      while (p.profile.loadout.length < slotsForLevel(p.profile.level))
+        p.profile.loadout.push(null);
+      while (p.profile.reserve.length < slotsForLevel(p.profile.level))
+        p.profile.reserve.push(null);
+      this.refreshStats(p);
+      p.hp = p.maxHp;
+      this.emit({ type: "level", id: p.id, level: p.profile.level });
+    }
+    this.profile(p);
+  }
+  killMob(m, killer) {
+    if (MOBS[m.type].training) return;
+    if (!this.mobs.delete(m.id)) return;
+    const contributors = [...m.contributors]
+      .filter(([id, at]) => this.players.get(id)?.alive && this.time - at < 15)
+      .map(([id]) => this.players.get(id));
+    if (killer && !contributors.includes(killer)) contributors.push(killer);
+    for (const p of contributors) {
+      p.profile.kills++;
+      p.profile.quest.kills = Math.min(
+        p.profile.quest.target,
+        p.profile.quest.kills + 1,
+      );
+      this.addXp(p, Math.round(MOBS[m.type].xp * RARITIES[m.rarity].scale));
+    }
+    const count = MOBS[m.type].boss ? 8 : 1 + (this.random() < 0.3 ? 1 : 0);
+    for (let i = 0; i < count; i++) {
+      const types = MOBS[m.type].drops,
+        type = types[Math.floor(this.random() * types.length)];
+      const rarity = Math.max(0, m.rarity - (this.random() < 0.55 ? 1 : 0));
+      const scatterAngle = this.random() * TAU;
+      const scatterRadius = 18 + this.random() * 26;
+      const drop = {
+        id: this.id("d"),
+        type,
+        rarity,
+        x: m.x + Math.cos(scatterAngle) * scatterRadius,
+        y: m.y + Math.sin(scatterAngle) * scatterRadius,
+        fromX: m.x,
+        fromY: m.y,
+        born: this.time,
+        availableAt: this.time + DROP_FLIGHT_SECONDS,
+        owner: killer?.id || contributors[0]?.id,
+        expires: this.time + 90,
+        publicAt: this.time + 18,
+      };
+      this.drops.set(drop.id, drop);
+      this.emit(
+        {
+          type: "dropSpawn",
+          id: drop.id,
+          petal: drop.type,
+          rarity: drop.rarity,
+          x: drop.x,
+          y: drop.y,
+          fromX: drop.fromX,
+          fromY: drop.fromY,
+          born: drop.born,
+          duration: DROP_FLIGHT_SECONDS,
+        },
+        drop.owner,
+      );
+    }
+    this.emit({ type: "kill", id: m.id, x: m.x, y: m.y, mob: m.type,
+      rarity: m.rarity, radius: m.radius, angle: m.angle });
+    if (MOBS[m.type].boss)
+      this.emit({
+        type: "notice",
+        text: `${killer?.name || "花朵们"} 击败了${RARITIES[m.rarity].zh}蚁后！`,
+      });
+  }
+  damageMob(m, damage, p, kind = "mob") {
+    const training = MOBS[m.type].training;
+    m.hp = training ? m.maxHp : m.hp - damage;
+    m.hurtAt = this.time;
+    if (p && !training) m.contributors.set(p.id, this.time);
+    this.emit({
+      type: "hit",
+      id: m.id,
+      x: m.x,
+      y: m.y,
+      damage: round(damage),
+      kind: "mob",
+      cause: kind,
+    });
+    if (m.hp <= 0) this.killMob(m, p);
+  }
+  simulatePetals(living, dt) {
+    for (const p of living) {
+      if (!p.alive) continue;
+      for (const petal of p.petals) {
+        if (!petal?.ready) continue;
+        const stats = petalStats(petal.type, petal.rarity);
+        const obstacles = [...this.mobs.values()];
+        const contacts = advancePetal(
+          petal,
+          { x: petal.targetX, y: petal.targetY },
+          obstacles,
+          stats.radius,
+          dt,
+        );
+        projectPetalOutside(petal, obstacles, stats.radius, contacts);
+        for (const id of contacts) {
+          const mob = this.mobs.get(id);
+          if (!mob || petal.hits.get(id) === this.tick) continue;
+          petal.hits.set(id, this.tick);
+          this.damageMob(mob, stats.damage, p);
+          petal.hp -=
+            MOBS[mob.type].damage *
+            Math.sqrt(RARITIES[mob.rarity].scale) *
+            0.65;
+          petal.hurtAt = this.time;
+          this.emit({
+            type: "hit",
+            kind: "petal",
+            id: p.id,
+            owner: p.id,
+            slot: petal.slot,
+            x: petal.x,
+            y: petal.y,
+            damage: round(
+              MOBS[mob.type].damage *
+                Math.sqrt(RARITIES[mob.rarity].scale) *
+                0.65,
+            ),
+          });
+          if (stats.poison && this.mobs.has(id)) {
+            mob.poison = stats.poison;
+            mob.poisonUntil = this.time + 3;
+            mob.poisonOwner = p.id;
+          }
+          if (petal.hp <= 0) {
+            petal.hp = 0;
+            petal.ready = false;
+            petal.cooldown = stats.reload;
+            petal.vx = petal.vy = 0;
+            break;
+          }
+        }
+      }
+    }
+  }
+  resolveBodyContacts(living) {
+    for (const m of this.mobs.values()) {
+      for (const p of living) {
+        if (!p.alive || dist2(m, p) >= (m.radius + 24) ** 2) continue;
+        const angle = Math.atan2(p.y - m.y, p.x - m.x);
+        const overlap = m.radius + 24 - Math.sqrt(dist2(m, p));
+        p.x = clamp(
+          p.x + Math.cos(angle) * overlap * 0.7,
+          30,
+          WORLD.width - 30,
+        );
+        p.y = clamp(
+          p.y + Math.sin(angle) * overlap * 0.7,
+          30,
+          WORLD.height - 30,
+        );
+        if (MOBS[m.type].training) continue;
+        if (
+          m.lastHit.get(p.id) === this.tick ||
+          p.invulnerableUntil > this.time
+        )
+          continue;
+        const damage =
+          MOBS[m.type].damage *
+          Math.sqrt(RARITIES[m.rarity].scale) *
+          (p.stance === "defend" ? 0.6 : 1);
+        p.hp -= damage;
+        m.lastHit.set(p.id, this.tick);
+        this.emit({
+          type: "hit",
+          x: p.x,
+          y: p.y,
+          damage: round(damage),
+          kind: "player",
+          id: p.id,
+        });
+        if (p.hp <= 0) {
+          p.hp = 0;
+          p.alive = false;
+          p.deathTime = this.time;
+          p.input = { x: 0, y: 0 };
+          this.emit({ type: "death", id: p.id });
+        }
+      }
+    }
+  }
+  update(dt = TICK_SECONDS) {
+    this.time += dt;
+    this.tick++;
+    const living = [...this.players.values()].filter((p) => p.alive);
+    for (const p of living) {
+      p.previousX = p.x;
+      p.previousY = p.y;
+      if (this.time - p.inputAt > 0.7) {
+        p.input = { x: 0, y: 0 };
+        p.stance = "neutral";
+      }
+      const speed =
+        165 +
+        p.petals.reduce(
+          (sum, item) => sum + (item ? PETALS[item.type].speed || 0 : 0),
+          0,
+        );
+      const safe = dist2(p, WORLD.spawn) < WORLD.safeRadius ** 2;
+      p.x = clamp(p.x + p.input.x * speed * dt, 30, WORLD.width - 30);
+      p.y = clamp(p.y + p.input.y * speed * dt, 30, WORLD.height - 30);
+      const spin =
+        1.9 +
+        p.petals.reduce(
+          (s, item) => s + (item ? PETALS[item.type].spin || 0 : 0),
+          0,
+        );
+      p.angle = (p.angle + spin * dt) % TAU;
+      const radius =
+        p.stance === "attack" ? 112 : p.stance === "defend" ? 42 : 68;
+      let healing = safe ? 10 : 1;
+      const orbitCount = Math.max(1, p.petals.filter(Boolean).length);
+      let orbitIndex = 0;
+      for (let i = 0; i < p.petals.length; i++) {
+        const petal = p.petals[i];
+        if (!petal) continue;
+        const stats = petalStats(petal.type, petal.rarity);
+        const angle = p.angle + (TAU * orbitIndex++) / orbitCount;
+        petal.targetX = p.x + Math.cos(angle) * radius;
+        petal.targetY = p.y + Math.sin(angle) * radius;
+        if (!petal.ready) {
+          petal.x = petal.targetX;
+          petal.y = petal.targetY;
+          petal.vx = petal.vy = 0;
+          petal.cooldown -= dt;
+          if (petal.cooldown <= 0) {
+            petal.ready = true;
+            petal.hp = stats.hp;
+            petal.hits.clear();
+            petal.hurtAt = -1;
+          }
+        }
+        if (petal.ready)
+          healing += stats.heal * (p.stance === "attack" ? 0.5 : 1);
+      }
+      p.hp = Math.min(p.maxHp, p.hp + healing * dt);
+      for (const drop of this.drops.values()) {
+        if (drop.expires <= this.time || (drop.availableAt || 0) > this.time)
+          continue;
+        if (drop.owner && drop.owner !== p.id && drop.publicAt > this.time)
+          continue;
+        if (dist2(p, drop) < 95 ** 2) {
+          const key = keyOf(drop.type, drop.rarity);
+          p.profile.inventory[key] = (p.profile.inventory[key] || 0) + 1;
+          this.drops.delete(drop.id);
+          this.profile(p);
+          this.emit(
+            {
+              type: "pickup",
+              dropId: drop.id,
+              x: drop.x,
+              y: drop.y,
+              petal: drop.type,
+              rarity: drop.rarity,
+            },
+            p.id,
+          );
+        }
+      }
+    }
+    for (const m of this.mobs.values()) {
+      m.previousX = m.x;
+      m.previousY = m.y;
+      const base = MOBS[m.type];
+      if (base.training) {
+        m.x = m.homeX;
+        m.y = m.homeY;
+        m.angle = 0;
+      } else {
+        let target = null,
+          best = base.aggro ** 2;
+        for (const p of living) {
+          if (!p.alive || dist2(p, WORLD.spawn) < (WORLD.safeRadius - 30) ** 2)
+            continue;
+          const d = dist2(m, p);
+          if (d < best) {
+            target = p;
+            best = d;
+          }
+        }
+        let speed = base.speed * (1 + m.rarity * 0.035);
+        if (target) {
+          m.angle = Math.atan2(target.y - m.y, target.x - m.x);
+        } else {
+          if (this.time > m.walkUntil) {
+            m.walkAngle = this.random() * TAU;
+            m.walkUntil = this.time + 2 + this.random() * 4;
+          }
+          m.angle = m.walkAngle;
+          speed *= 0.3;
+          if (dist2(m, WORLD.spawn) < (WORLD.safeRadius + 100) ** 2)
+            m.angle = Math.atan2(m.y - WORLD.spawn.y, m.x - WORLD.spawn.x);
+        }
+        m.x = clamp(
+          m.x + Math.cos(m.angle) * speed * dt,
+          m.radius,
+          WORLD.width - m.radius,
+        );
+        m.y = clamp(
+          m.y + Math.sin(m.angle) * speed * dt,
+          m.radius,
+          WORLD.height - m.radius,
+        );
+      }
+      if (m.poisonUntil > this.time && m.poison > 0) {
+        const damage = m.poison * dt;
+        m.hp = base.training ? m.maxHp : m.hp - damage;
+        m.hurtAt = this.time;
+        this.emit({
+          type: "hit", id: m.id, kind: "mob", cause: "poison",
+          x: m.x, y: m.y, damage,
+        });
+        if (m.hp <= 0) {
+          this.killMob(m, this.players.get(m.poisonOwner));
+          continue;
+        }
+      }
+      // Bound cooldown maps by the live entity set, even during long sessions.
+      if (this.tick % 300 === 0) {
+        for (const id of m.lastHit.keys())
+          if (!this.players.has(id)) m.lastHit.delete(id);
+        for (const id of m.contributors.keys())
+          if (!this.players.has(id)) m.contributors.delete(id);
+      }
+    }
+    // A broad grid limits crowd resolution to neighboring cells.
+    const grid = new Map();
+    const cellSize = 160;
+    for (const m of this.mobs.values()) {
+      const cx = Math.floor(m.x / cellSize),
+        cy = Math.floor(m.y / cellSize);
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (const n of grid.get(`${cx + dx},${cy + dy}`) || []) {
+            const d2 = dist2(m, n),
+              r = m.radius + n.radius;
+            if (d2 < r * r) {
+              const d = Math.sqrt(d2) || 1,
+                overlap = r - d,
+                ax = (m.x - n.x) / d,
+                ay = (m.y - n.y) / d,
+                fixedM = !!MOBS[m.type].training,
+                fixedN = !!MOBS[n.type].training,
+                shareM = fixedM ? 0 : fixedN ? 1 : 0.5,
+                shareN = fixedN ? 0 : fixedM ? 1 : 0.5;
+              m.x += ax * overlap * shareM;
+              m.y += ay * overlap * shareM;
+              n.x -= ax * overlap * shareN;
+              n.y -= ay * overlap * shareN;
+            }
+          }
+      const key = `${cx},${cy}`;
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(m);
+    }
+    for (const m of this.mobs.values()) {
+      m.vx = dt > 0 ? (m.x - m.previousX) / dt : 0;
+      m.vy = dt > 0 ? (m.y - m.previousY) / dt : 0;
+    }
+    this.simulatePetals(living, dt);
+    this.resolveBodyContacts(living);
+    for (const p of living) {
+      p.vx = dt > 0 ? (p.x - p.previousX) / dt : 0;
+      p.vy = dt > 0 ? (p.y - p.previousY) / dt : 0;
+    }
+    for (const drop of this.drops.values())
+      if (drop.expires < this.time) this.drops.delete(drop.id);
+    if (this.tick % 150 === 0)
+      for (const p of this.players.values())
+        for (const petal of p.petals)
+          if (petal)
+            for (const id of petal.hits.keys())
+              if (!this.mobs.has(id)) petal.hits.delete(id);
+    this.spawnTimer += dt;
+    if (this.spawnTimer >= 2) {
+      this.spawnTimer = 0;
+      if ([...this.mobs.values()].filter(m => !MOBS[m.type].training).length < 124) this.spawnMob();
+      if (![...this.mobs.values()].some((m) => m.type === "queen"))
+        this.spawnMob("queen", 3, { x: 5500, y: 2100 });
+    }
+  }
+  snapshot(viewer) {
+    const visible = (e) => !viewer || dist2(e, viewer) < 1600 ** 2;
+    return {
+      type: "state",
+      tick: this.tick,
+      time: Math.round(this.time * 1000) / 1000,
+      online: this.players.size,
+      players: [...this.players.values()]
+        .filter((p) => p.id === viewer?.id || visible(p))
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          x: round(p.x),
+          y: round(p.y),
+          vx: Math.round((p.vx || 0) * 100) / 100,
+          vy: Math.round((p.vy || 0) * 100) / 100,
+          hp: round(p.hp),
+          maxHp: round(p.maxHp),
+          level: p.profile.level,
+          angle: Math.round(p.angle * 10000) / 10000,
+          stance: p.stance,
+          alive: p.alive,
+          invulnerable: p.invulnerableUntil > this.time,
+          petals: p.petals.map((item) =>
+            item
+              ? {
+                  type: item.type,
+                  rarity: item.rarity,
+                  x: round(item.x),
+                  y: round(item.y),
+                  vx: Math.round((item.vx || 0) * 100) / 100,
+                  vy: Math.round((item.vy || 0) * 100) / 100,
+                  hp: round(item.hp),
+                  maxHp: round(item.maxHp),
+                  ready: item.ready,
+                  slot: item.slot,
+                  hurtAt: item.hurtAt,
+                }
+              : null,
+          ),
+        })),
+      mobs: [...this.mobs.values()].filter(visible).map((m) => ({
+        id: m.id,
+        type: m.type,
+        rarity: m.rarity,
+        x: round(m.x),
+        y: round(m.y),
+        vx: Math.round((m.vx || 0) * 100) / 100,
+        vy: Math.round((m.vy || 0) * 100) / 100,
+        hp: round(m.hp),
+        maxHp: round(m.maxHp),
+        radius: round(m.radius),
+        angle: Math.round(m.angle * 10000) / 10000,
+        hurtAt: m.hurtAt,
+      })),
+      drops: [...this.drops.values()]
+        .filter(
+          (d) =>
+            visible(d) &&
+            (!d.owner || d.owner === viewer?.id || d.publicAt <= this.time),
+        )
+        .map(({ id, type, rarity, x, y, fromX, fromY, born, availableAt }) => ({
+          id,
+          type,
+          rarity,
+          x: round(x),
+          y: round(y),
+          fromX: fromX ?? x,
+          fromY: fromY ?? y,
+          born: born ?? -1,
+          availableAt: availableAt ?? 0,
+        })),
+      leaderboard: [...this.players.values()]
+        .sort(
+          (a, b) =>
+            b.profile.level - a.profile.level ||
+            b.profile.kills - a.profile.kills,
+        )
+        .slice(0, 5)
+        .map((p) => ({
+          name: p.name,
+          level: p.profile.level,
+          kills: p.profile.kills,
+        })),
+    };
+  }
+}
