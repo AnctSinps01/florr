@@ -1,10 +1,11 @@
 import { MOBS } from "./catalog.js";
 
 export const FLOWER_RADIUS = 24;
+export const PLAYER_HIT_KNOCKBACK_DISTANCE = 6;
 export const MOB_GROWTH = Object.freeze({
-  damage: 2.0,
-  size: 1.2,
-  hp: 2.0,
+  damage: 1.5,
+  size: 1.25,
+  hp: 1.5,
 });
 
 export const mobStats = (type, rarity = 0) => {

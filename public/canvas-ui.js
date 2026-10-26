@@ -7,6 +7,7 @@ import {
   slotsForLevel,
   petalStats,
 } from "/shared/catalog.js";
+import { drawPetalTooltip } from "/petal-tooltip.js";
 const INK = "#244b3d",
   MUTED = "#71836a",
   CREAM = "#fffdf2",
@@ -30,6 +31,11 @@ const PANEL_THEMES = Object.freeze({
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const inside = (p, r) =>
   !!r && p.x >= r.x && p.y >= r.y && p.x <= r.x + r.w && p.y <= r.y + r.h;
+const formatCardCount = (count) => {
+  if (count <= 1000) return String(count);
+  const compact = count < 10000 ? Math.floor(count / 100) / 10 : Math.floor(count / 1000);
+  return `${compact}k`;
+};
 const font = (size, weight = 500) =>
   `${weight} ${size}px Inter,"Segoe UI","Microsoft YaHei",sans-serif`;
 const $ = (id) => document.getElementById(id),
@@ -54,6 +60,7 @@ export class CanvasUI {
     this.scroll = { inventory: 0, craft: 0, chat: 0 };
     this.scrollAreas = {};
     this.hover = null;
+    this.mousePosition = null;
     this.blockPointer = false;
     this.composing = false;
     $("chatInput").addEventListener(
@@ -90,9 +97,14 @@ export class CanvasUI {
       },
       { passive: false, capture: true },
     );
-    window.addEventListener("blur", () => this.cancel());
+    canvas.addEventListener("pointerleave", () => {
+      this.mousePosition = null;
+      this.hover = null;
+      this.blockPointer = false;
+    });
+    window.addEventListener("blur", () => this.cancel(true));
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) this.cancel();
+      if (document.hidden) this.cancel(true);
     });
   }
   displayState(state = this.getState()) {
@@ -168,6 +180,9 @@ export class CanvasUI {
     } catch { settle(false); }
     return true;
   }
+  blocksMouseFollow() {
+    return ["inventoryPanel", "craftWindow", "settingsModal"].some(shown);
+  }
   get blocksWorldPointer() {
     return this.blockPointer || this.pointers.size > 0;
   }
@@ -184,7 +199,7 @@ export class CanvasUI {
   setScroll(key, value) {
     this.scroll[key] = clamp(value, 0, this.scrollAreas[key]?.max || 0);
   }
-  cancel() {
+  cancel(forgetPosition = false) {
     if (this.drag?.active)
       this.returnCard(this.drag.petal, this.drag.x, this.drag.y, this.drag.from);
     this.drag = null;
@@ -200,7 +215,8 @@ export class CanvasUI {
       } catch {}
     }
     this.blockPointer = false;
-    this.actions.clearPointer();
+    if (forgetPosition) { this.mousePosition = null; this.hover = null; }
+    this.actions.clearPointer(forgetPosition);
   }
   returnCard(petal, x, y, from = null) {
     if (!petal) return;
@@ -244,6 +260,10 @@ export class CanvasUI {
     if (!s.joined) return;
     const p = { x: e.clientX, y: e.clientY },
       owned = this.pointers.get(e.pointerId);
+    if (e.pointerType !== "touch" && ["pointerdown", "pointermove", "pointerup"].includes(e.type)) {
+      this.mousePosition = p;
+      this.actions.trackPointer?.(p);
+    }
     if (e.type === "pointerdown") {
       const r = this.hit(p);
       if (this.rarityPicker && (!r || (r.id !== "rarity-picker" && r.id !== "closeRarityPicker" &&
@@ -596,9 +616,9 @@ export class CanvasUI {
         c.strokeStyle = "#244b3db8";
         c.lineWidth = 2.6;
         c.lineJoin = "round";
-        c.strokeText(`x${options.count}`, 0, 0);
+        c.strokeText(`x${formatCardCount(options.count)}`, 0, 0);
         c.fillStyle = "#fffdf2";
-        c.fillText(`x${options.count}`, 0, 0);
+        c.fillText(`x${formatCardCount(options.count)}`, 0, 0);
         c.restore();
       }
     } else if (!options.empty)
@@ -710,6 +730,17 @@ export class CanvasUI {
     if (shown("connection")) this.drawConnection(c, width, height);
     this.drawToasts(c, width, height);
     this.drawFloatingCards(c, now);
+    if (this.mousePosition && !this.drag?.active && !s.dead) {
+      const hovered = this.hit(this.mousePosition);
+      if (hovered?.petal && ["petal", "craftCell", "slot"].includes(hovered.kind) &&
+          (hovered.kind === "slot" || hovered.freeCount > 0)) {
+        drawPetalTooltip(c, {
+          petal: hovered.petal, anchor: hovered, mouse: this.mousePosition, width, height,
+          drawPetal: this.drawPetal, profile: s.profile,
+          count: hovered.kind === "craftCell" ? hovered.freeCount : null,
+        });
+      }
+    }
     c.restore();
   }
   drawHud(c, s, w) {
@@ -850,16 +881,6 @@ export class CanvasUI {
       c.fillStyle = b.color;
       c.fillRect(ox + b.x * scale, oy + b.y * scale, b.w * scale, b.h * scale);
     }
-    c.beginPath();
-    c.arc(
-      ox + world.spawn.x * scale,
-      oy + world.spawn.y * scale,
-      world.safeRadius * scale,
-      0,
-      Math.PI * 2,
-    );
-    c.fillStyle = "#fff8d466";
-    c.fill();
     for (const m of s.snapshot?.mobs || []) {
       c.beginPath();
       c.arc(
@@ -932,6 +953,8 @@ export class CanvasUI {
   startSwap(from, to, source, target, now = performance.now()) {
     this.swapAnimations = this.swapAnimations.filter((a) => ![from, to].some((p) =>
       (a.from.bank === p.bank && a.from.slot === p.slot) || (a.to.bank === p.bank && a.to.slot === p.slot)));
+    this.returnAnimations = this.returnAnimations.filter(a => a.toInventory || !a.from ||
+      ![from, to].some(p => p.bank === a.from.bank && p.slot === a.from.slot));
     const duration = this.getState().prefs.motion ? SLOT_SWAP_MOTION.reducedDuration : SLOT_SWAP_MOTION.duration;
     for (const [a, b, petal, direction] of [[from, to, source, 1], [to, from, target, -1]])
       if (petal) this.swapAnimations.push({ from: a, to: b, petal: { ...petal }, start: now, duration, direction });
@@ -960,15 +983,18 @@ export class CanvasUI {
         first.y + first.h / 2, 10 * scale, "#476949", 700, "center");
       for (let i = 0; i < n; i++) {
         const petal = current[bank][i] || null, r = this.slotRect(bank, i),
-          flying = this.swapAnimations.some((a) => [a.from, a.to].some((p) => p.bank === bank && p.slot === i));
-        this.card(c, flying ? null : petal, r, { index: i === 9 ? 0 : i + 1, scale,
-          faded: this.drag?.active && this.drag.from.bank === bank && this.drag.from.slot === i });
+          flying = this.swapAnimations.some(a => [a.from, a.to].some(p => p.bank === bank && p.slot === i)),
+          lifted = this.drag?.active && this.drag.from.bank === bank && this.drag.from.slot === i,
+          returning = this.returnAnimations.some(a => !a.toInventory && a.from?.bank === bank &&
+            a.from.slot === i && this.now - a.start < a.duration),
+          hidden = flying || lifted || returning;
+        this.card(c, hidden ? null : petal, r, { index: i === 9 ? 0 : i + 1, scale });
         if (this.drag?.target?.bank === bank && this.drag.target.slot === i) {
           c.strokeStyle = "#fffbe6"; c.lineWidth = 3 * scale; c.beginPath();
           c.roundRect(r.x - 3 * scale, r.y - 3 * scale, r.w + 6 * scale, r.h + 6 * scale, 12 * scale); c.stroke();
         }
         this.region(bank === "main" ? `slot-${i}` : `reserve-slot-${i}`, r, {
-          kind: "slot", bank, slot: i, from: { bank, slot: i }, petal: flying ? null : petal,
+          kind: "slot", bank, slot: i, from: { bank, slot: i }, petal: hidden ? null : petal,
           disabled: s.dead || !s.connected || s.craftMode });
       }
     }
@@ -980,9 +1006,10 @@ export class CanvasUI {
         bend = Math.sin(t * Math.PI) * (s.prefs.motion ? 0 : SLOT_SWAP_MOTION.bend) * a.direction,
         r = { x: from.x + (to.x - from.x) * ease + bend, y: from.y + (to.y - from.y) * ease,
           w: from.w + (to.w - from.w) * ease, h: from.h + (to.h - from.h) * ease };
-      this.card(c, a.petal, r, { index: a.to.slot === 9 ? 0 : a.to.slot + 1, scale: r.w / size });
       const destination = current[a.to.bank][a.to.slot],
         owner = same(destination, a.petal) ? a.to : a.from;
+      if (this.drag?.active && this.drag.from.bank === owner.bank && this.drag.from.slot === owner.slot) continue;
+      this.card(c, a.petal, r, { index: a.to.slot === 9 ? 0 : a.to.slot + 1, scale: r.w / size });
       this.region(`swap-${a.to.bank}-${a.to.slot}`, r, { kind: "slot", bank: owner.bank,
         slot: owner.slot, from: owner, petal: a.petal, animated: true,
         disabled: s.dead || !s.connected || s.craftMode });
@@ -994,7 +1021,7 @@ export class CanvasUI {
       bottom = this.bottom.stacked && this.bottom.equipment.x < 58
         ? Math.min(chatTop - 10, this.equipmentTop - 10) : chatTop - 10,
       entries = [["inventoryBtn", "inventory", "bag", "B"], ["craftPanelBtn", "craft", "craft", "C"],
-        ["settingsPanelBtn", "settings", "settings", "O"]],
+        ["settingsPanelBtn", "settings", "settings", "Esc"]],
       size = Math.min(this.mobile ? 40 : 44, Math.max(20, (bottom - 8 - (entries.length - 1) * gap) / entries.length));
     for (let i = 0; i < entries.length; i++) {
       const [id, panelName, icon, key] = entries[i],
@@ -1005,9 +1032,13 @@ export class CanvasUI {
       this.box(c, r, active ? "#bfd19b" : this.hover?.id === id ? "#b9cda0" : "#91ad7e", "#466446", 8);
       this.box(c, { x: r.x + 2, y: r.y + 2, w: r.w - 4, h: r.h - 4 }, "#ffffff00", "#e4efd177", 6);
       this.drawContentIcon(c, icon, r);
-      this.box(c, { x: r.x + size - 16, y: r.y + size - 9, w: 23, h: 14 }, "#e5eacbf5", "#56734c", 4);
-      this.text(c, `[${key}]`, r.x + size - 4, r.y + size - 2, 8, INK, 750, "center");
-      this.region(id, { ...r, w: size + 7, h: size + 5 }, { kind: "button", panelName });
+      const hint = `[${key}]`;
+      c.font = font(8, 750);
+      const hintWidth = Math.ceil(c.measureText(hint).width) + 2,
+        hintRight = r.x + size, hintY = r.y + size - 9;
+      this.box(c, { x: hintRight - hintWidth, y: hintY, w: hintWidth, h: 13 }, "#e5eacbf5", "#56734c", 3);
+      this.text(c, hint, hintRight - 1, hintY + 6.5, 8, INK, 750, "right");
+      this.region(id, { ...r, h: size + 4 }, { kind: "button", panelName });
     }
   }
   drawContentIcon(c, icon, r) {
@@ -1250,7 +1281,7 @@ export class CanvasUI {
       ph = Math.min(PANEL_LAYOUT.craftHeight, Math.max(1, h - 2 * margin)),
       y = h - (ph + margin) * this.panelMotion.craft,
       rowLabel = 0, scrollbar = 8, count = RARITIES.length,
-      size = Math.min(this.panelCardSize(), (pw - 2 * pad - rowLabel - scrollbar - gap * (count - 1)) / count),
+      size = Math.min(this.panelCardSize(), (pw - 2 * pad - rowLabel - scrollbar - gap * count) / count),
       controlsHeight = Math.min(PANEL_LAYOUT.craftControlsHeight, Math.max(112, ph - 74)),
       gridHeader = 8, types = Object.keys(PETALS),
       contentHeight = types.length * (size + gap) - gap + 4,
@@ -1291,7 +1322,7 @@ export class CanvasUI {
     c.beginPath(); c.moveTo(x + pad, splitY); c.lineTo(x + pw - pad, splitY); c.stroke(); c.restore();
     const area = { x: x + pad, y: splitY + gridHeader, w: pw - 2 * pad,
       h: Math.max(1, ph - controlsHeight - gridHeader - pad) },
-      gridOffset = 0;
+      gridOffset = gap;
     this.box(c, { x: area.x - 1, y: area.y - 1, w: area.w + 2, h: area.h + 2 }, PANEL_THEMES.craft.well, "#6a7d5866", 5);
     this.scrollArea(c, "craft", area, contentHeight, scroll => {
       for (let row = 0; row < types.length; row++) {
@@ -1350,11 +1381,11 @@ export class CanvasUI {
     c.fillStyle = "#213e3538";
     c.fillRect(0, 0, w, h);
     c.restore();
-    const pw = Math.min(360, w - 32),
-      ph = Math.min(328, h - 24),
-      x = (w - pw) / 2,
-      targetY = (h - ph) / 2,
-      y = targetY + (h - targetY + 12) * (1 - this.panelMotion.settings);
+    const margin = PANEL_LAYOUT.margin, player = this.panels.player,
+      pw = Math.min(360, w - 2 * margin),
+      y = (player ? player.y + player.h : margin + 90) + margin,
+      ph = Math.min(328, Math.max(150, h - y - margin)),
+      x = margin - (pw + margin) * (1 - this.panelMotion.settings);
     this.panel(c, "settings", { x, y, w: pw, h: ph });
     this.text(c, "花园设置", x + 20, y + 28, 19, "#f5f5df", 750);
     this.button(

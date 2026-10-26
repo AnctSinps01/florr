@@ -221,7 +221,7 @@ export const WORLD = {
   width: 6400,
   height: 4200,
   spawn: { x: 620, y: 2100 },
-  safeRadius: 300,
+  safeRadius: 0,
   biomes: [
     {
       id: "garden",

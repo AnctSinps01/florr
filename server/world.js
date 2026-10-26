@@ -12,7 +12,7 @@ import {
 
 import { advancePetal, projectPetalOutside } from "../shared/petal-physics.js";
 import { TICK_SECONDS, DROP_FLIGHT_SECONDS } from "../shared/simulation.js";
-import { FLOWER_RADIUS, mobStats } from "../shared/balance.js";
+import { FLOWER_RADIUS, PLAYER_HIT_KNOCKBACK_DISTANCE, mobStats } from "../shared/balance.js";
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -73,7 +73,7 @@ export class GameWorld {
       stance: "neutral",
       input: { x: 0, y: 0 },
       inputAt: this.time,
-      invulnerableUntil: this.time + 5,
+      invulnerableUntil: 0,
       petals: [],
       lastBodyHit: 0,
       deathTime: 0,
@@ -327,19 +327,12 @@ export class GameWorld {
     p.stance = "neutral";
     this.rebuildPetals(p, true);
     p.hp = p.maxHp;
-    p.invulnerableUntil = this.time + 5;
+    p.invulnerableUntil = 0;
     this.emit({ type: "notice", text: "在花园重生。背包和经验已保留。" }, p.id);
   }
   spawnMob(type, rarity, position) {
     let x = position?.x ?? 360 + this.random() * (WORLD.width - 500),
       y = position?.y ?? 160 + this.random() * (WORLD.height - 320);
-    if (
-      type !== "dummy" &&
-      Math.hypot(x - WORLD.spawn.x, y - WORLD.spawn.y) <
-      WORLD.safeRadius + 150
-    ) {
-      x += 650;
-    }
     const region = x < 2200 ? 0 : x < 4400 ? 1 : 2;
     if (!type) {
       const types =
@@ -550,7 +543,6 @@ export class GameWorld {
           FLOWER_RADIUS,
           WORLD.height - FLOWER_RADIUS,
         );
-        if (MOBS[m.type].training) continue;
         if (
           m.lastHit.get(p.id) === this.tick ||
           p.invulnerableUntil > this.time
@@ -560,6 +552,12 @@ export class GameWorld {
           mobStats(m.type, m.rarity).damage *
           (p.stance === "defend" ? 0.6 : 1);
         p.hp -= damage;
+        if (damage > 0) {
+          p.x = clamp(p.x + Math.cos(angle) * PLAYER_HIT_KNOCKBACK_DISTANCE,
+            FLOWER_RADIUS, WORLD.width - FLOWER_RADIUS);
+          p.y = clamp(p.y + Math.sin(angle) * PLAYER_HIT_KNOCKBACK_DISTANCE,
+            FLOWER_RADIUS, WORLD.height - FLOWER_RADIUS);
+        }
         m.lastHit.set(p.id, this.tick);
         this.emit({
           type: "hit",
@@ -596,7 +594,6 @@ export class GameWorld {
           (sum, item) => sum + (item ? PETALS[item.type].speed || 0 : 0),
           0,
         );
-      const safe = dist2(p, WORLD.spawn) < WORLD.safeRadius ** 2;
       p.x = clamp(
         p.x + p.input.x * speed * dt,
         FLOWER_RADIUS,
@@ -616,7 +613,7 @@ export class GameWorld {
       p.angle = (p.angle + spin * dt) % TAU;
       const radius =
         p.stance === "attack" ? 112 : p.stance === "defend" ? 42 : 68;
-      let healing = safe ? 10 : 1;
+      let healing = 1;
       const orbitCount = Math.max(1, p.petals.filter(Boolean).length);
       let orbitIndex = 0;
       for (let i = 0; i < p.petals.length; i++) {
@@ -678,11 +675,7 @@ export class GameWorld {
         let target = null,
           best = base.aggro ** 2;
         for (const p of living) {
-          if (
-          !p.alive ||
-          dist2(p, WORLD.spawn) < (WORLD.safeRadius - FLOWER_RADIUS) ** 2
-        )
-            continue;
+          if (!p.alive) continue;
           const d = dist2(m, p);
           if (d < best) {
             target = p;
@@ -699,8 +692,6 @@ export class GameWorld {
           }
           m.angle = m.walkAngle;
           speed *= 0.3;
-          if (dist2(m, WORLD.spawn) < (WORLD.safeRadius + 100) ** 2)
-            m.angle = Math.atan2(m.y - WORLD.spawn.y, m.x - WORLD.spawn.x);
         }
         m.x = clamp(
           m.x + Math.cos(m.angle) * speed * dt,

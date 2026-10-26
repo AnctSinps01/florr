@@ -775,7 +775,6 @@ function openChat() {
   if (!joined) return;
   visible("chatForm", true);
   visible("chatBtn", false);
-  keys.clear();
   pointer.attack = pointer.defend = false;
   $("chatInput").focus();
 }
@@ -793,10 +792,17 @@ $("chatForm").onsubmit = (e) => {
   $("chatInput").value = "";
   closeChat();
 };
+const MOVEMENT_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+const MOUSE_FOLLOW_SLOW_RADIUS = 34;
 function typing() {
   return ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName);
 }
 window.addEventListener("keydown", (e) => {
+  // Movement stays independent of focused UI, including the chat input.
+  if (joined && MOVEMENT_KEYS.has(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    keys.add(e.code);
+    if (!typing() && !e.isComposing && e.keyCode !== 229) e.preventDefault();
+  }
   if (typing() || e.isComposing || e.keyCode === 229) {
     if (e.key === "Escape" && !e.isComposing) closeChat();
     return;
@@ -826,7 +832,6 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.code === "KeyB") togglePanel("inventory");
   if (e.code === "KeyC") togglePanel("craft");
-  if (e.code === "KeyO") togglePanel("settings");
   if (e.code === "KeyM") {
     prefs.mouse = !prefs.mouse;
     savePrefs();
@@ -835,11 +840,7 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     openChat();
   }
-  if (e.code === "Escape") {
-    visible("inventoryPanel", false);
-    closeCraft();
-    visible("settingsModal", false);
-  }
+  if (e.code === "Escape") togglePanel("settings");
 });
 window.addEventListener("keyup", (e) => {
   keys.delete(e.code);
@@ -864,7 +865,7 @@ window.addEventListener("pointerup", (e) => {
 canvas.oncontextmenu = (e) => e.preventDefault();
 window.addEventListener("blur", () => {
   keys.clear();
-  pointer.attack = pointer.defend = false;
+  pointer.attack = pointer.defend = pointer.active = false;
   touch.x = touch.y = 0;
   touch.attack = touch.defend = false;
   $("joystickKnob").style.transform = "";
@@ -872,7 +873,7 @@ window.addEventListener("blur", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     keys.clear();
-    pointer.attack = pointer.defend = false;
+    pointer.attack = pointer.defend = pointer.active = false;
   }
 });
 let joyId = null;
@@ -916,11 +917,7 @@ for (const [id, key] of [
 function input() {
   let x = 0,
     y = 0;
-  if (
-    !typing() &&
-    $("settingsModal").classList.contains("hidden") &&
-    $("deathScreen").classList.contains("hidden")
-  ) {
+  if ($("deathScreen").classList.contains("hidden")) {
     x =
       Number(keys.has("KeyD") || keys.has("ArrowRight")) -
       Number(keys.has("KeyA") || keys.has("ArrowLeft"));
@@ -935,7 +932,7 @@ function input() {
       !y &&
       prefs.mouse &&
       pointer.active &&
-      !ui?.blocksWorldPointer
+      !ui?.blocksMouseFollow()
     ) {
       const sx = renderedPlayer
           ? renderedPlayer.x - camera.x + width / 2
@@ -946,10 +943,9 @@ function input() {
         dx = pointer.x - sx,
         dy = pointer.y - sy,
         len = Math.hypot(dx, dy);
-      if (len > 34) {
-        x = dx / len;
-        y = dy / len;
-      }
+      const denominator = Math.max(MOUSE_FOLLOW_SLOW_RADIUS, len);
+      x = dx / denominator;
+      y = dy / denominator;
     }
     const len = Math.hypot(x, y);
     if (len > 1) {
@@ -1160,9 +1156,15 @@ function flower(c, p, t, self = false) {
   ellipse(c, 0, 0, 24, 24, "#f6d75f", "#8c8b46", 2.8);
   ellipse(c, -8, -7, 8, 4, "#ffe995", null);
   c.save();
-  const a = p.angle || 0,
-    ex = Math.cos(a) * 2,
-    ey = Math.sin(a) * 2;
+  const a = p.angle || 0;
+  let ex = Math.cos(a) * 2, ey = Math.sin(a) * 2;
+  if (self) {
+    const dx = pointer.x - (p.x - camera.x + width / 2),
+      dy = pointer.y - (p.y - camera.y + height / 2),
+      distance = Math.max(radius, Math.hypot(dx, dy));
+    ex = pointer.active ? dx / distance * 2 : 0;
+    ey = pointer.active ? dy / distance * 2 : 0;
+  }
   ellipse(c, -7 + ex, -3 + ey, 2.5, 4, "#3d5136", null);
   ellipse(c, 7 + ex, -3 + ey, 2.5, 4, "#3d5136", null);
   c.beginPath();
@@ -1595,24 +1597,6 @@ function terrain(t) {
       }
       ctx.restore();
     }
-  const sp = world.spawn;
-  ctx.beginPath();
-  ctx.arc(sp.x, sp.y, world.safeRadius || 300, 0, TAU);
-  ctx.fillStyle = "#eff9cf12";
-  ctx.fill();
-  ctx.setLineDash([5, 11]);
-  ctx.strokeStyle = "#eef5d263";
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.font = '600 12px "Microsoft YaHei",sans-serif';
-  ctx.fillStyle = "#edf4d38a";
-  ctx.textAlign = "center";
-  ctx.fillText(
-    "✦  安 全 花 园  ✦",
-    sp.x,
-    sp.y - (world.safeRadius || 300) + 28,
-  );
   ctx.strokeStyle = "#58734b99";
   ctx.lineWidth = 5;
   ctx.strokeRect(0, 0, world.width, world.height);
@@ -1727,16 +1711,6 @@ function drawMini() {
       0.5,
     );
   }
-  const sp = world.spawn;
-  ellipse(
-    c,
-    ox + sp.x * scale,
-    oy + sp.y * scale,
-    world.safeRadius * scale,
-    world.safeRadius * scale,
-    "#f7f5c844",
-    null,
-  );
   for (const m of snapshot.mobs)
     ellipse(
       c,
@@ -1960,8 +1934,14 @@ ui = new CanvasUI({
       prefs[key] = !prefs[key];
       savePrefs();
     },
-    clearPointer: () => {
-      pointer.attack = pointer.defend = pointer.active = false;
+    trackPointer: (p) => {
+      pointer.x = p.x;
+      pointer.y = p.y;
+      pointer.active = true;
+    },
+    clearPointer: (forgetPosition = false) => {
+      pointer.attack = pointer.defend = false;
+      if (forgetPosition) pointer.active = false;
     },
     touch: (key, value) => {
       if (key === "joystick") {
