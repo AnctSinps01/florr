@@ -12,7 +12,7 @@ export const TALENT_NODES = [
     x: (index + 1) * 140,
     y: 0,
   })),
-  ...[0.2, 0.4, 0.6, 0.8, 1.0, 1.2].map((spinBonus, index) => ({
+  ...[0.4, 0.8, 1.2, 1.6, 2.0, 2.4].map((spinBonus, index) => ({
     id: `spin${index + 1}`,
     parent: index === 0 ? "root" : `spin${index}`,
     label: `转速 +${spinBonus.toFixed(1)} 弧度/秒`,
