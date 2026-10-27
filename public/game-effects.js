@@ -430,16 +430,14 @@ export class GameEffects {
       throw new RangeError("drawFlashed requires finite positive local bounds");
     const transform = ctx.getTransform();
     // Quantize so changing camera scales do not allocate new buffers each frame.
-    const scale = clamp(
-      Math.ceil(
-        Math.max(
-          Math.hypot(transform.a, transform.b),
-          Math.hypot(transform.c, transform.d),
-        ),
-      ),
-      1,
-      EFFECTS.flashMaxScale,
-    );
+    // Large mobs need more than a tiny 4x scratch texture; keep full screen
+    // resolution where practical, then cap at a safe texture dimension.
+    const screenScale = Math.ceil(Math.max(
+      Math.hypot(transform.a, transform.b),
+      Math.hypot(transform.c, transform.d),
+    ));
+    const maxDimension = Math.max(1, EFFECTS.flashMaxDimension / Math.max(width, height)),
+      scale = Math.max(1, Math.min(screenScale, EFFECTS.flashMaxScale, maxDimension));
     const pixelWidth = Math.ceil(width * scale);
     const pixelHeight = Math.ceil(height * scale);
     const layerKey = JSON.stringify([key, pixelWidth, pixelHeight]);

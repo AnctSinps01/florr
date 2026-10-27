@@ -6,8 +6,8 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| [`balance.js`](balance.js) | 花盘半径、击退、aggro 倍率、怪物成长倍率 |
-| [`simulation.js`](simulation.js) | tick 率、快照率、掉落飞行时长 |
+| [`balance.js`](balance.js) | 花盘半径、击退、aggro 倍率、怪物基础尺寸/成长表、固定护甲表 |
+| [`simulation.js`](simulation.js) | tick 率、快照率、快照可见边距、掉落飞行时长 |
 | [`progression.js`](progression.js) | 经验曲线和升级门槛 |
 | [`talents.js`](talents.js) | 天赋树、点数预算和校验 |
 | [`rarities.js`](rarities.js) | 稀有度颜色与尺寸倍率 |

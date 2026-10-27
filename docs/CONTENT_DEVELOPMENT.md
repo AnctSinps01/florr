@@ -33,9 +33,13 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 | `presentation` | 怪物可选 | `afterSample(ctx)` 修正当前类型的插值后呈现 |
 | `encounters` | 怪物可选 | 固定遭遇数组或 `(bounds) => 数组`，由引擎管理生成与重生 |
 
-`definition` 不重复写 `id`；注册器从文件名赋予身份。必需的 `name`、`zh`、`color` 是非空字符串。花瓣 `hp`、`reload`、`radius` 必须为有限正数；怪物 `hp`、`radius` 同样如此。两类都必须提供有限且非负的 `damage`；速度、治疗和其他定义数值不能为负数或无穷大。
+`definition` 不重复写 `id`；注册器从文件名赋予身份。必需的 `name`、`zh`、`color` 是非空字符串。花瓣 `hp`、`reload`、`radius` 必须为有限正数；怪物只要求 `hp` 为有限正数。两类都必须提供有限且非负的 `damage`；速度、治疗和其他定义数值不能为负数或无穷大。
+
+花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。怪物同理：`definition` 只写基础 `hp / damage`，各阶倍率由 `shared/config/balance.js` 的 `MOB_RARITY_TABLE` 统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
 
 怪物 `definition.drops` 是已注册花瓣 ID 的数组。`spawns` 权重是0至1000的安全整数，0表示不加入该生态的随机池。固定首领和训练对象可以不导出随机权重。不要同时把固定首领放入普通随机池，除非这是明确的设计要求。
+
+怪物默认使用 `MOB_ARMOR_TABLE` 的按阶固定护甲；`definition.armor` 可选，提供后完全覆盖该类型的全局护甲表。护甲是固定点数：实际伤害 = `max(0, 来伤 - armor)`，来伤不超过护甲时不扣血、不触发受伤效果；毒伤不吃护甲。私有表可短于8项，超出部分沿用最后一项。
 
 ## 绘图与碰撞契约
 
@@ -106,7 +110,6 @@ export const definition = {
   color: "#86b3a0",
   hp: 72,
   damage: 11,
-  radius: 23,
   speed: 42,
   aggro: 180,
   xp: 16,

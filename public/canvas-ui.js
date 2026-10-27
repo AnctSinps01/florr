@@ -50,6 +50,7 @@ export class CanvasUI {
     this.swapHints = new Map();
     this.pendingMove = null;
     this.deathStartedAt = null;
+    this.settingsPage = "general";
     this.panelMotion = { inventory: 0, craft: 0, talents: 0, settings: 0 };
     this.lastFrame = null;
     this.lastEquipment = null;
@@ -275,7 +276,7 @@ export class CanvasUI {
     this.scrollTarget[key] = target;
     if (!smooth || this.getState().prefs.motion) this.scroll[key] = target;
   }
-  cancel(forgetPosition = false) {
+  cancel(forgetPosition = false, clearPointer = true) {
     if (this.drag?.active)
       this.returnCard(this.drag.petal, this.drag.x, this.drag.y, this.drag.from);
     this.drag = null;
@@ -292,7 +293,7 @@ export class CanvasUI {
     }
     this.blockPointer = false;
     if (forgetPosition) { this.mousePosition = null; this.hover = null; }
-    this.actions.clearPointer(forgetPosition);
+    if (clearPointer) this.actions.clearPointer(forgetPosition);
   }
   returnCard(petal, x, y, from = null) {
     if (!petal) return;
@@ -537,7 +538,10 @@ export class CanvasUI {
       this.setScroll("inventory", 0);
         this.actions.toggleInventoryLayout?.();
     } else if (r.kind === "setting") this.actions.setting(r.key);
-    else if (r.id === "settings-backdrop") this.actions.click("closeSettings");
+    else if (r.kind === "settingsTab") {
+      this.settingsPage = r.page;
+      this.setScroll("settings", 0);
+    }
     else if (r.id === "craftBtn" && this.actions.craft) this.actions.craft(!!e?.shiftKey);
     else if (r.id === "chatInput") this.actions.openChat();
     else if (r.id === "sendChat") $("chatForm").requestSubmit();
@@ -657,9 +661,9 @@ export class CanvasUI {
     }
     c.drawImage(icon, x - size / 2, y - size / 2, size, size);
   }
-  countBadge(c, count, r) {
+  countBadge(c, count, r, { rightInset = COUNT_BADGE.rightInset, topOffset = COUNT_BADGE.topOffset } = {}) {
     c.save();
-    c.translate(r.x + r.w - COUNT_BADGE.rightInset, r.y + COUNT_BADGE.topOffset);
+    c.translate(r.x + r.w - rightInset, r.y + topOffset);
     c.rotate(COUNT_BADGE.angle);
     const size = Math.max(COUNT_BADGE.minFontSize, Math.min(COUNT_BADGE.maxFontSize, r.w * COUNT_BADGE.fontRatio));
     c.font = font(size);
@@ -865,7 +869,6 @@ export class CanvasUI {
     this.drawHud(c, s, width, height);
     this.drawEquipment(c, s, width, height);
     this.drawRails(c, s);
-    this.drawDrops(c, s, width);
     this.drawChat(c, s, width);
     if (!s.dead) {
       if (s.coarse) this.drawTouch(c, s, width);
@@ -975,23 +978,9 @@ export class CanvasUI {
       config.xpFontSize, "center", experience.w - config.padding * 2);
     this.region("player-status", health, { kind: "panel" });
     this.region("player-experience", experience, { kind: "panel" });
-    const top = PANEL_ART.topButton,
-      ts = compact ? top.mobile : top.desktop;
-    for (const [i, id, label] of [
-      [0, "soundBtn", s.prefs.sound ? "♫" : "♪"],
-      [1, "fullscreenBtn", "⛶"],
-      [2, "settingsBtn", "⚙"],
-    ])
-      this.button(
-        c,
-        id,
-        label,
-        { x: w - top.inset - (3 - i) * (ts + top.gap) + top.gap, y: top.y, w: ts, h: ts },
-        { size: top.fontSize, textColor: UI_TEXT_FILL.right },
-      );
     const map = PANEL_ART.mapPanel,
       ms = this.short ? map.short : compact ? map.mobile : map.desktop,
-      mr = { x: w - ms - map.xInset, y: compact ? map.gapBelowTopMobile : map.gapBelowTop, w: ms, h: ms + map.heightExtra };
+      mr = { x: w - ms - map.xInset, y: map.topY, w: ms, h: ms + map.heightExtra };
     this.panel(c, "map", mr);
     const biome = s.world.biomes.find(
       (b) => p && p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h,
@@ -1239,13 +1228,15 @@ export class CanvasUI {
       this.box(c, r, active ? UI_PALETTE.railActive : this.hover?.id === id ? UI_PALETTE.railHover : UI_PALETTE.rail, UI_PALETTE.railEdge, 8);
       this.box(c, { x: r.x + 2, y: r.y + 2, w: r.w - 4, h: r.h - 4 }, UI_PALETTE.transparent, UI_PALETTE.railInset, 6);
       this.drawContentIcon(c, icon, r);
-      if (panelName === "talents") this.countBadge(c, talentState(s.profile).available, r);
+      if (panelName === "talents") this.countBadge(c, talentState(s.profile).available, r,
+        { rightInset: COUNT_BADGE.talentRightInset });
       const hint = `[${key}]`;
       c.font = font(rail.hintFont, 750);
-      const hintWidth = Math.ceil(c.measureText(hint).width) + 2,
+      const hintWidth = Math.ceil(c.measureText(hint).width) + rail.hintPadding,
         hintRight = r.x + size, hintY = r.y + size - rail.hintYOffset;
       this.box(c, { x: hintRight - hintWidth, y: hintY, w: hintWidth, h: rail.hintHeight }, UI_PALETTE.hint, UI_PALETTE.hintEdge, 3);
-      this.text(c, hint, hintRight - rail.hintRight, hintY + rail.hintHeight / 2, rail.hintFont, INK, 750, "right");
+      this.text(c, hint, hintRight - rail.hintRight, hintY + rail.hintHeight / 2,
+        rail.hintFont, INK, 750, "right");
       this.region(id, { ...r, h: size + 4 }, { kind: "button", panelName });
     }
   }
@@ -1296,27 +1287,6 @@ export class CanvasUI {
       c.fillStyle = UI_PALETTE.iconSettingsDot; c.beginPath(); c.arc(0, 0, 1.6, 0, Math.PI * 2); c.fill();
     }
     c.restore();
-  }
-  drawDrops(c, s, w) {
-    const d = PANEL_ART.drops, small = this.mobile,
-      pw = small ? d.mobileWidth : d.desktopWidth, x = w - pw - d.inset,
-      y = this.panels.map.y + this.panels.map.h + d.topGap,
-      side = this.short ? d.sideShort : small ? d.sideMobile : d.sideDesktop,
-      cols = this.short ? Math.max(1, Math.floor((pw - d.titleInset) / (side + d.gap))) : d.columns,
-      availableRows = Math.floor((this.equipmentTop - d.inset - y - d.panelGap) / (side + d.gap));
-    if (availableRows < 1) return;
-    const rows = Math.min(this.short ? d.maxRowsShort : d.maxRows, availableRows,
-      Math.max(1, Math.ceil(s.recent.length / cols)));
-    this.panel(c, "drops", { x, y, w: pw, h: d.header + rows * (side + d.gap) });
-    this.text(c, "最近拾取  ✧", x + d.rowInset, y + d.titleY, small ? 11 : 13, UI_TEXT_FILL.right, 700);
-    if (!s.recent.length) this.text(c, "草丛里藏着下一枚惊喜", x + d.rowInset, y + d.emptyY,
-      small ? 9 : 10, UI_TEXT_FILL.right, 700, "left", pw - d.rowInset * 2);
-    for (let i = 0; i < Math.min(s.recent.length, rows * cols); i++) {
-      this.card(c, s.recent[i], {
-        x: x + d.rowInset + (i % cols) * (side + d.gap),
-        y: y + d.rowTop + Math.floor(i / cols) * (side + d.gap), w: side, h: side,
-      });
-    }
   }
   panelCardSize() {
     return PANEL_LAYOUT.cardSize;
@@ -1478,8 +1448,9 @@ export class CanvasUI {
       pw = Math.min(PANEL_LAYOUT.craftWidth, Math.max(1, w - 2 * margin)),
       ph = Math.min(PANEL_LAYOUT.craftHeight, Math.max(1, h - 2 * margin)),
       y = h - (ph + margin) * this.panelMotion.craft,
-      rowLabel = 0, scrollbar = 8, count = RARITIES.length,
-      size = Math.min(this.panelCardSize(), (pw - 2 * pad - rowLabel - scrollbar - gap * count) / count),
+      count = RARITIES.length,
+      size = Math.max(1, Math.min(this.panelCardSize(),
+        (pw - 2 * pad - 2 * gap - (count - 1) * gap) / count)),
       controlsHeight = Math.min(PANEL_LAYOUT.craftControlsHeight, Math.max(112, ph - 74)),
       gridHeader = 8, types = Object.keys(PETALS),
       contentHeight = types.length * (size + gap) - gap + 4,
@@ -1603,46 +1574,13 @@ export class CanvasUI {
         10, MUTED, 500, "left", pw - config.padding * 2);
     }
   }
-  drawSettings(c, s, w, h) {
-    this.region("settings-backdrop", { x: 0, y: 0, w, h }, { kind: "panel" });
-    c.save();
-    c.globalAlpha *= this.panelMotion.settings;
-    c.fillStyle = UI_PALETTE.backdropSettings;
-    c.fillRect(0, 0, w, h);
-    c.restore();
-    const margin = PANEL_LAYOUT.margin, player = this.panels.player,
-      pw = Math.min(360, w - 2 * margin),
-      y = Math.min((player ? player.y + player.h : margin + 90) + margin,
-        Math.max(margin, h - margin - 150)),
-      ph = Math.max(1, Math.min(510, h - y - margin)),
-      x = margin - (pw + margin) * (1 - this.panelMotion.settings);
-    this.panel(c, "settings", { x, y, w: pw, h: ph });
-    this.text(c, "花园设置", x + 20, y + 28, 19, UI_TEXT_FILL.settings, 750);
-    this.button(c, "closeSettings", "×",
-      { x: x + pw - 46, y: y + 14, w: 30, h: 30 }, { size: 20, textColor: UI_TEXT_FILL.settings });
-    const rows = [
-        ["sound", "soundSetting", "音效"],
-        ["mouse", "mouseSetting", "鼠标跟随移动 [M]"],
-        ["damage", "damageSetting", "显示怪物伤害数字"],
-        ["motion", "motionSetting", "减少动态效果"],
-      ],
-      hints = [
-        "WASD / 方向键：移动",
-        "左键 / 空格：进攻；右键 / Shift：防御",
-        "数字 1–0：主副槽互换",
-        "Z：背包；C：合成；X：天赋；Esc：设置",
-        "按住 Shift 点合成：合成全部",
-        "Enter：聊天；聊天时 Esc：关闭聊天",
-        "拖动卡片：装备 / 换位；右键槽位：卸下",
-        "背包：点卡装备，布局键切换堆叠 / 展开",
-      ],
-      step = 42, hintStep = 21,
-      contentHeight = rows.length * step + 34 + hints.length * hintStep + 30,
-      area = { x: x + 10, y: y + 58, w: Math.max(1, pw - 20), h: Math.max(1, ph - 68) };
-    this.scrollArea(c, "settings", area, contentHeight, scroll => {
+  drawSettingRows(c, s, area, rows) {
+    const cfg = PANEL_ART.settings,
+      step = cfg.rowStep;
+    this.scrollArea(c, "settings", area, rows.length * step + 4, (scroll) => {
       rows.forEach(([key, id, label], i) => {
         const ry = area.y + 3 + i * step - scroll,
-          rect = { x: area.x + 2, y: ry - 2, w: area.w - 12, h: step - 4 };
+          rect = { x: area.x + 2, y: ry - 2, w: area.w - 12, h: cfg.rowHeight };
         this.box(c, rect, UI_PALETTE.settingsRow, UI_PALETTE.settingsRowEdge, 6);
         this.text(c, label, rect.x + 8, ry + 14, 12, UI_TEXT_FILL.settings, 500, "left", rect.w - 66);
         this.box(c, { x: rect.x + rect.w - 54, y: ry + 2, w: 44, h: 24 },
@@ -1651,13 +1589,75 @@ export class CanvasUI {
           CREAM, null, 9);
         this.region(id, rect, { kind: "setting", key, clip: area });
       });
-      const hintsY = area.y + rows.length * step + 17 - scroll;
-      this.text(c, "操作提示", area.x + 10, hintsY, 12, UI_TEXT_FILL.settings, 750);
-      hints.forEach((hint, i) => this.text(c, hint, area.x + 10,
-        hintsY + 24 + i * hintStep, 11, UI_TEXT_FILL.settings, 500, "left", area.w - 25));
-      this.text(c, "设置会自动保存在当前浏览器。", area.x + 10,
-        hintsY + 24 + hints.length * hintStep + 7, 10, UI_TEXT_FILL.settings, 500, "left", area.w - 25);
     });
+  }
+  drawSettings(c, s, w, h) {
+    const margin = PANEL_LAYOUT.margin, player = this.panels.player, cfg = PANEL_ART.settings,
+      pages = [["general", "常规"], ["sound", "声音"], ["controls", "操作"]],
+      page = pages.some(([key]) => key === this.settingsPage) ? this.settingsPage : "general",
+      heights = { general: cfg.generalHeight, sound: cfg.soundHeight, controls: cfg.controlsHeight },
+      pw = Math.min(cfg.width, w - 2 * margin),
+      y = Math.min((player ? player.y + player.h : margin + 90) + margin,
+        Math.max(margin, h - margin - heights[page])),
+      ph = Math.max(1, Math.min(heights[page], h - y - margin)),
+      x = margin - (pw + margin) * (1 - this.panelMotion.settings);
+    this.panel(c, "settings", { x, y, w: pw, h: ph });
+    this.text(c, "花园设置", x + 20, y + 28, 19, UI_TEXT_FILL.settings, 750);
+    this.button(c, "closeSettings", "×",
+      { x: x + pw - 46, y: y + 14, w: 30, h: 30 }, { size: 20, textColor: UI_TEXT_FILL.settings });
+
+    const tabGap = cfg.tabGap,
+      tabWidth = (pw - cfg.inset * 2 - tabGap * 2) / 3;
+    pages.forEach(([key, label], index) => {
+      const rect = { x: x + cfg.inset + index * (tabWidth + tabGap), y: y + cfg.tabY,
+        w: tabWidth, h: cfg.tabHeight },
+        active = key === page;
+      this.box(c, rect, active ? UI_PALETTE.railActive : UI_PALETTE.settingsRow,
+        active ? UI_PALETTE.railEdge : UI_PALETTE.settingsRowEdge, 6);
+      this.text(c, label, rect.x + rect.w / 2, rect.y + rect.h / 2, 11,
+        UI_TEXT_FILL.settings, 700, "center", rect.w - 6);
+      this.region("settingsTab-" + key, rect, { kind: "settingsTab", page: key });
+    });
+
+    const area = { x: x + cfg.inset, y: y + cfg.contentTop,
+      w: Math.max(1, pw - cfg.inset * 2),
+      h: Math.max(1, ph - cfg.contentTop - cfg.contentBottom) };
+    if (page === "general") {
+      this.drawSettingRows(c, s, area, [
+        ["mouse", "mouseSetting", "鼠标跟随移动 [M]"],
+        ["damage", "damageSetting", "显示怪物伤害数字"],
+        ["motion", "motionSetting", "减少动态效果"],
+      ]);
+    } else if (page === "sound") {
+      this.text(c, "音乐与音效", area.x + 4, area.y + 4, 12, UI_TEXT_FILL.settings, 750);
+      this.text(c, "开启后播放拾取、升级、合成与受击音效。", area.x + 4, area.y + 22,
+        10, UI_TEXT_FILL.settings, 500, "left", area.w - 8);
+      this.drawSettingRows(c, s, { ...area, y: area.y + 38, h: Math.max(1, area.h - 38) }, [
+        ["sound", "soundSetting", "音乐 / 音效"],
+      ]);
+    } else {
+      const hints = [
+        "WASD / 方向键：移动",
+        "左键 / 空格：进攻；右键 / Shift：防御",
+        "数字 1–0：主副槽互换",
+        "Z：背包；C：合成；X：天赋；Esc：设置",
+        "按住 Shift 点合成：合成全部",
+        "Enter：聊天；聊天时 Esc：关闭聊天",
+        "拖动卡片：装备 / 换位；右键槽位：卸下",
+        "背包：点卡装备，布局键切换堆叠 / 展开",
+      ];
+      const contentHeight = hints.length * cfg.hintStep + 44;
+      this.scrollArea(c, "settings", area, contentHeight, (scroll) => {
+        this.text(c, "操作提示", area.x + 4, area.y + 6 - scroll,
+          12, UI_TEXT_FILL.settings, 750);
+        hints.forEach((hint, i) => this.text(c, hint, area.x + 4,
+          area.y + cfg.hintTop + i * cfg.hintStep - scroll,
+          10, UI_TEXT_FILL.settings, 500, "left", area.w - 8));
+        this.text(c, "设置会自动保存在当前浏览器。", area.x + 4,
+          area.y + cfg.hintTop + hints.length * cfg.hintStep + 8 - scroll,
+          9, UI_TEXT_FILL.settings, 500, "left", area.w - 8);
+      });
+    }
   }
   drawDeath(c, w, h, s) {
     this.hitRegions = [];

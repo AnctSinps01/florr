@@ -31,7 +31,7 @@ export const GAME_TEXT = Object.freeze({
 });
 export const STATUS_BAR_STYLE = Object.freeze({
   emptyColor: "#000000", borderColor: "#000000",
-  healthColor: "#30ed48", damageColor: "#ff3b3b", xpColor: "#ffd52a",
+  healthColor: "#30ed48", damageColor: "#ff3b3b", xpColor: "#fffd75",
   lowFillOpacityPower: 0.7, damageHeightRatio: 0.9, defaultBorderWidth: 3,
 });
 export const UI_TEXT_FILL = Object.freeze({
@@ -46,7 +46,7 @@ export const HEALTH_TRAIL = Object.freeze({
 export const PLAYER_HUD = Object.freeze({
   x: 14, y: 20, healthWidth: 165, mobileHealthWidth: 150,
   xpWidth: 135, mobileXpWidth: 132, healthHeight: 34, xpHeight: 16, gap: 1.5,
-  idFontSize: 16, xpFontSize: 11, padding: 15,
+  idFontSize: 18, xpFontSize: 11, padding: 15,
   avatarRadius: 24, avatarGap: 4, // 左侧花花主体半径；血条从花朵右侧弹出
   healthBorderWidth: 5  , xpBorderWidth: 2.5,
   healthBorderColor: "#000000", xpBorderColor: "#000000",
@@ -57,7 +57,7 @@ export const PLAYER_STATUS = Object.freeze({
   borderWidth: 1.75, textColor: "#fffdf2",
 });
 export const MOB_STATUS = Object.freeze({
-  width: 56, height: 8, radiusWidthScale: 0.8, offsetY: 12, labelGap: 13, nameFontSize: 11, levelFontSize: 10,
+  width: 44, height: 8, radiusWidthScale: 0.55, offsetY: 12, labelGap: 13, nameFontSize: 11, levelFontSize: 10,
   borderWidth: 1.75, textColor: "#fffdf2",
 });
 export const TALENT_LAYOUT = Object.freeze({
@@ -66,8 +66,8 @@ export const TALENT_LAYOUT = Object.freeze({
 });
 // 卡片库存和天赋点数共用同一套右上角倾斜角标。
 export const COUNT_BADGE = Object.freeze({
-  rightInset: 3, topOffset: 7, angle: 0.14, minFontSize: 10, maxFontSize: 14,
-  fontRatio: 0.23, color: "#fffdf2",
+  rightInset: 3, talentRightInset: -6, topOffset: 7, angle: 0.22,
+  minFontSize: 10, maxFontSize: 14, fontRatio: 0.29, color: "#ffd396",
 });
 
 export const CARD_STYLE = Object.freeze({
@@ -157,9 +157,8 @@ export const UI_PALETTE = Object.freeze({
   linkOn: "#52764d", linkOff: "#82956f",
   nodeOwned: "#c5dea0", nodeBuyable: "#f1dc9b", nodeLocked: "#c4ccb4",
   nodeOwnedEdge: "#4f7448", nodeLockedEdge: "#718360",
-  backdropSettings: "#213e3538", settingsRow: "#cddbb780", settingsRowEdge: "#617b5366",
-  toggleOn: "#7fa16b", toggleOff: "#d7dfca",
-  chatLog: "#a7bd8f99", chatLogEdge: "#53734c99",
+  settingsRow: "#cddbb780", settingsRowEdge: "#617b5366",
+  toggleOn: "#7fa16b", toggleOff: "#d7dfca",  chatLog: "#a7bd8f99", chatLogEdge: "#53734c99",
   chatInput: "#bfd0a599", chatInputEdge: "#53734caa",
   backdropDeath: "#213e3550",
   touchBase: "#fffdf267", touchBaseEdge: "#fffdf28c",
@@ -188,22 +187,16 @@ export const PANEL_ART = Object.freeze({
   frameRadius: 10, frameEdgeWidth: 2.5, frameEdgeInset: 1.25, frameEdgeRadius: 9,
   frameInnerInset: 4, frameInnerRadius: 7,
   frameInnerWidth: 1, frameShadowBlur: 18, frameShadowOffsetY: 5,
-  topButton: Object.freeze({ desktop: 34, mobile: 30, gap: 5, inset: 12, y: 12, fontSize: 19 }),
   mapPanel: Object.freeze({
-    desktop: 154, mobile: 106, short: 76, gapBelowTop: 54, gapBelowTopMobile: 57,
+    desktop: 154, mobile: 106, short: 76, topY: 12,
     xInset: 12, heightExtra: 38,
     headerInset: 9, footerInset: 6, contentInset: 7, contentTop: 25,
     titleCompact: 10, title: 12, onlineFont: 10, footerCompact: 8, footer: 9,
   }),
   rail: Object.freeze({
-    gap: 7, desktop: 44, mobile: 40, min: 20, inset: 12, bottomOffset: 8,
-    iconReference: 37, hintHeight: 13, hintFont: 8, hintRight: 1, hintYOffset: 9,
-  }),
-  drops: Object.freeze({
-    desktopWidth: 196, mobileWidth: 145, gap: 6, header: 36, inset: 12,
-    sideDesktop: 48, sideMobile: 35, sideShort: 27, titleInset: 18, titleY: 18,
-    emptyY: 49, rowInset: 12, rowTop: 33, columns: 3, topGap: 10,
-    maxRowsShort: 1, maxRows: 2, panelGap: 36,
+    gap: 11, desktop: 44, mobile: 40, min: 20, inset: 12, bottomOffset: 8,
+    iconReference: 42, hintHeight: 16, hintFont: 10, hintPadding: 4,
+    hintRight: 1, hintYOffset: 11,
   }),
   chat: Object.freeze({
     closedHeight: 29, openHeight: 36, logShort: 44, logMobile: 72, logDesktop: 105,
@@ -239,6 +232,12 @@ export const PANEL_ART = Object.freeze({
     gap: 42, height: 34, font: 12, fontY: 17, textInset: 20, radius: 8,
   }),
   equipmentLabel: Object.freeze({ inset: 10, minX: 7, font: 10 }),
+  settings: Object.freeze({
+    width: 260, generalHeight: 218, soundHeight: 172, controlsHeight: 290,
+    tabY: 46, tabHeight: 26, tabGap: 4, inset: 10,
+    contentTop: 82, contentBottom: 10, rowStep: 38, rowHeight: 34,
+    hintStep: 19, hintTop: 28,
+  }),
   inventory: Object.freeze({
     header: 33, titleX: 6, titleY: 17, titleFont: 16, closeInset: 30, closeY: 5,
     closeSize: 24, widthExtra: 8, contentPad: 5, wellRadius: 5, wellInset: 1,
@@ -297,8 +296,8 @@ export const MINIMAP_ART = Object.freeze({
 
 // 怪物伤害数字；合并窗口/生命周期/字号/重力等全部可调。
 export const DAMAGE_TEXT = Object.freeze({
-  mergeWindow: 200, duration: 1000, fontMin: 6, fontMax: 30, fontGain: 1.5,
-  speedMin: 190, speedMax: 230, angleDegrees: 20, gravity: 480,
+  mergeWindow: 300, duration: 1000, fontMin: 6, fontMax: 36, fontGain: 1.5,
+  speedMin: 190, speedMax: 310, angleDegrees: 35, gravity: 480,
   fadeScale: 1.3, physical: "#df504a", poison: "#a665d8",
 });
 export const MOB_DEATH = Object.freeze({ duration: 240, scale: 1.45, blur: 1.2 });
@@ -318,7 +317,7 @@ export const EFFECTS = Object.freeze({
   dropScaleBase: 0.8, dropScaleGain: 0.2, dropScaleWave: 0.05, dropSpinTurns: 2,
   dropCardSize: 30, dropCardBorderColor: "#36544088", dropCardLineWidth: 2,
   dropCardRadius: 7, maxLayers: 24, cardTextureSize: 38,
-  cardTextureResolution: 2, flashMaxScale: 4, flashWhite: "#fff",
+  cardTextureResolution: 2, flashMaxScale: 16, flashMaxDimension: 2048, flashWhite: "#fff",
   removedDropTtlMs: 10000, cardTextureCacheMax: 192,
 });
 // 花瓣提示窗。
@@ -340,7 +339,7 @@ export const CLIENT_TIMING = Object.freeze({
   moveTimeoutMs: 8000, connectTimeoutMs: 9000,
   retryBaseMs: 800, retryCapMs: 5000, retryExponentCap: 3,
   inputSendMs: 50, pingMs: 3000, respawnCooldownMs: 1200, toastMs: 3500,
-  chatHistoryMax: 12, recentDropsMax: 5, nameMaxLength: 18,
+  chatHistoryMax: 12, nameMaxLength: 18,
   joystickRadius: 38, mouseFollowSlowRadius: 34,
   cullMargin: 180, cullRadiusFactor: 2.5,
   inventoryIconSize: 64, inventoryIconScale: 1.8,

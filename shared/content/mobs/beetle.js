@@ -51,7 +51,6 @@ export const definition = {
   color: "#8a68a6",
   hp: 135,
   damage: 20,
-  radius: 28,
   speed: 44,
   aggro: 180,
   xp: 25,

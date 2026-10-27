@@ -61,7 +61,7 @@
 
 `PETAL_ATTRACTION.radiusMultiplier`控制围绕预期轨道点的感知圈倍数，`weight`控制力度（0关闭）；显式`range`可覆盖碰撞边界外扩距离。按轨道点到怪物碰撞圆的距离选择最近目标并计算线性衰减，力的方向从实际花瓣指向怪物中心。实际花瓣被拉走不带走感知圈，怪物不受反作用。参数修改需重启。
 
-主体与怪物成长集中在 [shared/balance.js](../shared/balance.js)：`FLOWER_RADIUS`统一花朵绘制及碰撞；怪物伤害、半径、HP分别为基础值乘`MOB_GROWTH.damage / size / hp`的稀有度次方。花瓣稀有度成长不受此改动影响。训练假人使用同一碰撞、花瓣损耗和伤害事件，但无限生命、不移动、不伤花朵且不奖励。
+主体与怪物成长集中在 [shared/balance.js](../shared/balance.js)：`FLOWER_RADIUS`统一花朵绘制及碰撞；怪物血量、伤害按 `MOB_RARITY_TABLE` 的 `hp / damage` 乘基础值。半径 = 最低阶 `baseSize × (该阶size / 普通阶size)`；`baseSize` 默认取 `MOB_BASE_SIZE`，mob 私有 `definition.baseSize` 可覆盖最低阶大小，但不改变各阶比例；mob 不再保存 `radius`。表索引与 `RARITIES` 对齐（普通到超级）。`MOB_GROWTH` 仅用于超出表范围的兼容场景。怪物默认按 `MOB_ARMOR_TABLE` 获得固定点数护甲；怪物 `definition.armor` 可提供私有表覆盖全局表。实际伤害为 `max(0, 来伤 - armor)`，完全挡下时不扣血、不写受伤状态、不发伤害事件；毒伤不受护甲影响。花瓣稀有度成长不受此改动影响。训练假人使用同一碰撞、花瓣损耗和伤害事件，自身无限生命、不移动、无奖励，但接触会正常伤害玩家。
 
 实体接触只取消相对法线向内速度，保留切向速度，没有接触摩擦或碰撞反弹；感知吸附也不能穿入实体。每对就绪花瓣/怪物每tick最多一次伤害，每对花朵身体/怪物每tick最多一次伤害，不再有0.28/0.65秒接触间隔。毒伤按原每秒数值乘当前dt结算。冷却花瓣不碰撞。生成/重生清空旧动量。
 

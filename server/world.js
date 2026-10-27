@@ -14,7 +14,7 @@ import {
 import { normalizeTalents, talentState, talentUnlockError } from "../shared/talents.js";
 
 import { advancePetal, projectPetalOutside } from "../shared/petal-physics.js";
-import { TICK_SECONDS, DROP_FLIGHT_SECONDS } from "../shared/simulation.js";
+import { TICK_SECONDS, DROP_FLIGHT_SECONDS, SNAPSHOT_VIEW_MARGIN } from "../shared/simulation.js";
 import { FLOWER_RADIUS, PLAYER_HIT_KNOCKBACK_DISTANCE, MOB_AGGRO_MULTIPLIER, mobStats } from "../shared/balance.js";
 
 import { mobCircles, resolveMobCrowds } from "../shared/mob-bodies.js";
@@ -356,14 +356,17 @@ export class GameWorld {
       type = types[Math.floor(this.random() * types.length)];
     }
     if (rarity === undefined) {
-      const distance = clamp(Math.max((x - 900) / 5000, (y - 4200) / 4200), 0, 1);
+      const distance = clamp(Math.max(
+        (x - WORLD.spawn.x) / (WORLD.width - WORLD.spawn.x),
+        (y - WORLD.spawn.y) / (WORLD.height - WORLD.spawn.y),
+      ), 0, 1);
       const roll = this.random();
       rarity = clamp(
         biome.rarityBase +
-          (roll > 0.92 ? 2 : roll > 0.55 ? 1 : 0) +
-          (distance > 0.8 && roll > 0.8 ? 1 : 0),
+          (roll > 0.94 ? 3 : roll > 0.78 ? 2 : roll > 0.45 ? 1 : 0) +
+          (distance > 0.8 ? 1 : 0),
         0,
-        5,
+        RARITIES.length - 1,
       );
     }
     if (!MOB_TYPES[type]) throw new Error(`Unknown mob type: ${type}`);
@@ -482,8 +485,11 @@ export class GameWorld {
       });
   }
   damageMob(m, damage, p, kind = "mob") {
-    const training = MOBS[m.type].training;
-    m.hp = training ? m.maxHp : m.hp - damage;
+    const training = MOBS[m.type].training,
+      armor = training ? 0 : mobStats(m.type, m.rarity).armor,
+      dealt = Math.max(0, damage - armor);
+    if (!training && dealt <= 0) return;
+    m.hp = training ? m.maxHp : m.hp - dealt;
     m.hurtAt = this.time;
     if (p && !training) m.contributors.set(p.id, this.time);
     this.emit({
@@ -491,7 +497,7 @@ export class GameWorld {
       id: m.id,
       x: m.x,
       y: m.y,
-      damage: round(damage),
+      damage: round(dealt),
       kind: "mob",
       cause: kind,
     });
@@ -775,7 +781,7 @@ export class GameWorld {
   }
   snapshot(viewer) {
     const visible = (e) => !viewer || mobCircles(e).some(circle =>
-      dist2(circle, viewer) < (1600 + (circle.radius || 0)) ** 2);
+      dist2(circle, viewer) < (SNAPSHOT_VIEW_MARGIN + (circle.radius || 0)) ** 2);
     return {
       type: "state",
       tick: this.tick,

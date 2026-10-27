@@ -23,7 +23,7 @@ export function validateContent(group, id, module) {
   if (!def || typeof def !== "object") throw new Error(`${where}: export definition is required`);
   for (const field of ["name", "zh", "color"])
     if (typeof def[field] !== "string" || !def[field].trim()) throw new Error(`${where}: definition.${field} must be a nonempty string`);
-  const positive = group === "petals" ? ["hp", "reload", "radius"] : ["hp", "radius"];
+  const positive = group === "petals" ? ["hp", "reload", "radius"] : ["hp"];
   for (const field of positive)
     if (!Number.isFinite(def[field]) || def[field] <= 0) throw new Error(`${where}: definition.${field} must be positive`);
   const nonnegative = group === "petals"
@@ -39,6 +39,14 @@ export function validateContent(group, id, module) {
       throw new Error(`${where}: spawns.${biome} must be an integer from 0 to 1000`);
   if (group === "mobs" && (!Array.isArray(def.drops) || def.drops.some(drop => typeof drop !== "string")))
     throw new Error(`${where}: definition.drops must be an array of petal IDs`);
+  if (group === "mobs" && def.armor !== undefined) {
+    if (!Array.isArray(def.armor) || !def.armor.length ||
+        def.armor.some(value => !Number.isFinite(value) || value < 0))
+      throw new Error(`${where}: definition.armor must be a nonempty array of nonnegative flat values`);
+  }
+  if (group === "mobs" && def.baseSize !== undefined &&
+      (!Number.isFinite(def.baseSize) || def.baseSize <= 0))
+    throw new Error(`${where}: definition.baseSize must be positive`);
   if (module.behavior !== undefined) {
     if (!module.behavior || typeof module.behavior !== "object") throw new Error(`${where}: behavior must be an object`);
     for (const [hook, fn] of Object.entries(module.behavior)) {

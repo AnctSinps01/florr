@@ -12,8 +12,8 @@ export const CONTENT_MANIFEST = content.manifest;
 export const PETALS = Object.fromEntries(Object.entries(PETAL_TYPES).map(([id, type]) => [id, type.definition]));
 export const MOBS = Object.fromEntries(Object.entries(MOB_TYPES).map(([id, type]) => [id, type.definition]));
 export const WORLD = {
-  "width": 6400,
-  "height": 8400,
+  "width": 9600,
+  "height": 12600,
   "spawn": {
     "x": 620,
     "y": 2100
@@ -26,77 +26,77 @@ export const WORLD = {
       "subtitle": "GARDEN",
       "x": 0,
       "y": 0,
-      "w": 2200,
-      "h": 4200,
+      "w": 3300,
+      "h": 6300,
       "color": "#a9c984",
       "dark": "#789e59",
       "rarityBase": 0,
-      "population": 44
+      "population": 66
     },
     {
       "id": "desert",
       "name": "沙漠",
       "subtitle": "DESERT",
-      "x": 2200,
+      "x": 3300,
       "y": 0,
-      "w": 2200,
-      "h": 4200,
+      "w": 3300,
+      "h": 6300,
       "color": "#dfc48c",
       "dark": "#c1a66f",
       "rarityBase": 1,
-      "population": 40
+      "population": 60
     },
     {
       "id": "forest",
       "name": "暮色森林",
       "subtitle": "TWILIGHT",
-      "x": 4400,
+      "x": 6600,
       "y": 0,
-      "w": 2000,
-      "h": 4200,
+      "w": 3000,
+      "h": 6300,
       "color": "#789b83",
       "dark": "#547461",
       "rarityBase": 2,
-      "population": 40
+      "population": 60
     },
     {
       "id": "ocean",
       "name": "海洋",
       "subtitle": "OCEAN",
       "x": 0,
-      "y": 4200,
-      "w": 2200,
-      "h": 4200,
+      "y": 6300,
+      "w": 3300,
+      "h": 6300,
       "color": "#89cbd9",
       "dark": "#4b9ead",
       "rarityBase": 1,
-      "population": 40
+      "population": 60
     },
     {
       "id": "jungle",
       "name": "丛林",
       "subtitle": "JUNGLE",
-      "x": 2200,
-      "y": 4200,
-      "w": 2200,
-      "h": 4200,
+      "x": 3300,
+      "y": 6300,
+      "w": 3300,
+      "h": 6300,
       "color": "#658c61",
       "dark": "#3f6746",
       "rarityBase": 2,
-      "population": 44
+      "population": 66
     },
     {
       "id": "antHell",
       "name": "蚁穴地狱",
       "subtitle": "ANT HELL",
-      "x": 4400,
-      "y": 4200,
-      "w": 2000,
-      "h": 4200,
+      "x": 6600,
+      "y": 6300,
+      "w": 3000,
+      "h": 6300,
       "color": "#b77b59",
       "dark": "#80513d",
       "rarityBase": 3,
-      "population": 36
+      "population": 56
     }
   ]
 };

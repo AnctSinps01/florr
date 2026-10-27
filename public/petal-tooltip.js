@@ -1,9 +1,9 @@
 import { PETALS, RARITIES, petalStats } from "/shared/catalog.js";
+import { compactStat } from "/shared/format.js";
 import { gameFont, paintText } from "./typography.js";
 import { PETAL_TOOLTIP } from "./ui-config.js";
 
 export const PETAL_TOOLTIP_STYLE = PETAL_TOOLTIP;
-const number = (value) => value.toLocaleString("zh-CN", { maximumFractionDigits: 3 });
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 function roundedRect(ctx, width, height) {
@@ -31,15 +31,15 @@ export function drawPetalTooltip(ctx, {
   const base = PETALS[petal.type], rank = RARITIES[rarity];
   const stats = petalStats(petal.type, rarity);
   const rows = [
-    ["伤害", number(stats.damage)],
-    ["耐久", number(stats.hp)],
-    ["再生时间", `${number(stats.reload)} 秒`],
+    ["伤害", compactStat(stats.damage)],
+    ["耐久", compactStat(stats.hp)],
+    ["再生时间", `${compactStat(stats.reload)} 秒`],
   ];
-  if (stats.heal) rows.push(["治疗", `${number(stats.heal)} / 秒`]);
-  if (stats.bonusHp) rows.push(["最大生命加成", `+${number(stats.bonusHp)}`]);
-  if (stats.poison) rows.push(["毒伤", `${number(stats.poison)} / 秒 · 3 秒`]);
-  if (stats.speed) rows.push(["移速加成", `+${number(stats.speed)} 单位 / 秒`]);
-  if (stats.spin) rows.push(["公转速度加成", `+${number(stats.spin)} 弧度 / 秒`]);
+  if (stats.heal) rows.push(["治疗", `${compactStat(stats.heal)} / 秒`]);
+  if (stats.bonusHp) rows.push(["最大生命加成", `+${compactStat(stats.bonusHp)}`]);
+  if (stats.poison) rows.push(["毒伤", `${compactStat(stats.poison)} / 秒 · 3 秒`]);
+  if (stats.speed) rows.push(["移速加成", `+${compactStat(stats.speed)} 单位 / 秒`]);
+  if (stats.spin) rows.push(["公转速度加成", `+${compactStat(stats.spin)} 弧度 / 秒`]);
 
   const panelWidth = PETAL_TOOLTIP.panelWidth, padding = PETAL_TOOLTIP.padding,
     lineHeight = PETAL_TOOLTIP.lineHeight, headerHeight = PETAL_TOOLTIP.headerHeight;

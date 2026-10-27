@@ -167,23 +167,6 @@ kbd {
   margin-top: 5px;
   font-weight: 600;
 }
-.top-tools {
-  position: fixed;
-  right: 30px;
-  top: 25px;
-  display: flex;
-  gap: 8px;
-  z-index: 15;
-}
-.top-tools button {
-  width: 39px;
-  height: 39px;
-  background: #fffdf0dc;
-  border: 1px solid #ffffff80;
-  font-size: 20px;
-  padding: 0;
-  box-shadow: 0 3px 10px #31533512;
-}
 .start-screen {
   position: absolute;
   inset: 0;
@@ -455,55 +438,14 @@ h1 {
 .rail-btn kbd {
   font-size: 9px;
 }
-.right-rail {
-  position: absolute;
-  right: 25px;
-  top: 348px;
-  width: 203px;
-  display: grid;
-  gap: 12px;
-}
-.drops-card {
-  padding: 16px;
-}
-.drops-card h3 {
-  font-size: 11px;
-  display: flex;
-  justify-content: space-between;
-}
-.drops-card h3 span {
-  color: var(--ui-right-text-fill, #ffffff);
-}
 #settingsModal, #settingsModal * {
   color: var(--ui-settings-text-fill, #ffffff) !important;
 }
-.right-rail, .right-rail *, .map-card, .map-card *, .top-tools, .top-tools *, .touch-actions, .touch-actions * {
+.map-card, .map-card *, .touch-actions, .touch-actions * {
   color: var(--ui-right-text-fill, #ffffff) !important;
 }
 .equip-slot .slot-name {
   color: var(--ui-slot-name-fill, #ffffff) !important;
-}
-.drop-list {
-  font-size: 10px;
-  margin-top: 12px;
-  display: grid;
-  gap: 9px;
-}
-.drop-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.drop-row i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  display: inline-block;
-}
-.drop-row small {
-  margin-left: auto;
-  opacity: 0.5;
-  font-size: 8px;
 }
 .muted {
   font-size: 10px;
@@ -929,10 +871,6 @@ h1 {
 body.playing .brand {
   display: none;
 }
-body.playing .top-tools {
-  top: 26px;
-  right: 25px;
-}
 @keyframes pulse {
   50% {
     opacity: 0.3;
@@ -971,21 +909,12 @@ body.playing .top-tools {
     bottom: 147px;
     padding: 13px 16px;
   }
-  .right-rail {
-    top: 328px;
-  }
   .map-card {
     width: 184px;
   }
   #minimap {
     width: 146px;
     height: 146px;
-  }
-  .right-rail {
-    width: 184px;
-  }
-  .drops-card {
-    padding: 13px;
   }
   .inventory-panel {
     bottom: 117px;
@@ -994,10 +923,6 @@ body.playing .top-tools {
 @media (max-width: 900px) {
   .help-card {
     display: none;
-  }
-  .right-rail {
-    top: 300px;
-    width: 170px;
   }
   .map-card {
     width: 170px;
@@ -1093,16 +1018,6 @@ body.playing .top-tools {
   .brand-flower {
     font-size: 39px;
   }
-  .top-tools {
-    right: 17px;
-    top: 19px;
-    gap: 5px;
-  }
-  .top-tools button {
-    width: 32px;
-    height: 32px;
-    font-size: 17px;
-  }
   .start-card {
     width: 315px;
     padding: 27px 27px 23px;
@@ -1137,10 +1052,6 @@ body.playing .top-tools {
   .player-name {
     margin-bottom: 6px;
   }
-  body.playing .top-tools {
-    right: 12px;
-    top: 12px;
-  }
   .map-card {
     right: 12px;
     top: 58px;
@@ -1162,15 +1073,6 @@ body.playing .top-tools {
   }
   .map-foot {
     font-size: 7px;
-  }
-  .right-rail {
-    right: 12px;
-    top: 220px;
-    width: 125px;
-    gap: 7px;
-  }
-  .drops-card {
-    display: none;
   }
   .left-rail {
     left: 12px;
@@ -1309,7 +1211,6 @@ body.playing #connection,
 body.playing #deathScreen,
 body.playing #settingsModal,
 body.playing #toastArea,
-body.playing .top-tools,
 body.playing .vignette,
 body.playing #brand {
   visibility: hidden !important;

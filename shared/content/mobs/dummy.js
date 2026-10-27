@@ -21,7 +21,6 @@ export const definition = {
   color: "#d6bd8c",
   hp: 1000000,
   damage: 12,
-  radius: 40,
   speed: 0,
   aggro: 0,
   xp: 0,
@@ -44,4 +43,22 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   }
 }
 
-export const encounters = bounds => [{ id: "practice", rarity: 0, position: { x: bounds.spawn.x + 180, y: bounds.spawn.y }, respawn: false }];
+// Eight practice dummies, one per rarity, scattered around spawn.
+// Offsets keep the larger tiers away from the spawn point.
+const PRACTICE_POINTS = Object.freeze([
+  Object.freeze([160, -400]),
+  Object.freeze([-190, -50]),
+  Object.freeze([280, 400]),
+  Object.freeze([-170, 580]),
+  Object.freeze([500, -550]),
+  Object.freeze([0, 1050]),
+  Object.freeze([880, 1400]),
+  Object.freeze([1680, 2100]),
+]);
+
+export const encounters = bounds => PRACTICE_POINTS.map(([dx, dy], rarity) => ({
+  id: `practice-${rarity}`,
+  rarity,
+  position: { x: bounds.spawn.x + dx, y: bounds.spawn.y + dy },
+  respawn: false,
+}));

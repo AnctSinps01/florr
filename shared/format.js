@@ -6,3 +6,11 @@ export function compactNumber(value) {
   }
   return String(number);
 }
+
+// Attribute values keep decimals below 1k and use the same k/m/b suffixes above.
+export function compactStat(value) {
+  const number = Math.floor((Number(value) || 0) * 1000) / 1000;
+  return number >= 1e3
+    ? compactNumber(number)
+    : number.toLocaleString("zh-CN", { maximumFractionDigits: 3 });
+}

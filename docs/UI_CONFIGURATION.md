@@ -155,16 +155,16 @@ CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
 - `GAME_TEXT` 是整个游戏的唯一字体/描边入口：`family` 默认 Segoe UI + 中文回退，`weight=700`；`outlineRatio`（当前用户手调0.10）表示Canvas描边线宽=实际字号×比例，纯黑描边。调整比例可一起改变界面、伤害数字、玩家/mob标签、卡片角标、提示窗和DOM文字，不再为HUD/提示窗/角标单独调黑边。
 - [typography.js](<../public/typography.js>) 的 `gameFont` / `paintText` 共用字形和描边。限宽时均匀缩小实际字号，再按缩后字号计算描边；不单独压扁字体。DOM用同一配置设置CSS变量，并用半个Canvas线宽对应可见外缘。各处字号层级保留。
 
-设置、右侧UI（含地图说明、在线/坐标/延迟、顶部工具、最近拾取、右侧触控按钮）和槽内卡名使用白色文字填充；`UI_TEXT_FILL.settings/right/slotName`控制这三组颜色，黑描边仍走`GAME_TEXT`。Canvas与语义DOM通过同一组参数保持一致。
+设置、右侧UI（含地图说明、在线/坐标/延迟、右侧触控按钮）和槽内卡名使用白色文字填充；`UI_TEXT_FILL.settings/right/slotName`控制这三组颜色，黑描边仍走`GAME_TEXT`。Canvas与语义DOM通过同一组参数保持一致。
 
-右侧奖励/花园巡游功能已彻底移除，包括领取按钮、进度、消息路由与服务端任务数据；最近拾取独立放到地图下方，旧存档已有库存物品不回收。
+右侧奖励/花园巡游与最近拾取面板均已彻底移除；旧存档已有库存物品不回收。
 
 ## 玩家状态、等级色与天赋
 
 - `PLAYER_HUD`：左上两条无背景板胶囊的宽高、间距、名字/经验字号和边框厚度，配色引用 `STATUS_BAR_STYLE`、文字引用 `GAME_TEXT`。`avatarRadius`/`avatarGap` 控制血条左侧花花主体的半径及其与血条的距离；血条不是从圆头像右侧另起一个胶囊，而是用 `healthBorderColor` 从 HUD 左端画成一整块长板，左端压在花花主体下方，绿色血量填充长板右侧，因此视觉上是从花朵向右伸出的同一块板。头像复用 `drawFlowerBody`，眼睛和嘴会像世界主体一样随鼠标方向转动；世界主体与头像传入同一份玩家快照，今后新增的中毒等主体状态层也应写在该函数内，两处会同时生效。玩家 ID 居中显示在血条内，不再显示 HP 数值。血条与经验条尺寸、移动端宽度和当前用户手调值以 `ui-config.js` 为准；`healthBorderWidth`/`xpBorderWidth` 与对应 `*BorderColor` 分别控制两条胶囊的黑边。名字使用玩家显示名称（ID），没有冒号。经验平时为 `lvN`，鼠标悬停为本级 `current/need`，数字共用 [format.js](<../shared/format.js>) 的 `compactNumber`，按 k/m/b 缩写，不显示累计总经验。
 - `PLAYER_STATUS`：花主体下的小血条宽高、距离、配色和文字字号。自己只显示小血条；别人血条下方左对齐显示名字、右对齐显示 `lvN`，等级文字按该玩家主副槽最高装备稀有度染色。
 - 等级/稀有度色唯一来源是 [rarities.js](<../shared/rarities.js>) 的 `RARITY_COLORS`，`RARITIES` 和 `rarityColor(index)` 都引用它；[catalog.js](<../shared/catalog.js>) 保留兼容导出。卡片、等级文字等不另写一张颜色表。
-- `COUNT_BADGE`：库存卡和天赋图标共用右上倾斜 `xN` 的字号、偏移和倾角，字体与描边仍使用 `GAME_TEXT`；天赋显示剩余可花点数（含0），总预算是当前等级×2。
+- `COUNT_BADGE`：库存卡和天赋图标共用右上倾斜 `xN` 的字号、偏移和倾角；`talentRightInset` 单独把天赋角标向右压到图标角上，字体与描边仍使用 `GAME_TEXT`；天赋显示剩余可花点数（含0），总预算是当前等级×2。
 - `TALENT_LAYOUT`：天赋面板尺寸、root 固定位置、节点大小和连线宽度；配色采用 `PANEL_THEMES.talents`。X 打开/关闭天赋。
 
 经验和天赋的玩法数据属于共享服务端配置，不能只改 UI 假装生效：
@@ -177,18 +177,27 @@ UI/纯绘图变更刷新页面生效；经验、天赋定义、服务端结算�
 
 修改 UI 配置后只需刷新浏览器以加载源码配置。不要把 `ui-config.js` 当作服务端玩法配置入口。
 
+## 设置面板
+
+右上角旧的声音/全屏/设置三个图标已移除；全屏使用浏览器 F11，设置通过左侧栏或 Esc 打开。设置面板不再绘制全屏遮罩，只显示面板本身，分“常规 / 声音 / 操作”三页：
+
+- 常规：鼠标跟随、伤害数字、减少动态效果。
+- 声音：音乐/音效开关，原顶部音乐图标的功能移到这里。
+- 操作：操作提示独立成页，不再和开关混排。
+- 面板宽度、各页高度、标签高度、行距和提示行距在 `PANEL_ART.settings` 中调整；默认 260 px 宽，三页分别为 218/172/290 px 高，保持小巧。设置内字号仍沿用原有层级，不因收窄面板而缩小。
+
 ## 场景、实体特效与客户端调参
 
 `ui-config.js` 末尾新增了以下分组，仍然只有这一个浏览器 UI 调参入口：
 
 - `UI_PALETTE`：Canvas 面板、按钮、图标、地图标记的统一语义色板。
-- `PANEL_ART`：面板外框、顶栏按钮、地图面板、左侧栏、最近拾取、聊天、滚动条、卡名、死亡/重连、触屏和 Toast 的通用布局值。
+- `PANEL_ART`：面板外框、地图面板、左侧栏、聊天、滚动条、卡名、死亡/重连、触屏和 Toast 的通用布局值。
 - `SCENE_ART`：地形底色、网格、边界和装饰分布；地块本身颜色仍来自 `WORLD.biomes`。
 - `PLAYER_ART` / `MOB_ART`：玩家花朵面部与配色、怪物通用阴影和白闪边界；具体怪物图案不在这里。
 - `MINIMAP_ART`：DOM 小地图和 Canvas 地图面板的标记尺寸。
 - `DAMAGE_TEXT` / `MOB_DEATH` / `PARTICLES` / `EFFECTS`：伤害数字、死亡动画、粒子和掉落卡。
-- `PETAL_TOOLTIP`：花瓣提示窗的配色、尺寸、行高和最大宽度。
-- `CLIENT_TIMING` / `AUDIO`：客户端刷新、插值、网络重试、输入、拾取上限和纯代码音效。
+- `PETAL_TOOLTIP`：花瓣提示窗的配色、尺寸、行高和最大宽度。提示窗与背包原生 title 的属性值共用 [format.js](<../shared/format.js>) 的 `compactStat`：低于 1k 保留小数，达到 1k 后用 k/m/b 缩写。
+- `CLIENT_TIMING` / `AUDIO`：客户端刷新、插值、网络重试、输入和纯代码音效。
 - 绘制路径点、形状坐标和循环索引仍留在场景代码中；只有可调颜色、尺寸、时长、阈值和动画参数进入配置。
 
 旧导出 `CARD_RELOAD_SPIN_N`、`CARD_DARKEN_AMOUNT` 等保持兼容。修改 UI 值只需刷新页面，不影响服务端 tick 或存档。

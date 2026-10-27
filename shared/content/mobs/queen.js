@@ -62,7 +62,6 @@ export const definition = {
   color: "#b87c54",
   hp: 900,
   damage: 36,
-  radius: 52,
   speed: 30,
   aggro: 330,
   xp: 200,
@@ -128,4 +127,4 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   }
 }
 
-export const encounters = [{ id: "boss", rarity: 3, position: { x: 5520, y: 2200 }, respawn: { x: 5500, y: 2100 } }];
+export const encounters = [{ id: "boss", rarity: 3, position: { x: 8280, y: 3300 }, respawn: { x: 8250, y: 3150 } }];

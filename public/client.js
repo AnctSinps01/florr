@@ -11,7 +11,8 @@ import {
 import { rarityColor } from "/shared/rarities.js";
 import { TALENT_NODES, talentState } from "/shared/talents.js";
 import { projectPetalOutside } from "/shared/petal-physics.js";
-import { FLOWER_RADIUS } from "/shared/balance.js";
+import { FLOWER_RADIUS, MOB_BASE_RADIUS } from "/shared/balance.js";
+import { compactStat } from "/shared/format.js";
 import { drawExpandedBiomeDetail } from "/expanded-content-art.js";
 import { drawPetalModel, drawMobModel, showMobLabel } from "/content-renderer.js";
 import { CanvasUI } from "/canvas-ui.js";
@@ -90,8 +91,7 @@ const camera = { x: CLIENT_TIMING.demoCamera.x, y: CLIENT_TIMING.demoCamera.y },
   pointer = { x: 0, y: 0, active: false, attack: false, defend: false },
   touch = { x: 0, y: 0, attack: false, defend: false },
   particles = [],
-  floaters = [],
-  recent = [];
+  floaters = [];
 let audio = null,
   renderedPlayer = null,
   sceneTime = 0,
@@ -146,7 +146,7 @@ function queueMobDeath(e) {
   if (deadMobIds.has(id)) return;
   const model = { ...source, id, type, rarity: source?.rarity ?? e.rarity ?? 0,
     x: source?.x ?? e.x, y: source?.y ?? e.y,
-    radius: source?.radius ?? e.radius ?? MOBS[type].radius,
+    radius: source?.radius ?? e.radius ?? MOB_BASE_RADIUS,
     angle: source?.angle ?? e.angle ?? 0, segments: source?.segments ?? e.segments,
     partIndex: source?.partIndex ?? e.partIndex, partCount: source?.partCount ?? e.partCount };
   mobDeaths.set(id, { model, born: now, progress: 0,
@@ -457,10 +457,6 @@ function event(e) {
   }
   if (e.type === "pickup") {
     effects.pickupDrop(e, prefs, performance.now());
-    const type = e.petal;
-    recent.unshift({ type, rarity: e.rarity, time: Date.now() });
-    recent.splice(CLIENT_TIMING.recentDropsMax);
-    renderDrops();
     sound("pickup");
   }
   if (e.type === "level" && e.id === myId) {
@@ -623,7 +619,8 @@ function renderInventory() {
     btn.dataset.testid = `petal-${type}-${rarity}`;
     btn.dataset.rarity = rarity;
     btn.style.setProperty("--rarity", rarityColor(rarity));
-    btn.title = `${RARITIES[rarity]?.zh} · ${PETALS[type].description}\n伤害 ${Math.round(petalStats(type, rarity).damage)} · 耐久 ${Math.round(petalStats(type, rarity).hp)}\n库存 ${count} · 未装备 ${freeCount(type, rarity)}`;
+    const stats = petalStats(type, rarity);
+    btn.title = `${RARITIES[rarity]?.zh} · ${PETALS[type].description}\n伤害 ${compactStat(stats.damage)} · 耐久 ${compactStat(stats.hp)}\n库存 ${count} · 未装备 ${freeCount(type, rarity)}`;
     const c = document.createElement("canvas");
     icon(c, type, rarity);
     const name = document.createElement("span");
@@ -704,28 +701,11 @@ function stageCraftMaterial(petal, all = false, originRect) {
   $("craftResult").textContent = "";
   renderCraft();
 }
-function renderDrops() {
-  $("recentDrops").replaceChildren();
-  for (const d of recent) {
-    const row = document.createElement("div");
-    row.className = "drop-row";
-    const dot = document.createElement("i");
-    dot.style.background = rarityColor(d.rarity);
-    const name = document.createElement("span");
-    name.textContent = `${PETALS[d.type]?.zh || d.type}`;
-    const r = document.createElement("small");
-    r.textContent = RARITIES[d.rarity]?.zh || "";
-    row.append(dot, name, r);
-    $("recentDrops").append(row);
-  }
-}
 function toggle(id) {
   visible(id, $(id).classList.contains("hidden"));
 }
 function savePrefs() {
   storage.set("florr-settings", JSON.stringify(prefs));
-  $("soundBtn").textContent = prefs.sound ? "♫" : "♪";
-  $("soundBtn").style.opacity = prefs.sound ? "1" : ".5";
   $("mouseLabel").textContent = `鼠标跟随 · ${prefs.mouse ? "开" : "关"}`;
   for (const [key, id] of Object.entries({
     sound: "soundSetting",
@@ -772,15 +752,9 @@ $("closeTalents").onclick = (e) => {
   e.stopPropagation();
   visible("talentWindow", false);
 };
-$("settingsBtn").onclick = () => togglePanel("settings");
 $("closeSettings").onclick = () => visible("settingsModal", false);
 $("settingsModal").onclick = (e) => {
   if (e.target === $("settingsModal")) visible("settingsModal", false);
-};
-$("soundBtn").onclick = () => {
-  prefs.sound = !prefs.sound;
-  savePrefs();
-  sound("pickup");
 };
 $("mouseBtn").onclick = () => {
   prefs.mouse = !prefs.mouse;
@@ -796,15 +770,6 @@ for (const [key, id] of Object.entries({
     prefs[key] = e.target.checked;
     savePrefs();
   };
-$("fullscreenBtn").onclick = async () => {
-  try {
-    if (!document.fullscreenElement)
-      await document.documentElement.requestFullscreen();
-    else await document.exitFullscreen();
-  } catch {
-    toast("当前浏览器暂不支持全屏");
-  }
-};
 $("bagTab").onclick = () => togglePanel("inventory");
 $("craftTab").onclick = () => togglePanel("craft");
 function shiftCraft() {
@@ -886,7 +851,7 @@ window.addEventListener("keydown", (e) => {
       slot < slotsForLevel(profile?.level || 1) &&
       snapshot?.players.find((p) => p.id === myId)?.alive
     ) {
-      ui?.cancel();
+      ui?.cancel(false, false);
       if (!pendingMoves.size && send({ type: "swap", slot })) ui?.animateSwap?.(slot);
     }
     return;
@@ -1167,7 +1132,7 @@ function flower(c, p, t, self = false) {
 }
 function mob(c, m, t, death = null) {
   const def = MOBS[m.type] || MOBS.ladybug,
-    r = m.radius || def.radius;
+    r = m.radius || MOB_BASE_RADIUS;
   c.save();
   c.translate(m.x, m.y);
   if (death) {
@@ -1389,7 +1354,7 @@ function demo(t) {
         ...m,
         x: m.x + Math.sin(t * 0.22 + m.x) * 12,
         y: m.y + Math.cos(t * 0.3 + m.y) * 10,
-        radius: MOBS[m.type].radius,
+        radius: MOB_BASE_RADIUS,
         hp: MOBS[m.type].hp,
         maxHp: MOBS[m.type].hp,
         rarity: 0,
@@ -1570,7 +1535,9 @@ function frame(now) {
     for (const { kind, e, death } of entities) {
       const bodyReach = e.segments?.reduce((reach, circle) => Math.max(reach,
         Math.hypot(circle.x - e.x, circle.y - e.y) + circle.radius * 2), 0) || 0;
-      const margin = Math.max(kind === "mob-death" ? Math.max(CLIENT_TIMING.cullMargin, e.radius * CLIENT_TIMING.cullRadiusFactor) : CLIENT_TIMING.cullMargin,
+      const margin = Math.max(kind === "mob-death"
+        ? Math.max(CLIENT_TIMING.cullMargin, e.radius * CLIENT_TIMING.cullRadiusFactor)
+        : CLIENT_TIMING.cullMargin + (e.radius || 0),
         bodyReach * (kind === "mob-death" ? MOB_DEATH.scale : 1));
       if (
         Math.abs(e.x - camera.x) > width / 2 + margin ||
@@ -1664,7 +1631,6 @@ ui = new CanvasUI({
       !!snapshot?.players.find((p) => p.id === myId) &&
       !snapshot.players.find((p) => p.id === myId).alive,
     connected: socket?.readyState === WebSocket.OPEN,
-    recent,
     inventoryExpanded,
     profileRevision,
     latency,
