@@ -1,5 +1,5 @@
-// Experience curve. Early levels use 1.274 per level through level 30, then
-// 1.1275 per level. Each threshold is rounded before the next multiplication.
+// 经验曲线。前30级每级乘1.274，之后每级乘1.1275；
+// 每级先取整再参与下一次乘法。
 export const XP_CURVE = Object.freeze({
   start: 15,
   earlyLevel: 30,
@@ -7,8 +7,8 @@ export const XP_CURVE = Object.freeze({
   lateRatio: 1.1275,
 });
 
-// Player base stats use one geometric curve from level 1 to the stat cap.
-// The cap only freezes stats; character level itself has no upper bound.
+// 玩家基础属性从1级到封顶等级走同一条等比曲线。
+// 封顶只冻结数值，角色等级本身没有上限。
 export const PLAYER_STAT_CURVE = Object.freeze({
   level: 60,
   health: Object.freeze({ start: 216, end: 11634 }),

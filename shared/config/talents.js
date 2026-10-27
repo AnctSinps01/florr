@@ -12,7 +12,7 @@ export const TALENT_NODES = [
     x: (index + 1) * 140,
     y: 0,
   })),
-  ...[0.1, 0.2, 0.3, 0.4].map((spinBonus, index) => ({
+  ...[0.2, 0.4, 0.6, 0.8, 1.0, 1.2].map((spinBonus, index) => ({
     id: `spin${index + 1}`,
     parent: index === 0 ? "root" : `spin${index}`,
     label: `转速 +${spinBonus.toFixed(1)} 弧度/秒`,
@@ -41,6 +41,16 @@ export const TALENT_NODES = [
     rangeBonus,
     x: (index + 1) * 140,
     y: 280,
+  })),
+  ...[1, 2, 3].map((petalHealthBonus, index) => ({
+    id: `petalHealth${index + 1}`,
+    parent: index === 0 ? "root" : `petalHealth${index}`,
+    label: `花瓣生命 +${Math.round(petalHealthBonus * 100)}%`,
+    short: `瓣+${Math.round(petalHealthBonus * 100)}%`,
+    cost: 2,
+    petalHealthBonus,
+    x: (index + 1) * 140,
+    y: 380,
   })),
 ];
 
@@ -79,6 +89,7 @@ export function talentState(profile) {
     spinBonus: best("spinBonus"),
     reloadBonus: best("reloadBonus"),
     rangeBonus: best("rangeBonus"),
+    petalHealthBonus: best("petalHealthBonus"),
   };
 }
 

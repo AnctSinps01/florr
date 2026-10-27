@@ -63,7 +63,7 @@ export const MOB_STATUS = Object.freeze({
   borderWidth: 1.0, textColor: "#fffdf2", dpsColor: "#fffdf2",
 });
 export const TALENT_LAYOUT = Object.freeze({
-  width: 620, height: 440, rootX: 54, rootY: 138,
+  width: 620, height: 520, rootX: 54, rootY: 138,
   nodeSize: 64, padding: 22, linkWidth: 3,
 });
 // 卡片库存和天赋点数共用同一套右上角倾斜角标。

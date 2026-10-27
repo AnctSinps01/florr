@@ -151,7 +151,7 @@ CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
 - [status-bars.js](<../public/status-bars.js>)：左上HUD、本人/他人主体和mob共用绘制与受伤残影状态。绿色立即跟随权威HP，红色记录刚失去的部分，先停留再追赶。`HEALTH_TRAIL.holdMs=240` 控制停留，`chaseMs=360` 控制追赶；减少动态效果使用单独时长。最大生命变化/新实体初始化不伪造受伤，状态按实体ID区分，重连清理。
 - 红绿填充各自两端半圆，不使用矩形裁切制造直角右端；宽度低于内部高度时逐渐缩成小圆，并按 `STATUS_BAR_STYLE.lowFillOpacityPower` 淡出，0时不画填充。
 - `PLAYER_HUD.healthBorderWidth` / `PLAYER_HUD.xpBorderWidth`：左上血条、经验条的黑边线宽可分别调整；`PLAYER_HUD.healthBorderColor` / `xpBorderColor` 可分别改黑边颜色。`PLAYER_STATUS.borderWidth`、`MOB_STATUS.borderWidth`：主体下小条黑边。内部尺寸从外尺寸减去两侧边框推导；玩家小条固定宽度。mob血条宽度为 `clamp(radius × 2 × radiusWidthScale, minWidth, maxWidth)`，当前 60–140；垂直距离为 `offsetY + radius × offsetYScale`，大型 mob 会自动留出更多空间。名字写在上方 `labelGap`，等级写在下方 `levelGap`；训练假人的个人 DPS 再下一行 `dpsGap`，使用 `dpsFontSize`/`dpsColor`。
-- mob统一显示同款血条，名字在**血条上方**左对齐，稀有度名称在**血条下方居中**，仅等级文字使用等级色。既有 `showLabel` 仍控制是否绘制标签，例如蜈蚣身体不重复标名字；每节血条仍独立。
+- mob统一显示同款血条，名字在**血条上方**左对齐，稀有度名称在**血条下方**右对齐，仅等级文字使用等级色。既有 `showLabel` 仍控制是否绘制标签，例如蜈蚣身体不重复标名字；每节血条仍独立。
 - `GAME_TEXT` 是整个游戏的唯一字体/描边入口：`family` 默认 Segoe UI + 中文回退，`weight=700`；`outlineRatio`（当前用户手调0.10）表示Canvas描边线宽=实际字号×比例，纯黑描边。调整比例可一起改变界面、伤害数字、玩家/mob标签、卡片角标、提示窗和DOM文字，不再为HUD/提示窗/角标单独调黑边。
 - [typography.js](<../public/typography.js>) 的 `gameFont` / `paintText` 共用字形和描边。限宽时均匀缩小实际字号，再按缩后字号计算描边；不单独压扁字体。DOM用同一配置设置CSS变量，并用半个Canvas线宽对应可见外缘。各处字号层级保留。
 
@@ -170,8 +170,8 @@ CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
 经验和天赋的玩法数据属于共享服务端配置，不能只改 UI 假装生效：
 
 - [progression.js](<../shared/progression.js>) 的 `XP_CURVE` 定义升级成本：Lv1→2为15，早期每级×1.274取整到Lv30→31约16745，Lv30之后每级×1.1275取整；等级无上限。`xpForLevel(L)` 返回 L→L+1 成本。存档保留当前等级，本级经验超过新成本时按新曲线结转，不按总累计经验重算或降级。`PLAYER_STAT_CURVE` 提供Lv1 216生命/27体伤，等比到Lv60的11634/1454，之后封顶；等级无上限。
-- [talents.js](<../shared/talents.js>) 的 `TALENT_NODES` 维护节点ID、父节点、成本、分支加成与树内位置。root 消耗1点；生命/转速/冷却/花瓣延伸四条链各节点2点，必须先解锁父节点，服务器拒绝重复购买/余额不足/越过前置。
-- 同分支只取最高已解锁档位：生命为绝对比例，转速直接给总公转速度加固定弧度/秒，冷却按 `基础reload × (1 - reloadBonus)`（最高 -75%），延伸只作用于进攻/延展位，基础轨道在 `PETAL_ORBIT` 中配置（进攻/普通/防御），普通位和防御位不吃天赋。基础生命由 `PLAYER_STAT_CURVE.health` 按等级取整，花瓣额外生命在天赋计算后相加，不被放大。购买只提升上限/即时属性，不回复当前生命。已解锁ID写入本人profile的 `talents` 并持久保存。
+- [talents.js](<../shared/talents.js>) 的 `TALENT_NODES` 维护节点ID、父节点、成本、分支加成与树内位置。root 消耗1点；生命/转速/冷却/花瓣延伸/花瓣生命五条链各节点2点，必须先解锁父节点，服务器拒绝重复购买/余额不足/越过前置。
+- 同分支只取最高已解锁档位：生命为绝对比例，转速直接给总公转速度加固定弧度/秒，冷却按 `基础reload × (1 - reloadBonus)`（最高 -75%），延伸只作用于进攻/延展位，基础轨道在 `PETAL_ORBIT` 中配置（进攻/普通/防御），花瓣生命最高+300%。基础生命由 `PLAYER_STAT_CURVE.health` 按等级取整，花瓣额外生命在天赋计算后相加，不被放大。购买只提升上限/即时属性，不回复当前生命。已解锁ID写入本人profile的 `talents` 并持久保存。
 
 UI/纯绘图变更刷新页面生效；经验、天赋定义、服务端结算与同步变更，需要用户应用服务端变更后再刷新。本轮未授权时 agent 不自行执行检查或启停服务。
 

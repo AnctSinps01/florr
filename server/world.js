@@ -11,13 +11,13 @@ import {
   xpForLevel,
   slotsForLevel,
 } from "../shared/catalog.js";
-import { normalizeTalents, talentState, talentUnlockError } from "../shared/talents.js";
+import { normalizeTalents, talentState, talentUnlockError, TALENT_NODES } from "../shared/talents.js";
 import { playerStatsForLevel } from "../shared/progression.js";
 
 import { advancePetal, projectPetalOutside } from "../shared/petal-physics.js";
 import { PETAL_ORBIT } from "../shared/config/petals.js";
 import { TICK_SECONDS, DROP_FLIGHT_SECONDS, SNAPSHOT_VIEW_MARGIN,
-  TRAINING_DPS_RESET_SECONDS, TRAINING_DPS_MIN_SECONDS } from "../shared/simulation.js";
+  TRAINING_DPS_RESET_SECONDS, TRAINING_DPS_MIN_SECONDS, PETAL_COLLISION_STEPS } from "../shared/simulation.js";
 import { FLOWER_RADIUS, PLAYER_HIT_KNOCKBACK_DISTANCE, MOB_AGGRO_MULTIPLIER, PLAYER_BODY_HIT_INTERVAL, mobStats, mobXp } from "../shared/balance.js";
 
 import { mobCircles, resolveMobCrowds } from "../shared/mob-bodies.js";
@@ -133,7 +133,8 @@ export class GameWorld {
   rebuildPetals(p, initial = false) {
     const old = p.petals;
     const talents = talentState(p.profile),
-      reloadScale = 1 - talents.reloadBonus;
+      reloadScale = 1 - talents.reloadBonus,
+      petalHpScale = 1 + talents.petalHealthBonus;
     const orbitCount = Math.max(1, p.profile.loadout.filter(Boolean).length);
     let orbitIndex = 0;
     p.petals = p.profile.loadout.map((item, i) => {
@@ -157,8 +158,8 @@ export class GameWorld {
         ...item,
         slot: i,
         hurtAt: -1,
-        hp: initial ? stats.hp : 0,
-        maxHp: stats.hp,
+        hp: initial ? stats.hp * petalHpScale : 0,
+        maxHp: stats.hp * petalHpScale,
         ready: initial,
         cooldown: initial ? 0 : stats.reload * reloadScale,
         x: p.x + Math.cos(angle) * orbit,
@@ -182,12 +183,47 @@ export class GameWorld {
       );
     p.hp = Math.min(p.hp, p.maxHp);
   }
+  refreshPetalHealth(p) {
+    const scale = 1 + talentState(p.profile).petalHealthBonus;
+    for (const petal of p.petals) {
+      if (!petal) continue;
+      const ratio = petal.maxHp > 0 ? petal.hp / petal.maxHp : 1,
+        maxHp = petalStats(petal.type, petal.rarity).hp * scale;
+      petal.maxHp = maxHp;
+      petal.hp = Math.min(maxHp, Math.max(0, maxHp * ratio));
+    }
+  }
   unlockTalent(p, msg) {
     if (!p.alive) return "复活后可以解锁天赋";
     const error = talentUnlockError(p.profile, msg?.node);
     if (error) return error;
     p.profile.talents = [...talentState(p.profile).unlocked, msg.node];
     this.refreshStats(p);
+    this.refreshPetalHealth(p);
+    this.profile(p);
+  }
+  refundTalent(p, msg) {
+    if (!p.alive) return "复活后可以取消天赋";
+    const node = TALENT_NODES.find(candidate => candidate.id === msg?.node);
+    if (!node) return "未知天赋";
+    const unlocked = new Set(normalizeTalents(p.profile.talents, p.profile.level));
+    if (!unlocked.has(node.id)) return "天赋未解锁";
+    const removed = new Set([node.id]);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const candidate of TALENT_NODES) {
+        if (candidate.parent && removed.has(candidate.parent) && !removed.has(candidate.id)) {
+          removed.add(candidate.id);
+          changed = true;
+        }
+      }
+    }
+    p.profile.talents = normalizeTalents(
+      [...unlocked].filter(id => !removed.has(id)),
+      p.profile.level,
+    );
+    this.refreshStats(p);
+    this.refreshPetalHealth(p);
     this.profile(p);
   }
   input(p, msg) {
@@ -533,54 +569,59 @@ export class GameWorld {
     return Math.round((state.damage / elapsed) * 10) / 10;
   }
   simulatePetals(living, dt) {
+    const steps = Math.max(1, Math.floor(PETAL_COLLISION_STEPS) || 1),
+      stepDt = dt / steps;
     for (const p of living) {
       if (!p.alive) continue;
       for (const petal of p.petals) {
         if (!petal?.ready) continue;
         const stats = petalStats(petal.type, petal.rarity);
-        const obstacles = [...this.mobs.values()].flatMap(mobCircles);
-        const contacts = advancePetal(
-          petal,
-          { x: petal.targetX, y: petal.targetY },
-          obstacles,
-          stats.radius,
-          dt,
-        );
-        projectPetalOutside(petal, obstacles, stats.radius, contacts);
-        for (const id of contacts) {
-          const mob = this.mobs.get(id);
-          if (!mob || petal.hits.get(id) === this.tick) continue;
-          petal.hits.set(id, this.tick);
-          this.damageMob(mob, stats.damage, p);
-          const mobDamage = mobStats(mob.type, mob.rarity).damage;
-          petal.hp -= mobDamage * 0.65;
-          petal.hurtAt = this.time;
-          this.emit({
-            type: "hit",
-            kind: "petal",
-            id: p.id,
-            owner: p.id,
-            slot: petal.slot,
-            x: petal.x,
-            y: petal.y,
-            damage: round(mobDamage * 0.65),
-          });
-          if (stats.poison && this.mobs.has(id)) {
-            if (stats.poison > mob.poison) {
-              mob.poison = stats.poison;
-              mob.poisonOwner = p.id;
+        for (let step = 0; step < steps && petal.ready && petal.hp > 0; step++) {
+          const obstacles = [...this.mobs.values()].flatMap(mobCircles);
+          const hitTick = this.tick * steps + step;
+          const contacts = advancePetal(
+            petal,
+            { x: petal.targetX, y: petal.targetY },
+            obstacles,
+            stats.radius,
+            stepDt,
+          );
+          projectPetalOutside(petal, obstacles, stats.radius, contacts);
+          for (const id of contacts) {
+            const mob = this.mobs.get(id);
+            if (!mob || petal.hits.get(id) === hitTick) continue;
+            petal.hits.set(id, hitTick);
+            this.damageMob(mob, stats.damage, p);
+            const mobDamage = mobStats(mob.type, mob.rarity).damage;
+            petal.hp -= mobDamage * 0.65;
+            petal.hurtAt = this.time;
+            this.emit({
+              type: "hit",
+              kind: "petal",
+              id: p.id,
+              owner: p.id,
+              slot: petal.slot,
+              x: petal.x,
+              y: petal.y,
+              damage: round(mobDamage * 0.65),
+            });
+            if (stats.poison && this.mobs.has(id)) {
+              if (stats.poison > mob.poison) {
+                mob.poison = stats.poison;
+                mob.poisonOwner = p.id;
+              }
+              mob.poisonUntil = this.time + 3;
             }
-            mob.poisonUntil = this.time + 3;
-          }
-          PETAL_TYPES[petal.type]?.effects?.onHit?.({
-            ...this.contentContext(mob), petal, stats, owner: p,
-          });
-          if (petal.hp <= 0) {
-            petal.hp = 0;
-            petal.ready = false;
-            petal.cooldown = stats.reload * (1 - talentState(p.profile).reloadBonus);
-            petal.vx = petal.vy = 0;
-            break;
+            PETAL_TYPES[petal.type]?.effects?.onHit?.({
+              ...this.contentContext(mob), petal, stats, owner: p,
+            });
+            if (petal.hp <= 0) {
+              petal.hp = 0;
+              petal.ready = false;
+              petal.cooldown = stats.reload * (1 - talentState(p.profile).reloadBonus);
+              petal.vx = petal.vy = 0;
+              break;
+            }
           }
         }
       }
@@ -639,6 +680,7 @@ export class GameWorld {
       }
       const equippedStats = p.petals.map(item => item ? petalStats(item.type, item.rarity) : null),
         talents = talentState(p.profile),
+        petalHpScale = 1 + talents.petalHealthBonus,
         speed = 165 + equippedStats.reduce((sum, stats) => sum + (stats?.speed || 0), 0);
       p.x = clamp(
         p.x + p.input.x * speed * dt,
@@ -675,7 +717,7 @@ export class GameWorld {
           petal.cooldown -= dt;
           if (petal.cooldown <= 0) {
             petal.ready = true;
-            petal.hp = stats.hp;
+            petal.hp = stats.hp * petalHpScale;
             petal.hits.clear();
             petal.hurtAt = -1;
           }

@@ -1,11 +1,11 @@
-// Shared gameplay balance configuration. Server and client both read this file.
-// Values are intentionally absolute; callers apply rarity growth themselves.
+// 服务端与客户端共用的玩法平衡配置。
+// 这里只放绝对值；稀有度成长由调用方应用。
 import { MOBS } from "../catalog.js";
 
 export const FLOWER_RADIUS = 20;
 export const PLAYER_HIT_KNOCKBACK_DISTANCE = 6;
 export const MOB_AGGRO_MULTIPLIER = 1.5;
-// Player body-contact damage cadence.
+// 玩家体伤对接触怪物的结算间隔。
 export const PLAYER_BODY_HIT_INTERVAL = 0.25;
 
 // 每阶稀有度的怪物表。所有 mob 的基础 hp/damage 统一为1，
@@ -43,8 +43,8 @@ export const MOB_ARMOR_TABLE = Object.freeze([
   1, 2, 7, 22, 65, 194, 583, 583,
 ]);
 
-// XP multiplier table by rarity. Base XP still comes from each mob's
-// definition.xp; definition.xpTable can replace this table for one type.
+// 按稀有度的经验倍率表；基础经验仍来自每个怪物的 definition.xp，
+// 单个类型可用 definition.xpTable 覆盖本表。
 export const MOB_XP_TABLE = Object.freeze([
   1, 2, 6, 44, 400, 5400, 227000, 14000000,
 ]);

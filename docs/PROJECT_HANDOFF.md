@@ -23,8 +23,8 @@
 - 左上无背景板的血条/较短经验条均为胶囊形，名字字号较大；经验平时显示lv，悬停显示本级已有/本级所需，数字支持k/m/b。主体下有小血条；本人不显示ID，他人血条下左名字右lv，lv取主副槽最高装备稀有度色。
 - 等级色唯一入口 [rarities.js](<../shared/rarities.js>)；经验曲线入口 [progression.js](<../shared/progression.js>) 的 `XP_CURVE`：Lv1→2为15，早期每级×1.274、取整到Lv30→31约16745，之后每级×1.1275并取整；等级无上限。profile.xp是本级余量，旧档超过门槛按新曲线结转，不降级。
 - 玩家基础生命/体伤也由 [progression.js](<../shared/progression.js>) 的 `PLAYER_STAT_CURVE` 提供：Lv1 216生命/27体伤，等比到Lv60的11634/1454，Lv60后数值封顶但角色等级无上限。体伤每 `PLAYER_BODY_HIT_INTERVAL`（0.25秒）对接触 mob 结算一次，并受护甲减免。
-- X天赋面板：总点数=等级×2，图标数量角标显示剩余，复用库存角标。定义在 [talents.js](<../shared/talents.js>)：root花费1点，后续生命/转速/冷却/花瓣延伸四条链各3–5个节点、每节点2点，先父后子；结果服务端校验并保存到profile.talents。
-- 天赋同分支只取最高已解锁档位，不连乘。基础生命由 `PLAYER_STAT_CURVE.health` 提供，乘生命天赋后再加花瓣额外生命；转速天赋直接给总公转速度加固定弧度/秒，冷却天赋按 `基础reload × (1 - reloadBonus)` 缩短 petal cooldown（最高 -75%），延伸天赋只给**进攻/延展位**的轨道半径加固定单位，普通位和防御位使用 `PETAL_ORBIT` 中的固定基础值。购买不治疗、不重建花瓣。
+- X天赋面板：总点数=等级×2，图标数量角标显示剩余，复用库存角标。定义在 [talents.js](<../shared/talents.js>)：root花费1点，后续生命/转速/冷却/花瓣延伸/花瓣生命五条链各3–5个节点、每节点2点，先父后子；结果服务端校验并保存到profile.talents。
+- 天赋同分支只取最高已解锁档位，不连乘。基础生命由 `PLAYER_STAT_CURVE.health` 提供，乘生命天赋后再加花瓣额外生命；转速天赋直接给总公转速度加固定弧度/秒，冷却天赋按 `基础reload × (1 - reloadBonus)` 缩短 petal cooldown（最高 -75%），延伸天赋只给**进攻/延展位**的轨道半径加固定单位，普通位和防御位使用 `PETAL_ORBIT` 中的固定基础值；花瓣生命天赋乘每片花瓣的最大耐久（最高+300%）。购买不治疗、不重建花瓣。
 - [ui-config.js](<../public/ui-config.js>) 新增PLAYER_HUD、PLAYER_STATUS、COUNT_BADGE、TALENT_LAYOUT。协议见 [PROTOCOL.md](<PROTOCOL.md>)，配置见 [UI_CONFIGURATION.md](<UI_CONFIGURATION.md>)。本轮未执行测试或浏览器验证，服务端修改需要用户应用后刷新。
 
 ## 配置入口

@@ -267,6 +267,7 @@ export function createGameServer({
       else if (msg.type === "swap") error = world.swap(p, msg);
       else if (msg.type === "craft") error = world.craft(p, msg);
       else if (msg.type === "unlockTalent") error = world.unlockTalent(p, msg);
+      else if (msg.type === "refundTalent") error = world.refundTalent(p, msg);
       else if (msg.type === "respawn") world.respawn(p);
       else if (msg.type === "chat") {
         if (Date.now() - session.chatAt < 1000) return;

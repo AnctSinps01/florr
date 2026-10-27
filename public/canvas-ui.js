@@ -414,7 +414,6 @@ export class CanvasUI {
           : this.hover && this.hover.kind !== "panel"
             ? "pointer"
             : "";
-        if (this.blockPointer) this.actions.clearPointer();
       }
       if (!owned) {
         if (this.hover) e.stopImmediatePropagation();
@@ -1582,7 +1581,8 @@ export class CanvasUI {
         Math.max(9, Math.min(15, size * 0.29)), INK, 800, "center", size - 4);
       const labelWidth = maxX > 0 ? Math.max(size, 140 * scale - 4) : size;
       this.text(c, owned ? "已解锁" : `${node.cost} 点`, r.x + size / 2, r.y + size + 14, 9, MUTED, 600, "center", labelWidth);
-      this.region("talent-" + node.id, r, { kind: "talent", nodeId: node.id, disabled: !canBuy });
+      this.region("talent-" + node.id, r, { kind: "talent", nodeId: node.id,
+        disabled: (!canBuy && !owned) || s.dead || !s.connected });
     }
     if (ph > 240) {
       this.text(c, [
@@ -1590,9 +1590,10 @@ export class CanvasUI {
         `转速 +${state.spinBonus.toFixed(1)}`,
         `冷却 -${Math.round(state.reloadBonus * 100)}%`,
         `延伸 +${Math.round(state.rangeBonus)}`,
+        `花瓣生命 +${Math.round(state.petalHealthBonus * 100)}%`,
       ].join(" · "), x + config.padding, y + ph - 68, 12, INK, 750,
         "left", pw - config.padding * 2);
-      this.text(c, "同分支只取最高阶，不叠加前级加成", x + config.padding, y + ph - 44,
+      this.text(c, "点击已解锁节点可取消它及其子节点；同分支只取最高阶", x + config.padding, y + ph - 44,
         10, MUTED, 500, "left", pw - config.padding * 2);
     }
   }

@@ -31,10 +31,12 @@ export function drawPetalTooltip(ctx, {
   if (!Number.isInteger(rarity) || !RARITIES[rarity]) return;
   const base = PETALS[petal.type], rank = RARITIES[rarity];
   const stats = petalStats(petal.type, rarity);
-  const reload = stats.reload * (1 - talentState(profile).reloadBonus);
+  const talents = talentState(profile),
+    reload = stats.reload * (1 - talents.reloadBonus),
+    hp = stats.hp * (1 + talents.petalHealthBonus);
   const rows = [
     ["伤害", compactStat(stats.damage)],
-    ["耐久", compactStat(stats.hp)],
+    ["耐久", compactStat(hp)],
     ["再生时间", `${compactStat(reload)} 秒`],
   ];
   if (stats.heal) rows.push(["治疗", `${compactStat(stats.heal)} / 秒`]);

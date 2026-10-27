@@ -594,7 +594,12 @@ function unlockTalent(nodeId) {
   const node = TALENT_NODES.find((candidate) => candidate.id === nodeId);
   if (!node) return false;
   const state = talentState(profile);
-  if (state.unlocked.includes(node.id) || state.available < node.cost ||
+  if (state.unlocked.includes(node.id)) {
+    talentPending = send({ type: "refundTalent", node: node.id });
+    if (!talentPending) toast("等待重新连接后再取消天赋");
+    return talentPending;
+  }
+  if (state.available < node.cost ||
       (node.parent !== null && !state.unlocked.includes(node.parent))) return false;
   talentPending = send({ type: "unlockTalent", node: node.id });
   if (!talentPending) toast("等待重新连接后再解锁天赋");
@@ -604,7 +609,7 @@ function renderProfile() {
   if (!profile) return;
   talentPending = false;
   const talents = talentState(profile), info = $("talentInfo");
-  if (info) info.textContent = `可用天赋点 ${talents.available} / ${talents.total} · 已用 ${talents.spent} · 生命+${Math.round(talents.healthBonus * 100)}% · 转速+${talents.spinBonus.toFixed(1)} · 冷却-${Math.round(talents.reloadBonus * 100)}% · 延伸+${Math.round(talents.rangeBonus)}`;
+  if (info) info.textContent = `可用天赋点 ${talents.available} / ${talents.total} · 已用 ${talents.spent} · 生命+${Math.round(talents.healthBonus * 100)}% · 转速+${talents.spinBonus.toFixed(1)} · 冷却-${Math.round(talents.reloadBonus * 100)}% · 延伸+${Math.round(talents.rangeBonus)} · 花瓣生命+${Math.round(talents.petalHealthBonus * 100)}%`;
   $("playerName").textContent = profile.name;
   $("playerLevel").textContent = `Lv. ${profile.level}`;
   $("xpText").textContent = `${profile.xp} / ${xpForLevel(profile.level)} XP`;
@@ -682,8 +687,9 @@ function renderInventory() {
     btn.dataset.testid = `petal-${type}-${rarity}`;
     btn.dataset.rarity = rarity;
     btn.style.setProperty("--rarity", rarityColor(rarity));
-    const stats = petalStats(type, rarity);
-    btn.title = `${RARITIES[rarity]?.zh} · ${PETALS[type].description}\n伤害 ${compactStat(stats.damage)} · 耐久 ${compactStat(stats.hp)}\n库存 ${count} · 未装备 ${freeCount(type, rarity)}`;
+    const stats = petalStats(type, rarity),
+      petalHp = stats.hp * (1 + talentState(profile).petalHealthBonus);
+    btn.title = `${RARITIES[rarity]?.zh} · ${PETALS[type].description}\n伤害 ${compactStat(stats.damage)} · 耐久 ${compactStat(petalHp)}\n库存 ${count} · 未装备 ${freeCount(type, rarity)}`;
     const c = document.createElement("canvas");
     icon(c, type, rarity);
     const name = document.createElement("span");
@@ -887,6 +893,11 @@ function typing() {
     document.activeElement?.isContentEditable === true;
 }
 window.addEventListener("keydown", (e) => {
+  // Keep Alt from focusing the browser menu; a window blur used to clear all
+  // movement keys and made a held direction stop instantly.
+  if (joined && !typing() && !e.isComposing &&
+      (e.code === "AltLeft" || e.code === "AltRight"))
+    e.preventDefault();
   // Movement stays independent of focused UI, including the chat input.
   if (joined && MOVEMENT_KEYS.has(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) {
     keys.add(e.code);
@@ -930,6 +941,8 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "Escape") togglePanel("settings");
 });
 window.addEventListener("keyup", (e) => {
+  if (!typing() && (e.code === "AltLeft" || e.code === "AltRight"))
+    e.preventDefault();
   keys.delete(e.code);
   if (e.code === "ShiftLeft" || e.code === "ShiftRight") renderCraft();
 });
@@ -951,7 +964,8 @@ window.addEventListener("pointerup", (e) => {
 });
 canvas.oncontextmenu = (e) => e.preventDefault();
 window.addEventListener("blur", () => {
-  keys.clear();
+  // Do not clear movement keys here: Alt/Alt-Tab can blur the window while a
+  // direction is still physically held. Pointer/touch state is still released.
   pointer.attack = pointer.defend = pointer.active = false;
   touch.x = touch.y = 0;
   touch.attack = touch.defend = false;
@@ -959,7 +973,6 @@ window.addEventListener("blur", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
-    keys.clear();
     pointer.attack = pointer.defend = pointer.active = false;
   }
 });
@@ -1264,8 +1277,8 @@ function mob(c, m, t, death = null) {
   c.textBaseline = "alphabetic";
   c.font = gameFont(status.levelFontSize);
   const nameWidth = Math.max(0, barWidth - status.borderWidth * 2);
-  c.textAlign = "center"; c.fillStyle = rarityColor(m.rarity);
-  paintText(c, level, barX + barWidth / 2, levelY, status.levelFontSize);
+  c.textAlign = "right"; c.fillStyle = rarityColor(m.rarity);
+  paintText(c, level, barX + barWidth, levelY, status.levelFontSize);
   if (nameWidth > 0) {
     c.font = gameFont(status.nameFontSize); c.textAlign = "left"; c.fillStyle = status.textColor;
     paintText(c, def.zh, barX, nameY, status.nameFontSize, nameWidth);

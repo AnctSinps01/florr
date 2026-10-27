@@ -1,4 +1,4 @@
-// Pure stat resolution, usable by a type's own tests without loading the catalog.
+// 纯属性解析，可供单张花瓣自己的测试使用，无需加载整个目录。
 import { PETAL_SPEED_TABLE, PETAL_SPIN_TABLE } from "../config/petals.js";
 
 const tableAt = (table, fallback, rarity) => {
@@ -13,7 +13,7 @@ export function resolvePetalStats(module, rarity = 0, scale = 1) {
     ...p,
     damage: p.damage * scale,
     hp: p.hp * scale,
-    // Healing follows the full damage/durability rarity scale.
+    // 回血复用伤害/耐久的完整稀有度倍率。
     heal: (p.heal || 0) * scale,
     bonusHp: (p.bonusHp || 0) * Math.sqrt(scale),
     poison: (p.poison || 0) * scale,

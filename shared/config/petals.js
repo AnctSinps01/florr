@@ -1,5 +1,5 @@
-// Petal spring and contact tuning shared by the server simulation and client
-// prediction. These are gameplay values, not per-petal artwork settings.
+// 服务端模拟和客户端预测共用的花瓣弹簧与接触参数。
+// 这些是玩法数值，不是单张花瓣的绘图配置。
 export const PETAL_MOTION = Object.freeze({
   stiffness: 300,
   damping: 8,
@@ -13,15 +13,15 @@ export const PETAL_ATTRACTION = Object.freeze({
   weight: 56,
 });
 
-// Petal orbit distances by stance. Only attack (the extended position) receives
-// the range talent; defend and normal stay fixed.
+// 各姿态下的花瓣轨道距离。只有进攻/延展位吃延伸天赋，
+// 普通位和防御位保持固定。
 export const PETAL_ORBIT = Object.freeze({
   attack: 112,
   defend: 42,
   normal: 68,
 });
 
-// Utility bonuses are linear by rarity. A petal can override either table with
-// its own definition.speedTable / definition.spinTable.
+// 功能加成按稀有度线性增长。单张花瓣可用自己的
+// definition.speedTable / definition.spinTable 覆盖对应表。
 export const PETAL_SPEED_TABLE = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
 export const PETAL_SPIN_TABLE = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
