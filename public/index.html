@@ -40,7 +40,7 @@
           placeholder="给自己起个名字"
           autocomplete="nickname"
           value="小花"
-        /><button id="startBtn" data-testid="start-button" class="primary">
+        /><button id="startBtn" data-testid="start-button" class="primary" disabled>
           进入花园 <span>→</span>
         </button>
         <p id="startStatus" class="start-status" role="status">
@@ -92,7 +92,7 @@
           data-testid="inventory-toggle"
           class="glass rail-btn"
         >
-          ▦ <span>花瓣背包</span><kbd>B</kbd></button
+          ▦ <span>花瓣背包</span><kbd>Z</kbd></button
         ><button id="mouseBtn" class="glass rail-btn">
           ⌖ <span id="mouseLabel">鼠标跟随 · 关</span><kbd>M</kbd>
         </button>
@@ -111,7 +111,7 @@
           <button id="bagTab" class="active">背包</button
           ><button id="craftTab">合成工坊</button>
         </div>
-        <p id="inventoryHint" class="muted">选择花瓣，再点击底部槽位装备</p>
+        <p id="inventoryHint" class="muted">点击花瓣直接装备；没有空槽时会放回原位</p>
         <div class="inventory-list" role="region" aria-label="花瓣列表">
           <div id="inventoryGrid" class="inventory-grid"></div>
         </div>
@@ -119,7 +119,7 @@
       <aside id="craftWindow" class="panel craft-window glass hidden" aria-label="合成">
         <button id="closeCraft" class="icon-close" aria-label="关闭合成">×</button>
         <div id="craftPanel" class="craft-panel hidden">
-          <div id="craftPreview">选择一种花瓣，开始合成</div>
+          <div id="craftPreview">点击材料移入展示位，Shift 移入全部</div>
           <p id="craftInfo" class="muted">
             5 枚同品质花瓣 → 1 枚更高品质<br />失败消耗 2
             枚，已装备花瓣不参与合成
@@ -130,7 +130,7 @@
             class="primary"
             disabled
           >
-            选择花瓣
+            合成
           </button>
           <div id="craftResult" role="status"></div>
         </div>
@@ -205,7 +205,7 @@
         ><label class="setting-row"
           >鼠标跟随移动 <input type="checkbox" id="mouseSetting" /></label
         ><label class="setting-row"
-          >显示伤害数字
+          >显示怪物伤害数字
           <input type="checkbox" id="damageSetting" checked /></label
         ><label class="setting-row"
           >减少动态效果 <input type="checkbox" id="motionSetting"

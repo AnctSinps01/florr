@@ -1,0 +1,219 @@
+# 独立内容开发
+
+花瓣和怪物以单类型模块开发。新增普通内容只增加自己的类型文件，不需要编辑中央类型清单、绘图分发分支或客户端主循环。
+
+## 文件归属与自动发现
+
+- 花瓣：`shared/content/petals/<id>.js`。
+- 怪物：`shared/content/mobs/<id>.js`。
+- 低层 Canvas 图形辅助：[drawing.js](<E:/Codes/web/florr/shared/content/drawing.js>)。
+- 发现、验证和顺序：[registry.js](<E:/Codes/web/florr/shared/content/registry.js>)。
+
+文件名就是持久类型 ID，必须匹配 `^[a-z][A-Za-z0-9_-]*$`。保持所有已有 ID 不变：背包存档、装备、掉落和网络快照用这些 ID 关联。辅助文件用 `_` 开头，发现器会忽略它；不要把无关可执行代码放入类型目录。
+
+Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服务器由同一份启动清单生成的虚拟 `manifest.js`，再加载相同模块。没有手工维护的 import 列表，也不需要 bundler。**新增或移除类型文件后，由用户重启服务，再刷新页面**。只刷新浏览器不会改变服务端已经加载的物种集合。
+
+每个模块可以导出 `order`。已有内容保留原顺序；新类型省略时默认排序值为10000，同序再按 ID 排序。一般不需要为新类型调整其他模块的 `order`。
+
+多智能体并行时，每个开发者只拥有分配给自己的类型文件，自己的 `definition`、绘图、刷怪权重、局部行为一起提交。共享引擎、世界规则、绘图辅助、物理求解器由集成任务修改。不要为了加一个物种，让所有开发者同时修改一个公共数组或大段类型判断。
+
+## 模块的基础导出
+
+| 导出 | 要求 | 用途 |
+| --- | --- | --- |
+| `definition` | 必需 | 名称、颜色、基础属性，怪物还包括掉落ID |
+| `draw(ctx, entity, time, def)` | 必需 | 只绘制该类型的归一化图案 |
+| `order` | 可选 | 显示及枚举顺序 |
+| `spawns` | 怪物可选 | `{ garden: 2, jungle: 1 }`，生态ID对应整数权重 |
+| `showLabel(entity)` | 可选 | 是否显示引擎绘制的名字，如蜈蚣仅在逻辑头显示 |
+| `behavior` | 怪物可选 | 初始化、更新、死亡前处理、快照与约束的扩展 |
+| `effects` | 花瓣可选 | `bonuses` 和 `onHit` 效果扩展 |
+| `presentation` | 怪物可选 | `afterSample(ctx)` 修正当前类型的插值后呈现 |
+| `encounters` | 怪物可选 | 固定遭遇数组或 `(bounds) => 数组`，由引擎管理生成与重生 |
+
+`definition` 不重复写 `id`；注册器从文件名赋予身份。必需的 `name`、`zh`、`color` 是非空字符串。花瓣 `hp`、`reload`、`radius` 必须为有限正数；怪物 `hp`、`radius` 同样如此。两类都必须提供有限且非负的 `damage`；速度、治疗和其他定义数值不能为负数或无穷大。
+
+怪物 `definition.drops` 是已注册花瓣 ID 的数组。`spawns` 权重是0至1000的安全整数，0表示不加入该生态的随机池。固定首领和训练对象可以不导出随机权重。不要同时把固定首领放入普通随机池，除非这是明确的设计要求。
+
+## 绘图与碰撞契约
+
+引擎负责定位、旋转、按稀有度尺寸缩放，以及阴影、白闪、血条、名称、死亡效果和卡片背景。模块只画自己的形状：
+
+- 怪物局部 **−X 朝前**，主体使用半径24的基准空间。引擎按实际 `radius / 24` 缩放，不能在模块里再做一次世界尺寸缩放。
+- 花瓣使用约24×24的图案空间，外层已经施加旋转；不要重复调用 `rotate(time)`。
+- `time` 是动画秒数，减少动态效果时可能为0。动画应允许 `time=0` 且输出静止图案。
+- 使用 `ctx.save()` 与 `try/finally ctx.restore()`，平衡所有嵌套状态，不污染调用者的变换、透明度或颜色。
+- 避免使用全局 `document`、`window`、浏览器图层或网络。模块会同时被 Node 加载，但真正绘制由浏览器执行。
+- 图案需要保持在引擎约定的白闪绘制边界内，当前怪物通用边界为 `[-50,-50,100,100]`。更大图案应先扩展明确的引擎契约，而不是被裁掉后继续加画。
+
+所有实际碰撞体都是圆形。腿、触角、爪和阴影不是额外碰撞箱，不能通过图案轮廓改变碰撞。蜈蚣每节是独立圆形实体，使用恒定节距和圆形碰撞共同约束。
+
+模块可以导入低层 [drawing.js](<E:/Codes/web/florr/shared/content/drawing.js>)，不能导入 [catalog.js](<E:/Codes/web/florr/shared/catalog.js>) 或注册器来读取其他类型。这会产生“目录加载类型、类型反过来加载目录”的循环。跨类型效果通过引擎传入的上下文接口取得，不要在模块顶层读取全局目录。
+
+## 新增普通花瓣示例
+
+创建 `shared/content/petals/dew.js`，即可被发现。以下示例只使用已有属性，没有引入新的行为或物理机制：
+
+```js
+import { oval, BORDER } from "../drawing.js";
+
+export const definition = {
+  name: "Dew",
+  zh: "露珠",
+  color: "#bbdfed",
+  damage: 7,
+  hp: 18,
+  reload: 1.8,
+  radius: 8,
+  heal: 0.6,
+  description: "轻盈的露珠提供少量治疗。",
+};
+
+export function draw(ctx, entity = {}, time = 0, def = definition) {
+  ctx.save();
+  try {
+    oval(ctx, 0, 0, 8, 9, def.color, BORDER, 1.4);
+    oval(ctx, -2, -3, 2, 2, "#ffffffaa", null);
+  } finally {
+    ctx.restore();
+  }
+}
+```
+
+示例属性是说明，不是对现有平衡的修改。花瓣还需要一种可获得的来源；在负责该怪物的任务中，为它的 `drops` 添加 `dew`。如果两个开发者分别负责该花瓣与怪物，先约定 ID，再各自编辑自己的文件。
+
+## 新增普通怪物示例
+
+创建 `shared/content/mobs/dewBug.js`：
+
+```js
+import { oval } from "../drawing.js";
+
+export const definition = {
+  name: "Dew Bug",
+  zh: "露珠虫",
+  color: "#86b3a0",
+  hp: 72,
+  damage: 11,
+  radius: 23,
+  speed: 42,
+  aggro: 180,
+  xp: 16,
+  drops: ["basic", "dew"],
+};
+
+export const spawns = { garden: 1, jungle: 2 };
+
+export function draw(ctx, entity = {}, time = 0, def = definition) {
+  ctx.save();
+  try {
+    oval(ctx, 0, 0, 24, 24, def.color, "#3e4938", 2);
+    for (const side of [-1, 1])
+      oval(ctx, -15, side * 7, 2, 2, "#263e31", null);
+  } finally {
+    ctx.restore();
+  }
+}
+```
+
+这个怪物沿用通用移动、aggro、接触伤害、独立生命与掉落。权重只写在自己的文件，地图不维护一份重复的怪物清单。额外行为在本类型的 `behavior` 中通过上下文实现；例如可用 `spawnMob` 召唤已注册怪物。只有缺少弹体等共享机制时，才单独设计引擎接口，不在客户端或世界主循环加一段 `type === "dewBug"` 特判。
+
+## 特殊行为与上下文
+
+所有 `behavior` hook 都接收**单个上下文对象 `ctx`**，不是位置参数。省略某个 hook 时沿用引擎默认行为。
+
+| Hook | 返回值与调用时机 |
+| --- | --- |
+| `behavior.initialize(ctx)` | 返回 `Entity[]`；基础实体建立后执行，可展开为独立节段 |
+| `behavior.update(ctx)` | 返回 `true` 则跳过通用移动；持续毒伤、战斗和其他通用结算继续执行 |
+| `behavior.steer(ctx)` | 返回朝向角度；返回 `undefined` 使用默认朝向 |
+| `behavior.beforeDeath(ctx)` | 本体从实体表删除成功后、奖励和死亡事件之前调用一次，用于拆链等局部清理 |
+| `behavior.snapshot(ctx)` | 返回额外的纯数据元信息；状态快照和死亡事件共用 |
+| `behavior.constraints(ctx)` | 每个类型每 tick 调用一次，处理该类型连接约束；不针对单个 `mob` 调用 |
+| `behavior.countsForPopulation(ctx)` | 返回布尔值，决定该实体是否计入生态刷怪预算 |
+
+基础上下文具有以下字段：
+
+```js
+{
+  mob,                 // 当前实体（constraints 不提供单个 mob）
+  definition,          // 当前类型的基础定义
+  time,                // 世界时间，秒
+  bounds,              // WORLD 世界范围和配置
+  entities,            // Map：全部怪物；constraints 中仅含当前类型
+  players,             // Map：玩家
+  random,              // random()
+  nextId,              // nextId()
+  emit,                // emit(event, target)
+  spawnMob,            // spawnMob(...args)
+  damageMob,           // damageMob(...args)
+}
+```
+
+`update` 额外提供 `dt` 与 `living`；`steer` 额外提供 `previousAngle`、`desiredAngle`、`target`、`speed` 和 `dt`。`constraints` 的 `entities` 是当前类型的 Map，另有 `allEntities` 可访问全部怪物。不要把 `constraints` 中的类型集合误当作全世界，也不要依赖不存在的单个 `mob`。
+
+多节怪物初始化时，每节必须独立分配生命、毒伤、贡献记录与命中记录。死亡 hook 只处理邻接关系，不重复结算奖励或发送死亡事件。连接约束与共享圆形碰撞求解器协作，不能自己引入另一套非圆形碰撞。类型模块通过上下文使用基础服务，不能依赖 `GameWorld` 的所有私有成员或复制整个通用循环。
+
+花瓣效果也使用单参数对象：
+
+- `effects.bonuses({ definition, stats, rarity })` 返回部分 `stats` 对象，表示该花瓣的属性补充。
+- `effects.onHit({ petal, stats, mob, owner, time, ...services })` 在默认伤害与毒伤施加后调用；`services` 提供上述基础服务。不要为普通命中再次扣除同一份默认伤害。
+
+这些 hook 是扩展点，不意味着任何效果都已经由引擎实现。已有服务可直接生成和伤害怪物、发送事件；新增弹体等实体类别或网络协议时，再单独设计共享引擎能力。
+
+花瓣作者可以导入 [petal-stats.js](<E:/Codes/web/florr/shared/content/petal-stats.js>) 的 `resolvePetalStats(module, rarity, scale)`，独立测试属性效果，无需加载整个目录。移动速度与旋转速度同样使用效果计算后的属性。
+
+`snapshot` 只返回额外元数据，不得覆盖 `id`、`type`、位置、生命、半径等核心同步字段；非法结果会带类型路径报错。客户端会在异步内容和界面事件全部就绪后开放开始按钮，避免首次操作被初始化竞态吞掉。
+
+## 插值后的呈现
+
+需要保持结构关系的怪物可以导出 `presentation.afterSample(ctx)`。引擎先插值各实体，再按类型调用一次：
+
+```js
+presentation.afterSample({
+  entities,  // 当前类型的插值结果数组，可修正本帧呈现
+  previous,  // 左侧原始快照的实体 Map
+  next,      // 右侧原始快照的实体 Map
+  t,         // 当前插值比例
+  seconds,   // 两个快照之间的秒数
+  bounds,    // WORLD
+});
+```
+
+这个 hook 只修正本帧显示，不修改服务器权威状态或原始缓冲快照，也不在其中发网络消息。蜈蚣用它维护节间距，避免逐节位置插值后出现明显缝隙或重叠。`showLabel(entity)` 仍是独立的顶层可选函数。
+
+蜈蚣的 `partIndex` / `partCount` 固定出生外观；`chainIndex` / `chainLength` 表示断链后的行为身份。新串的身体节成为逻辑头后仍保留原图案。只有逻辑头能够 aggro，后续节沿前节维持恒定距离，所有节之间仍进行圆形碰撞。每节独立受伤、死亡和掉落。
+
+## 固定遭遇与首领
+
+怪物模块可以导出 `encounters` 数组，或者接收 `bounds` 并返回数组的函数。每条遭遇使用稳定的遭遇 ID：
+
+```js
+export const encounters = [
+  {
+    id: "eastNest",
+    rarity: 3,
+    position: { x: 5200, y: 2400 },
+    respawn: true,
+  },
+];
+```
+
+`respawn` 可以是 `true`、`false` 或独立的重生位置对象 `{ x, y }`。引擎统一负责初始化和补充这些遭遇，类型作者不需要在世界构造函数和刷新循环中各写一份首领名称。没有明确需求时，不要同时为固定遭遇加入随机生态权重。
+
+## 针对性验证
+
+[content-modules.test.js](<E:/Codes/web/florr/tests/content-modules.test.js>) 覆盖：
+
+- 新类型文件自动发现与无需修改中央列表的加载。
+- 稳定顺序、重复 ID、非法定义、错误权重和未知掉落引用。
+- 所有类型的 Canvas 绘制具有有限坐标、没有缺失局部变量并平衡保存／恢复。
+- 蜈蚣头／身／尾有区别，断链后仍按照出生外观绘制。
+
+该文件可以单独运行：
+
+```sh
+node --test tests/content-modules.test.js
+```
+
+测试中临时类型位于专用临时目录，结束后清理；不修改运行中的游戏类型，也不启动服务器。它验证模块契约，不能代替实际画面、多人并发、生态数量或复杂链碰撞的验证。是否执行其他检查仍遵循用户本轮授权。

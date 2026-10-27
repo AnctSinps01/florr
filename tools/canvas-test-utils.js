@@ -24,6 +24,11 @@ export async function region(page, id) {
   return { ...r, point: { x: visible.x + visible.w / 2, y: visible.y + visible.h / 2 }, visible };
 }
 export async function click(page, id, options = {}) {
+  // Panels slide every frame. A region from their first visible frame is already
+  // stale when the mouse event arrives; wait for the existing motion to settle.
+  await nextFrame(page);
+  await page.waitForFunction(() => Object.values(window.__florrDebug.ui.panelMotion)
+    .every(value => value === 0 || value === 1));
   const r = await region(page, id);
   assert.ok(!r.disabled, `${id}: disabled`);
   await page.mouse.click(r.point.x, r.point.y, options);

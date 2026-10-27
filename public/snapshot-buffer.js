@@ -1,3 +1,5 @@
+import { MOB_TYPES, WORLD } from "../shared/catalog.js";
+
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const mix = (a, b, t) => a + (b - a) * t;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -83,10 +85,12 @@ export class SnapshotBuffer {
     const entities = (key) => {
       const a = new Map((left[key] || []).map((e) => [e.id, e]));
       const b = new Map((right[key] || []).map((e) => [e.id, e]));
-      return (latest[key] || []).map((entity) => {
+      const result = (latest[key] || []).map((entity) => {
         const old = a.get(entity.id),
           next = b.get(entity.id);
         const result = pose(entity, old, next, t, seconds);
+        if (entity.segments) result.segments = entity.segments.map((circle, index) =>
+          pose(circle, old?.segments?.[index], next?.segments?.[index], t, seconds));
         if (entity.petals)
           result.petals = entity.petals.map((petal, slot) => {
             if (!petal) return null;
@@ -102,6 +106,18 @@ export class SnapshotBuffer {
           });
         return result;
       });
+      if (key === "mobs") {
+        const byType = new Map();
+        for (const entity of result) {
+          const hook = MOB_TYPES[entity.type]?.presentation?.afterSample;
+          if (typeof hook !== "function") continue;
+          if (!byType.has(entity.type)) byType.set(entity.type, { hook, entities: [] });
+          byType.get(entity.type).entities.push(entity);
+        }
+        for (const { hook, entities } of byType.values())
+          hook({ entities, previous: a, next: b, t, seconds, bounds: WORLD });
+      }
+      return result;
     };
     this.stats = {
       frames: this.stats.frames + 1,

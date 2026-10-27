@@ -10,6 +10,8 @@ import {
 } from "/shared/catalog.js";
 import { projectPetalOutside } from "/shared/petal-physics.js";
 import { FLOWER_RADIUS } from "/shared/balance.js";
+import { drawExpandedBiomeDetail } from "/expanded-content-art.js";
+import { drawPetalModel, drawMobModel, showMobLabel } from "/content-renderer.js";
 import { CanvasUI } from "/canvas-ui.js";
 import { SnapshotBuffer } from "/snapshot-buffer.js";
 import { GameEffects, drawDropCard } from "/game-effects.js";
@@ -54,7 +56,9 @@ let world = WORLD,
   retryTimer = null,
   retryCount = 0,
   connectTimer = null,
-  selected = null,
+  craftMaterial = null,
+  craftRequest = null,
+  craftSettlement = null,
   craftMode = false,
   craftPending = false;
 let width = innerWidth,
@@ -99,6 +103,9 @@ const DAMAGE_TEXT = Object.freeze({
 });
 const damageBuckets = new Map();
 function addDamageNumber(e) {
+  if (e.kind && e.kind !== "mob") return;
+  const victim = visibleMobs.get(e.id) || snapshot?.mobs.find(m => m.id === e.id);
+  const origin = victim || e;
   const damage = Number(e.damage);
   if (!Number.isFinite(damage) || damage <= 0) return;
   const now = performance.now();
@@ -109,7 +116,7 @@ function addDamageNumber(e) {
   if (!f || now - f.born >= DAMAGE_TEXT.mergeWindow) {
     const angle = (Math.random() * 2 - 1) * DAMAGE_TEXT.angleDegrees * Math.PI / 180;
     const speed = DAMAGE_TEXT.speedMin + Math.random() * (DAMAGE_TEXT.speedMax - DAMAGE_TEXT.speedMin);
-    f = { key, born: now, value: 0, x: e.x, y: e.y,
+    f = { key, born: now, value: 0, x: origin.x, y: origin.y,
       vx: Math.sin(angle) * speed, vy: -Math.cos(angle) * speed,
       life: DAMAGE_TEXT.duration / 1000, color: DAMAGE_TEXT[type] };
     damageBuckets.set(key, f);
@@ -118,6 +125,8 @@ function addDamageNumber(e) {
   f.value += damage;
   f.text = String(f.value < 1 ? Number(f.value.toFixed(2)) : Math.round(f.value));
 }
+import { mobCircles } from "/shared/mob-bodies.js";
+
 const MOB_DEATH = Object.freeze({ duration: 240, scale: 1.45, blur: 1.2 });
 const mobDeaths = new Map(), deadMobIds = new Map(), visibleMobs = new Map();
 function queueMobDeath(e) {
@@ -140,7 +149,8 @@ function queueMobDeath(e) {
   const model = { ...source, id, type, rarity: source?.rarity ?? e.rarity ?? 0,
     x: source?.x ?? e.x, y: source?.y ?? e.y,
     radius: source?.radius ?? e.radius ?? MOBS[type].radius,
-    angle: source?.angle ?? e.angle ?? 0 };
+    angle: source?.angle ?? e.angle ?? 0, segments: source?.segments ?? e.segments,
+    partIndex: source?.partIndex ?? e.partIndex, partCount: source?.partCount ?? e.partCount };
   mobDeaths.set(id, { model, born: now, progress: 0,
     poseTime: prefs.motion ? 0 : sceneTime,
     flash: effects.flashStrength("mob", id, undefined, now) });
@@ -221,6 +231,7 @@ function toggleInventoryLayout() {
   renderInventory();
 }
 function closeCraft() {
+  if (!craftPending) releaseCraftMaterial();
   visible("craftWindow", false);
   visible("craftPanel", false);
   craftMode = false;
@@ -230,6 +241,7 @@ function togglePanel(name) {
   const id = ids[name];
   if (!id) return;
   const same = !$(id).classList.contains("hidden");
+  if (craftMode && (name !== "craft" || same) && !craftPending) releaseCraftMaterial();
   ui?.cancel();
   for (const panel of Object.values(ids)) visible(panel, false);
   craftMode = !same && name === "craft";
@@ -293,6 +305,7 @@ function connect() {
     clearTimeout(connectTimer);
     socket = null;
     cancelMoves();
+    abandonCraftRequest();
     ui?.cancel();
     keys.clear();
     pointer.attack = pointer.defend = false;
@@ -385,7 +398,12 @@ function handle(m) {
     case "profile":
       profile = m.profile;
       profileRevision++;
-      craftPending = false;
+      craftSettlement = null;
+      if (!craftPending && craftMaterial) {
+        const available = freeCount(craftMaterial.type, craftMaterial.rarity);
+        if (!available) releaseCraftMaterial(0);
+        else craftMaterial.count = Math.min(craftMaterial.count, available);
+      }
       renderProfile();
       break;
     case "events":
@@ -396,7 +414,7 @@ function handle(m) {
       break;
     case "error":
       if (m.requestId) finishMove(m.requestId, false);
-      craftPending = false;
+      if (!m.requestId) abandonCraftRequest();
       toast(m.message || "操作暂时无法完成");
       if (!joined) {
         $("startStatus").textContent = m.message;
@@ -434,14 +452,14 @@ function event(e) {
   }
   if (e.type === "hit") {
     effects.hit(e, performance.now());
-    if (prefs.damage && e.kind !== "petal") addDamageNumber(e);
+    if (prefs.damage && e.kind === "mob") addDamageNumber(e);
     if (e.kind === "player" && e.cause !== "poison") sound("hit");
   }
   if (e.type === "kill") {
     queueMobDeath(e);
   }
   if (e.type === "pickup") {
-    effects.removeDrop(e.dropId);
+    effects.pickupDrop(e, prefs, performance.now());
     const type = e.petal;
     recent.unshift({ type, rarity: e.rarity, time: Date.now() });
     recent.splice(5);
@@ -459,6 +477,20 @@ function event(e) {
     keys.clear();
   }
   if (e.type === "craft") {
+    const request = craftRequest;
+    const material = request?.material || craftMaterial;
+    if (material && material.type === e.petal && material.rarity === e.rarity - 1) {
+      const successes = Number.isFinite(e.successes) ? e.successes : e.success ? 1 : 0;
+      const failures = Number.isFinite(e.failures) ? e.failures
+        : Number.isFinite(e.attempts) ? Math.max(0, e.attempts - successes) : e.success ? 0 : 1;
+      const consumed = Number.isFinite(e.consumed) ? Math.max(0, e.consumed) : successes * 5 + failures * 2;
+      if (request && profileRevision === request.profileRevision)
+        craftSettlement = { type: material.type, rarity: material.rarity,
+          count: Math.max(0, request.freeBefore - consumed) };
+      const remaining = Math.max(0, material.count - consumed);
+      if (craftMaterial) releaseCraftMaterial(remaining);
+    }
+    craftRequest = null;
     craftPending = false;
     const text = e.all
       ? "批量合成 " + e.attempts + " 次：成功 " + e.successes + "，失败 " + e.failures
@@ -553,23 +585,10 @@ function renderEquipment() {
       const n = document.createElement("span");
       n.textContent = "＋";
       btn.append(n);
-      btn.title = "选择背包花瓣后点击装备";
+      btn.title = "打开背包，点击花瓣即可装备";
     }
     btn.onclick = () => {
-      if (selected) {
-        if (
-          !send({
-            type: "equip",
-            slot: i,
-            petal: selected.type,
-            rarity: selected.rarity,
-          })
-        )
-          toast("等待重新连接后再装备");
-      } else {
-        visible("inventoryPanel", true);
-        toast("先选择背包中的花瓣，再点击槽位");
-      }
+      if ($("inventoryPanel").classList.contains("hidden") || craftMode) togglePanel("inventory");
     };
     btn.oncontextmenu = (e) => {
       e.preventDefault();
@@ -594,14 +613,10 @@ function renderInventory() {
     )
       continue;
     const btn = document.createElement("button");
-    btn.className = `petal-item${selected?.type === type && selected?.rarity === rarity ? " selected" : ""}`;
+    btn.className = "petal-item";
     btn.dataset.testid = `petal-${type}-${rarity}`;
     btn.dataset.rarity = rarity;
     btn.style.setProperty("--rarity", RARITIES[rarity].color);
-    btn.setAttribute(
-      "aria-pressed",
-      String(selected?.type === type && selected?.rarity === rarity),
-    );
     btn.title = `${RARITIES[rarity]?.zh} · ${PETALS[type].description}\n伤害 ${Math.round(petalStats(type, rarity).damage)} · 耐久 ${Math.round(petalStats(type, rarity).hp)}\n库存 ${count} · 未装备 ${freeCount(type, rarity)}`;
     const c = document.createElement("canvas");
     icon(c, type, rarity);
@@ -618,45 +633,70 @@ function renderInventory() {
     dot.className = "petal-rarity";
     dot.style.background = RARITIES[rarity]?.color;
     btn.append(c, name, quality, total, dot);
-    btn.onclick = () => {
-      selected = { type, rarity };
-      // Keep the existing card, focus, and list scroll position when selecting.
-      for (const item of $("inventoryGrid").children) {
-        item.classList.toggle("selected", item === btn);
-        item.setAttribute("aria-pressed", String(item === btn));
-      }
-      renderCraft();
-      $("inventoryHint").textContent = craftMode
-        ? "未装备数量达到 5 枚即可合成"
-        : `已选择${RARITIES[rarity].zh}${PETALS[type].zh} · 点击槽位装备`;
+    btn.onclick = e => {
+      const origin = btn.getBoundingClientRect();
+      const rect = { x: origin.x, y: origin.y, w: origin.width, h: origin.height };
+      if (craftMode) stageCraftMaterial({ type, rarity }, !!e.shiftKey, rect);
+      else ui?.equipInventory({ type, rarity }, rect);
     };
     $("inventoryGrid").append(btn);
   }
 }
 function renderCraft() {
-  if (!selected) {
+  if (!craftMaterial) {
+    $("craftPreview").textContent = "选择材料";
+    $("craftInfo").textContent = "点击移入 5 枚，Shift 点击移入全部同类同等级材料。";
     $("craftBtn").disabled = true;
+    $("craftBtn").textContent = craftPending ? "正在合成…" : "合成";
     return;
   }
-  const { type, rarity } = selected,
-    n = freeCount(type, rarity),
+  const { type, rarity, count: n, all } = craftMaterial,
     chance = CRAFT_CHANCE[rarity];
-  $("craftPreview").textContent =
-    `${RARITIES[rarity].zh} · ${PETALS[type].zh} × ${n}`;
-  $("craftInfo").textContent =
-    chance === undefined
-      ? "已达到最高品质"
-      : `5 合 1 · 成功率 ${Math.round(chance * 100)}% · 失败消耗 2 枚。已装备花瓣不参与合成。按住 Shift 点击可全部合成。`;
+  $("craftPreview").textContent = `${RARITIES[rarity].zh} · ${PETALS[type].zh} × ${n}`;
+  $("craftInfo").textContent = chance === undefined ? "已达到最高品质"
+    : `5 合 1 · 成功率 ${Math.round(chance * 100)}% · 失败消耗 2 枚。已装备花瓣不参与合成。按住 Shift 点击可全部合成。`;
   $("craftBtn").disabled = n < 5 || chance === undefined || craftPending;
-  $("craftBtn").textContent = craftPending
-    ? "正在合成…"
-    : chance === undefined
-      ? "已达最高品质"
-      : n < 5
-        ? `还需要 ${5 - n} 枚未装备花瓣`
-        : shiftCraft()
-          ? `全部合成为${RARITIES[rarity + 1].zh}花瓣`
-          : `合成为${RARITIES[rarity + 1].zh}花瓣`;
+  $("craftBtn").textContent = craftPending ? "正在合成…"
+    : chance === undefined ? "已达最高品质"
+    : n < 5 ? `还需要 ${5 - n} 枚未装备花瓣`
+    : all || shiftCraft() ? `全部合成为${RARITIES[rarity + 1].zh}花瓣`
+    : `合成为${RARITIES[rarity + 1].zh}花瓣`;
+}
+function craftAvailable(type, rarity) {
+  if (craftRequest?.material.type === type && craftRequest.material.rarity === rarity)
+    return craftRequest.freeBefore;
+  if (craftSettlement?.type === type && craftSettlement.rarity === rarity)
+    return Math.min(freeCount(type, rarity), craftSettlement.count);
+  return freeCount(type, rarity);
+}
+function releaseCraftMaterial(returnCount = craftMaterial?.count || 0) {
+  const material = craftMaterial;
+  craftMaterial = null;
+  if (material) ui?.animateCraftRelease?.(material, Math.min(material.count, Math.max(0, returnCount)));
+  renderCraft();
+}
+function abandonCraftRequest() {
+  craftRequest = null;
+  craftPending = false;
+  craftSettlement = null;
+  releaseCraftMaterial();
+}
+function stageCraftMaterial(petal, all = false, originRect) {
+  if (!craftMode || craftPending || pendingMoves.size || !PETALS[petal?.type] || !RARITIES[petal.rarity] ||
+      !snapshot?.players.find(player => player.id === myId)?.alive) return;
+  const available = craftAvailable(petal.type, petal.rarity);
+  if (!available) return;
+  const count = all ? available : Math.min(5, available);
+  const same = craftMaterial?.type === petal.type && craftMaterial.rarity === petal.rarity;
+  if (same && craftMaterial.count === count && craftMaterial.all === all) return;
+  if (!same && craftMaterial) releaseCraftMaterial();
+  const previousCount = same ? craftMaterial.count : 0;
+  const material = { type: petal.type, rarity: petal.rarity, count, all: !!all };
+  craftMaterial = material;
+  if (count > previousCount) ui?.animateCraftStage?.(material, originRect, count - previousCount);
+  else if (count < previousCount) ui?.animateCraftRelease?.(material, previousCount - count);
+  $("craftResult").textContent = "";
+  renderCraft();
 }
 function renderDrops() {
   $("recentDrops").replaceChildren();
@@ -757,10 +797,18 @@ function shiftCraft() {
   return keys.has("ShiftLeft") || keys.has("ShiftRight");
 }
 function requestCraft(all = false) {
-  if (!craftMode || craftPending || !selected || CRAFT_CHANCE[selected.rarity] === undefined ||
-      freeCount(selected.type, selected.rarity) < 5) return;
-  craftPending = send({ type: "craft", petal: selected.type,
-    rarity: selected.rarity, all: all || shiftCraft() });
+  if (!craftMode || craftPending || !craftMaterial || CRAFT_CHANCE[craftMaterial.rarity] === undefined) return;
+  const bulk = !!(all || shiftCraft() || craftMaterial.all);
+  if (bulk) stageCraftMaterial(craftMaterial, true);
+  if (!craftMaterial || craftMaterial.count < 5 || craftAvailable(craftMaterial.type, craftMaterial.rarity) < 5) return;
+  craftRequest = { material: { ...craftMaterial },
+    freeBefore: craftAvailable(craftMaterial.type, craftMaterial.rarity), profileRevision };
+  craftPending = send({ type: "craft", petal: craftMaterial.type,
+    rarity: craftMaterial.rarity, all: bulk });
+  if (!craftPending) {
+    abandonCraftRequest();
+    toast("等待重新连接后再合成");
+  }
   renderCraft();
 }
 $("craftBtn").onclick = e => requestCraft(!!e.shiftKey);
@@ -830,7 +878,7 @@ window.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if (e.code === "KeyB") togglePanel("inventory");
+  if (e.code === "KeyZ") togglePanel("inventory");
   if (e.code === "KeyC") togglePanel("craft");
   if (e.code === "KeyM") {
     prefs.mouse = !prefs.mouse;
@@ -1018,103 +1066,8 @@ function line(c, points, color = "#3e4f3b", lw = 2) {
 }
 function drawPetal(c, type = "basic", rarity = 0, t = 0) {
   c.save();
-  c.rotate(t);
-  const p = PETALS[type] || PETALS.basic,
-    col = p.color;
-  c.lineWidth = 1.6;
-  const border = "#64745a";
-  if (type === "leaf") {
-    c.rotate(-0.5);
-    ellipse(c, 0, 0, 6, 11, col, border, 1.5);
-    line(
-      c,
-      [
-        [0, 8],
-        [0, -8],
-      ],
-      "#609849",
-      1,
-    );
-  } else if (type === "stinger") {
-    c.beginPath();
-    c.moveTo(0, -11);
-    c.lineTo(7, 8);
-    c.lineTo(-7, 8);
-    c.closePath();
-    c.fillStyle = col;
-    c.fill();
-    c.strokeStyle = border;
-    c.stroke();
-  } else if (type === "rock") {
-    c.beginPath();
-    for (let i = 0; i < 6; i++) {
-      const a = (i * TAU) / 6;
-      c.lineTo(Math.cos(a) * (10 + (i % 2)), Math.sin(a) * (10 + (i % 2)));
-    }
-    c.closePath();
-    c.fillStyle = col;
-    c.fill();
-    c.strokeStyle = border;
-    c.stroke();
-    line(
-      c,
-      [
-        [-5, -4],
-        [0, -7],
-        [5, -3],
-      ],
-      "#c0c5c7",
-      2,
-    );
-  } else if (type === "rose" || type === "iris") {
-    for (let i = 0; i < 5; i++) {
-      c.save();
-      c.rotate((i * TAU) / 5);
-      ellipse(c, 0, -4.5, 5, 6, col, border, 1.3);
-      c.restore();
-    }
-    ellipse(c, 0, 0, 3.5, 3.5, type === "rose" ? "#ffd7aa" : "#e5d49a", null);
-  } else if (type === "cactus") {
-    ellipse(c, 0, 0, 8, 10, col, border, 1.5);
-    for (let i = -1; i <= 1; i++)
-      line(
-        c,
-        [
-          [i * 4, -5],
-          [i * 4, 5],
-        ],
-        "#418656",
-        0.8,
-      );
-    for (let i = 0; i < 5; i++) {
-      const a = (i * TAU) / 5;
-      line(
-        c,
-        [
-          [Math.cos(a) * 7, Math.sin(a) * 8],
-          [Math.cos(a) * 11, Math.sin(a) * 12],
-        ],
-        border,
-        1.2,
-      );
-    }
-  } else if (type === "egg") {
-    ellipse(c, 0, 0, 8, 11, col, border, 1.4);
-    ellipse(c, -2, -3, 2, 3, "#faf2dc", null);
-  } else {
-    ellipse(
-      c,
-      0,
-      0,
-      type === "light" ? 6 : 9,
-      type === "light" ? 6 : 9,
-      col,
-      border,
-      1.6,
-    );
-    ellipse(c, -2, -3, 2, 2, "#ffffffb0", null);
-  }
-  c.restore();
+  try { c.rotate(t); drawPetalModel(c, type, rarity, t); }
+  finally { c.restore(); }
 }
 function flower(c, p, t, self = false) {
   c.save();
@@ -1203,8 +1156,24 @@ function mob(c, m, t, death = null) {
       c.scale(scale, scale);
       c.filter = "blur(" + MOB_DEATH.blur * p + "px)";
     }
-  } else ellipse(c, 2, r * 0.45, r * 0.94, r * 0.5, "#294b3526", null);
+  } else for (const circle of mobCircles(m))
+    ellipse(c, circle.x - m.x + 2, circle.y - m.y + circle.radius * 0.45,
+      circle.radius * 0.94, circle.radius * 0.5, "#294b3526", null);
   c.save();
+  if (m.segments?.length) {
+    const flash = death ? death.flash * (1 - death.progress) : effects.flashStrength("mob", m.id, undefined, frameTime);
+    for (let index = m.segments.length - 1; index >= 0; index--) {
+      const circle = m.segments[index];
+      c.save();
+      c.translate(circle.x - m.x, circle.y - m.y);
+      c.rotate((circle.angle || 0) + Math.PI);
+      c.scale(circle.radius / 24, circle.radius / 24);
+      effects.drawFlashed(c, index === 0 ? "mob:centipede:head" : "mob:centipede:body",
+        body => drawMobModel(body, { ...m, partIndex: index, partCount: m.segments.length }, t, def), flash,
+        { x: -50, y: -50, width: 100, height: 100 });
+      c.restore();
+    }
+  } else {
   // Models face local -X; movement angles point along local +X.
   c.rotate((m.angle || 0) + Math.PI);
   const s = r / 24;
@@ -1212,278 +1181,11 @@ function mob(c, m, t, death = null) {
   effects.drawFlashed(
     c,
     `mob:${m.type}`,
-    (c) => {
-      const dark = "#3e4938",
-        walk = Math.sin(t * 9 + (m.x || 0)) * 3;
-      if (m.type === "dummy") {
-        ellipse(c, 0, 0, 24, 24, "#d6bd8c", dark, 2);
-        ellipse(c, 0, 0, 17, 17, "#f2e5c4", "#826d49", 1.5);
-        ellipse(c, 0, 0, 10, 10, "#c67c66", "#826d49", 1.5);
-        ellipse(c, 0, 0, 3, 3, "#f9f0dc", dark, 1);
-        line(c, [[-7, 0], [7, 0]], "#674d3e", 1);
-        line(c, [[0, -7], [0, 7]], "#674d3e", 1);
-      } else if (m.type === "ladybug") {
-        ellipse(c, -17, 0, 10, 14, "#434d3c", dark, 2);
-        line(
-          c,
-          [
-            [-20, -9],
-            [-28, -16],
-            [-31, -16],
-          ],
-          dark,
-          2,
-        );
-        line(
-          c,
-          [
-            [-20, 9],
-            [-28, 16],
-            [-31, 16],
-          ],
-          dark,
-          2,
-        );
-        for (let i = -1; i <= 1; i++) {
-          line(
-            c,
-            [
-              [i * 13, -14],
-              [i * 14 + walk, -24],
-            ],
-            dark,
-            2,
-          );
-          line(
-            c,
-            [
-              [i * 13, 14],
-              [i * 14 - walk, 24],
-            ],
-            dark,
-            2,
-          );
-        }
-        ellipse(c, 2, 0, 23, 21, def.color, dark, 2.5);
-        line(
-          c,
-          [
-            [-18, 0],
-            [24, 0],
-          ],
-          dark,
-          2,
-        );
-        for (const [x, y] of [
-          [-5, -10],
-          [12, -11],
-          [-5, 10],
-          [12, 11],
-        ])
-          ellipse(c, x, y, 4.5, 4.5, "#424c3d", null);
-        ellipse(c, -21, -5, 2, 2, "#f5f3d1", null);
-        ellipse(c, -21, 5, 2, 2, "#f5f3d1", null);
-      } else if (m.type === "bee") {
-        ellipse(c, 1, -14, 14, 9, "#fffdeab0", "#e7eace", 1.5);
-        ellipse(c, 1, 14, 14, 9, "#fffdeab0", "#e7eace", 1.5);
-        ellipse(c, 1, 0, 23, 14, "#f0cc5e", dark, 2);
-        c.save();
-        c.beginPath();
-        c.ellipse(1, 0, 23, 14, 0, 0, TAU);
-        c.clip();
-        for (let x = -4; x <= 15; x += 10) {
-          c.fillStyle = "#635c3c";
-          c.fillRect(x, -18, 5, 36);
-        }
-        c.restore();
-        ellipse(c, -20, 0, 10, 11, "#d8b44a", dark, 2);
-        for (const side of [-1, 1]) {
-          ellipse(c, -23, side * 4, 2, 2, dark, null);
-          line(c, [[-24, side * 8], [-29, side * 16]], dark, 1.5);
-        }
-        line(
-          c,
-          [
-            [23, 0],
-            [31, 0],
-          ],
-          dark,
-          2,
-        );
-      } else if (m.type === "cactus") {
-        for (let i = 0; i < 9; i++) {
-          const a = (i * TAU) / 9;
-          line(
-            c,
-            [
-              [Math.cos(a) * 19, Math.sin(a) * 19],
-              [Math.cos(a) * 28, Math.sin(a) * 28],
-            ],
-            "#e1d8a4",
-            2,
-          );
-        }
-        ellipse(c, 0, 0, 23, 24, "#70a76f", "#4d7f55", 2.5);
-        for (let x = -12; x <= 12; x += 8) {
-          c.beginPath();
-          c.ellipse(x, 0, 3, 20, 0, 0, TAU);
-          c.strokeStyle = "#558b5e";
-          c.lineWidth = 1.4;
-          c.stroke();
-        }
-        ellipse(c, -3, -16, 4, 4, "#f0cbd0", null);
-        ellipse(c, 4, -17, 4, 4, "#f0cbd0", null);
-        ellipse(c, 0, -21, 4, 4, "#f0cbd0", null);
-      } else if (m.type === "spider" || m.type === "scorpion") {
-        for (let side of [-1, 1])
-          for (let i = 0; i < 4; i++) {
-            const x = -15 + i * 10;
-            line(
-              c,
-              [
-                [x, side * 8],
-                [x + walk - 8, side * (20 + (i % 2) * 4)],
-                [x + walk + 2, side * 33],
-              ],
-              dark,
-              2.4,
-            );
-          }
-        ellipse(c, 9, 0, 17, 15, def.color, dark, 2);
-        ellipse(c, -12, 0, 12, 11, def.color, dark, 2);
-        for (let y of [-5, 0, 5]) ellipse(c, -20, y, 1.5, 1.5, "#eddbb4", null);
-        if (m.type === "scorpion") {
-          line(
-            c,
-            [
-              [19, 0],
-              [31, -4],
-              [35, -17],
-              [28, -26],
-              [18, -25],
-            ],
-            "#a77c47",
-            7,
-          );
-          ellipse(c, 17, -24, 5, 4, "#514a35", dark, 1);
-          for (let s of [-1, 1]) {
-            line(
-              c,
-              [
-                [-18, s * 6],
-                [-32, s * 14],
-              ],
-              "#b88d50",
-              5,
-            );
-            ellipse(c, -34, s * 17, 7, 5, "#cf9a54", dark, 1.5);
-            line(
-              c,
-              [
-                [-34, s * 17],
-                [-42, s * 17],
-              ],
-              dark,
-              1.5,
-            );
-          }
-        }
-      } else {
-        const queen = m.type === "queen";
-        for (let side of [-1, 1])
-          for (let i = 0; i < 3; i++) {
-            const x = -12 + i * 12;
-            line(
-              c,
-              [
-                [x, side * 6],
-                [x + walk - 4, side * 17],
-                [x + walk + 5, side * 24],
-              ],
-              dark,
-              2,
-            );
-          }
-        if (m.type === "beetle") {
-          ellipse(c, 4, 0, 21, 18, def.color, dark, 2.5);
-          line(
-            c,
-            [
-              [-13, 0],
-              [25, 0],
-            ],
-            "#564a62",
-            2,
-          );
-          ellipse(c, -17, 0, 10, 12, "#645b71", dark, 2);
-          line(
-            c,
-            [
-              [-22, -8],
-              [-31, -12],
-              [-27, -19],
-            ],
-            dark,
-            2,
-          );
-          line(
-            c,
-            [
-              [-22, 8],
-              [-31, 12],
-              [-27, 19],
-            ],
-            dark,
-            2,
-          );
-        } else {
-          if (queen) {
-            ellipse(c, 3, -13, 19, 9, "#f9efd58a", "#c9b58b", 1);
-            ellipse(c, 3, 13, 19, 9, "#f9efd58a", "#c9b58b", 1);
-          }
-          ellipse(
-            c,
-            15,
-            0,
-            queen ? 22 : 14,
-            queen ? 15 : 11,
-            def.color,
-            dark,
-            2,
-          );
-          ellipse(c, -5, 0, 9, 8, def.color, dark, 2);
-          ellipse(c, -19, 0, 11, 11, def.color, dark, 2);
-          for (const side of [-1, 1]) {
-            line(
-              c,
-              [
-                [-23, side * 6],
-                [-31, side * 12],
-                [-34, side * 8],
-              ],
-              dark,
-              1.7,
-            );
-            ellipse(c, -24, side * 4, 1.7, 1.7, "#fff0cc", null);
-          }
-          if (queen) {
-            c.fillStyle = "#f0ce6b";
-            c.beginPath();
-            c.moveTo(-26, -9);
-            c.lineTo(-29, -19);
-            c.lineTo(-22, -16);
-            c.lineTo(-19, -23);
-            c.lineTo(-15, -16);
-            c.lineTo(-9, -20);
-            c.lineTo(-12, -9);
-            c.fill();
-          }
-        }
-      }
-    },
+    (body) => drawMobModel(body, m, t, def),
     death ? death.flash * (1 - death.progress) : effects.flashStrength("mob", m.id, undefined, frameTime),
-    { x: -48, y: -40, width: 96, height: 80 },
+    { x: -50, y: -50, width: 100, height: 100 },
   );
+  }
   c.restore();
   if (death) { c.restore(); return; }
   if (m.hp < m.maxHp || def.boss) {
@@ -1492,6 +1194,7 @@ function mob(c, m, t, death = null) {
     c.fillStyle = RARITIES[m.rarity || 0]?.color || "#a5cc85";
     c.fillRect(-r, r + 13, r * 2 * clamp(m.hp / m.maxHp, 0, 1), 4);
   }
+  if (!showMobLabel(m)) { c.restore(); return; }
   c.font = `${def.boss ? "600 12" : "10"}px "Microsoft YaHei",sans-serif`;
   c.textAlign = "center";
   c.fillStyle = "#294a38";
@@ -1540,11 +1243,12 @@ function terrain(t) {
         x = gx * 100 + rand(seed) * 90,
         y = gy * 100 + rand(seed + 1) * 90,
         biome =
-          world.biomes.find((b) => x >= b.x && x < b.x + b.w) ||
+          world.biomes.find((b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) ||
           world.biomes[0];
       ctx.save();
       ctx.translate(x, y);
       const n = rand(seed + 2);
+      if (drawExpandedBiomeDetail(ctx, biome, 0, 0, n)) { ctx.restore(); continue; }
       if (n < 0.48) {
         const sway = prefs.motion ? 0 : Math.sin(t + seed) * 2;
         ctx.strokeStyle = biome.dark + "88";
@@ -1678,7 +1382,7 @@ function drawMini() {
   c.clearRect(0, 0, w, h);
   c.save();
   c.beginPath();
-  c.arc(92, 92, 91, 0, TAU);
+  c.rect(1, 1, 182, 182);
   c.clip();
   c.fillStyle = "#cbd5ac";
   c.fillRect(0, 0, w, h);
@@ -1755,7 +1459,7 @@ function hud() {
   $("onlineText").textContent = `● ${snapshot?.online ?? 1} 在线`;
   $("latency").textContent = `${latency || "—"} ms`;
   $("coords").textContent = `${Math.round(p.x)}, ${Math.round(p.y)}`;
-  const b = world.biomes.find((b) => p.x >= b.x && p.x < b.x + b.w);
+  const b = world.biomes.find((b) => p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h);
   $("biomeLabel").textContent = b?.name || "花园";
 }
 function frame(now) {
@@ -1781,13 +1485,14 @@ function frame(now) {
     visibleMobs.clear();
     for (const m of mobs) visibleMobs.set(m.id, m);
     drops = effects.getDrops(now);
+    const mobObstacles = mobs.flatMap(mobCircles);
     for (const player of players) {
       if (!player.alive) continue;
       for (const petal of player.petals || []) {
         if (petal?.ready)
           projectPetalOutside(
             petal,
-            mobs,
+            mobObstacles,
             petalStats(petal.type, petal.rarity).radius,
           );
       }
@@ -1816,7 +1521,19 @@ function frame(now) {
       ellipse(ctx, 0, 4, 16, 10, color + "33", null);
       ctx.rotate(pose.angle);
       ctx.scale(pose.scale, pose.scale);
-      drawDropCard(ctx, color, (body) => drawPetal(body, d.type, d.rarity, 0));
+      effects.drawCard(ctx, `${d.type}:${d.rarity ?? 0}`, color,
+        body => drawPetal(body, d.type, d.rarity, 0));
+      ctx.restore();
+    }
+    // Pickup cards belong below every flower, including their petals.
+    for (const flight of effects.getPickupFlights(renderedPlayer, now, prefs)) {
+      ctx.save();
+      ctx.globalAlpha = flight.alpha;
+      ctx.translate(flight.x, flight.y);
+      ctx.rotate(flight.angle);
+      ctx.scale(flight.scale, flight.scale);
+      effects.drawCard(ctx, `${flight.type}:${flight.rarity ?? 0}`, RARITIES[flight.rarity]?.color || RARITIES[0].color,
+        body => drawPetal(body, flight.type, flight.rarity, 0));
       ctx.restore();
     }
     const entities = [
@@ -1825,7 +1542,10 @@ function frame(now) {
       ...players.filter((p) => p.alive).map((p) => ({ kind: "flower", e: p })),
     ].sort((a, b) => a.e.y - b.e.y);
     for (const { kind, e, death } of entities) {
-      const margin = kind === "mob-death" ? Math.max(180, e.radius * 2.5) : 180;
+      const bodyReach = e.segments?.reduce((reach, circle) => Math.max(reach,
+        Math.hypot(circle.x - e.x, circle.y - e.y) + circle.radius * 2), 0) || 0;
+      const margin = Math.max(kind === "mob-death" ? Math.max(180, e.radius * 2.5) : 180,
+        bodyReach * (kind === "mob-death" ? MOB_DEATH.scale : 1));
       if (
         Math.abs(e.x - camera.x) > width / 2 + margin ||
         Math.abs(e.y - camera.y) > height / 2 + margin
@@ -1894,7 +1614,8 @@ ui = new CanvasUI({
   getState: () => ({
     joined,
     profile,
-    selected,
+    craftMaterial,
+    craftAvailable: craftRequest ? { type: craftRequest.material.type, rarity: craftRequest.material.rarity, count: craftRequest.freeBefore } : craftSettlement,
     craftMode,
     craftPending,
     prefs,
@@ -1920,11 +1641,7 @@ ui = new CanvasUI({
     craft: requestCraft,
     togglePanel,
     toggleInventoryLayout,
-    select: (petal) => {
-      selected = { ...petal };
-      renderInventory();
-      renderCraft();
-    },
+    stageCraft: stageCraftMaterial,
     freeCount,
     move: moveEquipment,
     openInventory: () => { if ($("inventoryPanel").classList.contains("hidden") || craftMode) togglePanel("inventory"); },
@@ -1984,7 +1701,8 @@ window.__florrDebug = {
       id: myId,
       snapshot,
       profile,
-      selected,
+      craftMaterial,
+    craftAvailable: craftRequest ? { type: craftRequest.material.type, rarity: craftRequest.material.rarity, count: craftRequest.freeBefore } : craftSettlement,
       prefs: { ...prefs },
       input: input(),
       connection: socket?.readyState ?? 3,
@@ -2034,3 +1752,5 @@ window.__florrDebug = {
   send,
   freeCount,
 };
+// Content uses asynchronous module discovery: expose the start action only when ready.
+$("startBtn").disabled = false;

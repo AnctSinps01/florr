@@ -10,7 +10,7 @@
  *   // events:
  *   effects.hit(event, performance.now());       // hit
  *   effects.dropSpawn(event, performance.now()); // dropSpawn
- *   effects.removeDrop(event.dropId);           // pickup
+ *   effects.pickupDrop(event, prefs);           // pickup
  *   // frame: do NOT interpolate drop positions or add idle bob/rotation:
  *   const worldNow = effects.worldNow(now);
  *   for (const drop of effects.getDrops(now)) {
@@ -68,11 +68,39 @@ function dropDuration(drop) {
   return duration > 0 ? clamp(duration, 0.2, 1.0) : DROP_DURATION;
 }
 
+// Drop and pickup have precomputed motion presets; pickup adds a cached fade curve.
+const DROP_FRAME_COUNT = 256;
+const DROP_FRAMES = Array.from({ length: DROP_FRAME_COUNT + 1 }, (_, index) => {
+  const progress = index / DROP_FRAME_COUNT, eased = 1 - (1 - progress) ** 3;
+  const wave = Math.sin(Math.PI * progress);
+  return { eased, wave, spin: TAU * 2 * eased,
+    scale: 0.8 + 0.2 * eased + 0.05 * wave, alpha: 1 };
+});
+const PICKUP_FRAMES = DROP_FRAMES.map((frame, index) => ({
+  ...frame, alpha: 1 - index / DROP_FRAME_COUNT,
+}));
+const spinDirections = new Map();
 function spinDirection(id) {
+  const key = String(id ?? "");
+  if (spinDirections.has(key)) return spinDirections.get(key);
   let hash = 0;
-  for (const char of String(id ?? ""))
-    hash = (hash * 31 + char.charCodeAt(0)) | 0;
-  return hash & 1 ? -1 : 1;
+  for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  const direction = hash & 1 ? -1 : 1;
+  if (spinDirections.size >= 1024) spinDirections.delete(spinDirections.keys().next().value);
+  spinDirections.set(key, direction);
+  return direction;
+}
+function dropMotion(progress, pickup = false) {
+  const at = progress * DROP_FRAME_COUNT, index = Math.min(DROP_FRAME_COUNT - 1, Math.floor(at));
+  const frames = pickup ? PICKUP_FRAMES : DROP_FRAMES;
+  const a = frames[index], b = frames[index + 1], fraction = at - index;
+  return {
+    eased: a.eased + (b.eased - a.eased) * fraction,
+    wave: a.wave + (b.wave - a.wave) * fraction,
+    spin: a.spin + (b.spin - a.spin) * fraction,
+    scale: a.scale + (b.scale - a.scale) * fraction,
+    alpha: a.alpha + (b.alpha - a.alpha) * fraction,
+  };
 }
 
 /**
@@ -87,26 +115,26 @@ export function dropPose(drop, worldNow, prefs = {}) {
       : duration;
   const progress = age >= duration - 1e-9 ? 1 : clamp(age / duration, 0, 1);
   const active = progress < 1;
-  const eased = 1 - (1 - progress) ** 3;
+  const motion = dropMotion(progress, drop.motion === "pickup"), eased = motion.eased;
   const fromX = finite(drop.fromX) ? drop.fromX : drop.x;
   const fromY = finite(drop.fromY) ? drop.fromY : drop.y;
   const reduced = Boolean(prefs?.motion || prefs?.reducedMotion);
   const arc =
     reduced || !active
       ? 0
-      : Math.sin(Math.PI * progress) *
+      : motion.wave *
         Math.min(12, Math.hypot(drop.x - fromX, drop.y - fromY) * 0.16);
   return {
     x: active ? fromX + (drop.x - fromX) * eased : drop.x,
     y: active ? fromY + (drop.y - fromY) * eased - arc : drop.y,
     // Two fast turns; angular velocity decays quadratically to zero. At the
     // endpoint 4π equals zero, leaving the original icon upright and readable.
-    angle: reduced || !active ? 0 : spinDirection(drop.id) * TAU * 2 * eased,
+    angle: reduced || !active ? 0 : spinDirection(drop.id) * motion.spin,
     scale:
       reduced || !active
         ? 1
-        : 0.8 + 0.2 * eased + 0.05 * Math.sin(Math.PI * progress),
-    alpha: 1,
+        : motion.scale,
+    alpha: motion.alpha,
     age,
     progress,
     duration,
@@ -155,6 +183,7 @@ export class GameEffects {
     this.maxLayers = Math.max(1, Math.floor(maxLayers) || 24);
     // Scratch buffers are shared by type/size, not by entity or animation frame.
     this.layers = new Map();
+    this.cardTextures = new Map();
     this.reset();
   }
 
@@ -168,6 +197,7 @@ export class GameEffects {
     this.snapshotDrops = new Map();
     this.pendingDrops = new Map();
     this.removedDrops = new Map();
+    this.pickupFlights = new Map();
   }
 
   worldNow(now = this.now()) {
@@ -298,6 +328,60 @@ export class GameEffects {
     return true;
   }
 
+  pickupDrop(event, prefs = {}, now = this.now()) {
+    const id = event.dropId;
+    if (id == null || this.removedDrops.has(id)) return false;
+    const source = this.snapshotDrops.get(id) || this.pendingDrops.get(id)?.drop || {
+      id, x: event.x, y: event.y, type: event.petal, rarity: event.rarity,
+    };
+    const pose = dropPose(source, this.worldNow(now), prefs);
+    if (!finite(pose.x) || !finite(pose.y)) { this.removeDrop(id, now); return false; }
+    this.pickupFlights.set(id, {
+      id, type: source.type || event.petal, rarity: source.rarity ?? event.rarity ?? 0,
+      fromX: pose.x, fromY: pose.y, born: now, duration: DROP_DURATION,
+    });
+    this.removeDrop(id, now);
+    return true;
+  }
+
+  getPickupFlights(target, now = this.now(), prefs = {}) {
+    const flights = [];
+    for (const [id, flight] of this.pickupFlights) {
+      const age = Math.max(0, (now - flight.born) / 1000);
+      if (age >= flight.duration) { this.pickupFlights.delete(id); continue; }
+      if (!finite(target?.x) || !finite(target?.y)) continue;
+      const pose = dropPose({
+        id, fromX: flight.fromX, fromY: flight.fromY,
+        x: target.x, y: target.y, born: 0, duration: flight.duration, motion: "pickup",
+      }, age, prefs);
+      flights.push({ ...flight, ...pose });
+    }
+    return flights;
+  }
+
+  // The two flight directions share one cached card surface per type/rarity.
+  // Expensive vector painting happens once, never once per flying card/frame.
+  drawCard(ctx, key, color, drawIcon) {
+    const cacheKey = JSON.stringify([key, color]);
+    let texture = this.cardTextures.get(cacheKey);
+    const size = 38, resolution = 2;
+    if (!texture) {
+      const canvas = this.canvasFactory(size * resolution, size * resolution);
+      const body = canvas?.getContext("2d");
+      if (!body) { drawDropCard(ctx, color, drawIcon); return; }
+      body.setTransform(resolution, 0, 0, resolution, size * resolution / 2, size * resolution / 2);
+      drawDropCard(body, color, drawIcon);
+      texture = { canvas };
+      this.cardTextures.set(cacheKey, texture);
+      if (this.cardTextures.size > 192)
+        this.cardTextures.delete(this.cardTextures.keys().next().value);
+    } else {
+      this.cardTextures.delete(cacheKey);
+      this.cardTextures.set(cacheKey, texture);
+    }
+    ctx.drawImage(texture.canvas, -size / 2, -size / 2, size, size);
+  }
+
   removeDrop(id, now = this.now()) {
     if (id == null) return;
     this.pendingDrops.delete(id);
@@ -306,6 +390,8 @@ export class GameEffects {
   }
 
   prune(now) {
+    for (const [id, flight] of this.pickupFlights)
+      if (now - flight.born >= flight.duration * 1000) this.pickupFlights.delete(id);
     for (const [id, pending] of this.pendingDrops)
       if (now - pending.received >= PENDING_DROP_TTL_MS)
         this.pendingDrops.delete(id);

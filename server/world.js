@@ -1,6 +1,8 @@
 import {
   WORLD,
   MOBS,
+  MOB_TYPES,
+  PETAL_TYPES,
   PETALS,
   RARITIES,
   CRAFT_CHANCE,
@@ -12,12 +14,27 @@ import {
 
 import { advancePetal, projectPetalOutside } from "../shared/petal-physics.js";
 import { TICK_SECONDS, DROP_FLIGHT_SECONDS } from "../shared/simulation.js";
-import { FLOWER_RADIUS, PLAYER_HIT_KNOCKBACK_DISTANCE, mobStats } from "../shared/balance.js";
+import { FLOWER_RADIUS, PLAYER_HIT_KNOCKBACK_DISTANCE, MOB_AGGRO_MULTIPLIER, mobStats } from "../shared/balance.js";
+
+import { mobCircles, resolveMobCrowds } from "../shared/mob-bodies.js";
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const round = (v) => Math.round(v * 10) / 10;
+const SNAPSHOT_FIELDS = new Set(["id", "type", "mob", "rarity", "x", "y", "vx", "vy", "hp", "maxHp", "radius", "angle", "hurtAt"]);
+const mobSnapshot = (mob, world) => {
+  const extra = MOB_TYPES[mob.type]?.behavior?.snapshot?.(world.contentContext(mob)) || {};
+  if (typeof extra !== "object" || Array.isArray(extra))
+    throw new Error(`mobs/${mob.type}.js: snapshot must return a metadata object`);
+  for (const key of Object.keys(extra)) if (SNAPSHOT_FIELDS.has(key))
+    throw new Error(`mobs/${mob.type}.js: snapshot cannot override core field ${key}`);
+  return extra;
+};
+const pointInBiome = (biome, random) => ({
+  x: biome.x + 160 + random() * (biome.w - 320),
+  y: biome.y + 160 + random() * (biome.h - 320),
+});
 export class GameWorld {
   constructor({
     random = Math.random,
@@ -35,12 +52,34 @@ export class GameWorld {
     this.sequence = 0;
     this.events = [];
     this.spawnTimer = 0;
-    for (let i = 0; i < 120; i++) this.spawnMob();
+    this.contentServices = {
+      bounds: WORLD, entities: this.mobs, players: this.players,
+      random: this.random, nextId: () => this.id("m"),
+      emit: (event, target) => this.emit(event, target),
+      spawnMob: (...args) => this.spawnMob(...args),
+      damageMob: (...args) => this.damageMob(...args),
+    };
+    this.encounters = Object.entries(MOB_TYPES).flatMap(([type, module]) => {
+      const specs = typeof module.encounters === "function" ? module.encounters(WORLD) : module.encounters || [];
+      if (!Array.isArray(specs)) throw new Error(`mobs/${type}.js: encounters must return an array`);
+      return specs.map((spec, index) => ({ ...spec, type, key: `${type}:${spec.id ?? index}` }));
+    });
+    for (const biome of WORLD.biomes)
+      for (let i = 0; i < biome.population; i++)
+        this.spawnMob(undefined, undefined, pointInBiome(biome, this.random));
     this.spawnMob("ladybug", 0, { x: 1060, y: 1980 });
     this.spawnMob("ladybug", 0, { x: 1050, y: 2220 });
     this.spawnMob("ant", 0, { x: 1230, y: 2100 });
-    this.spawnMob("queen", 3, { x: 5520, y: 2200 });
-    this.spawnMob("dummy", 0, { x: WORLD.spawn.x + 180, y: WORLD.spawn.y });
+    for (const encounter of this.encounters) this.spawnEncounter(encounter);
+  }
+  contentContext(mob, extra = {}) {
+    return { ...this.contentServices, mob, definition: mob ? MOBS[mob.type] : undefined, time: this.time, ...extra };
+  }
+  spawnEncounter(encounter, respawn = false) {
+    const position = respawn && typeof encounter.respawn === "object" ? encounter.respawn : encounter.position;
+    if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y))
+      throw new Error(`mobs/${encounter.type}.js: encounter ${encounter.key} requires a finite position`);
+    return this.spawnMob(encounter.type, encounter.rarity ?? 0, position, { encounterId: encounter.key });
   }
   id(prefix) {
     return `${prefix}${++this.sequence}`;
@@ -330,35 +369,33 @@ export class GameWorld {
     p.invulnerableUntil = 0;
     this.emit({ type: "notice", text: "在花园重生。背包和经验已保留。" }, p.id);
   }
-  spawnMob(type, rarity, position) {
+  spawnMob(type, rarity, position, { encounterId } = {}) {
     let x = position?.x ?? 360 + this.random() * (WORLD.width - 500),
       y = position?.y ?? 160 + this.random() * (WORLD.height - 320);
-    const region = x < 2200 ? 0 : x < 4400 ? 1 : 2;
+    const biome = WORLD.biomes.find(b => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
+      || WORLD.biomes[0];
     if (!type) {
-      const types =
-        region === 0
-          ? ["ladybug", "ladybug", "bee", "ant", "beetle"]
-          : region === 1
-            ? ["cactus", "cactus", "scorpion", "ant", "beetle"]
-            : ["spider", "beetle", "bee", "ant"];
+      const types = biome.mobs;
       type = types[Math.floor(this.random() * types.length)];
     }
     if (rarity === undefined) {
-      const distance = clamp((x - 900) / 5000, 0, 1);
+      const distance = clamp(Math.max((x - 900) / 5000, (y - 4200) / 4200), 0, 1);
       const roll = this.random();
       rarity = clamp(
-        (region === 0 ? 0 : region === 1 ? 1 : 2) +
+        biome.rarityBase +
           (roll > 0.92 ? 2 : roll > 0.55 ? 1 : 0) +
           (distance > 0.8 && roll > 0.8 ? 1 : 0),
         0,
         5,
       );
     }
+    if (!MOB_TYPES[type]) throw new Error(`Unknown mob type: ${type}`);
     const stats = mobStats(type, rarity);
     const m = {
       id: this.id("m"),
       type,
       rarity,
+      biomeId: biome.id,
       x,
       y,
       homeX: x,
@@ -376,7 +413,19 @@ export class GameWorld {
       lastHit: new Map(),
       hurtAt: -1,
     };
-    this.mobs.set(m.id, m);
+    const bodies = MOB_TYPES[type].behavior?.initialize?.(this.contentContext(m)) || [m];
+    if (!Array.isArray(bodies) || !bodies.includes(m)) throw new Error(`mobs/${type}.js: initialize must return the head and its entities`);
+    const ids = new Set();
+    for (const body of bodies) {
+      if (!body.id || ids.has(body.id) || this.mobs.has(body.id) || !MOBS[body.type] ||
+          !Number.isFinite(body.x) || !Number.isFinite(body.y) || !(body.radius > 0))
+        throw new Error(`mobs/${type}.js: initialize produced an invalid circular entity`);
+      ids.add(body.id);
+    }
+    for (const body of bodies) {
+      if (encounterId) body.encounterId = encounterId;
+      this.mobs.set(body.id, body);
+    }
     return m;
   }
   addXp(p, xp) {
@@ -400,6 +449,7 @@ export class GameWorld {
   killMob(m, killer) {
     if (MOBS[m.type].training) return;
     if (!this.mobs.delete(m.id)) return;
+    MOB_TYPES[m.type].behavior?.beforeDeath?.(this.contentContext(m));
     const contributors = [...m.contributors]
       .filter(([id, at]) => this.players.get(id)?.alive && this.time - at < 15)
       .map(([id]) => this.players.get(id));
@@ -412,7 +462,7 @@ export class GameWorld {
       );
       this.addXp(p, Math.round(MOBS[m.type].xp * RARITIES[m.rarity].scale));
     }
-    const count = MOBS[m.type].boss ? 8 : 1 + (this.random() < 0.3 ? 1 : 0);
+    const count = !MOBS[m.type].drops.length ? 0 : MOBS[m.type].boss ? 8 : 1 + (this.random() < 0.3 ? 1 : 0);
     for (let i = 0; i < count; i++) {
       const types = MOBS[m.type].drops,
         type = types[Math.floor(this.random() * types.length)];
@@ -451,11 +501,11 @@ export class GameWorld {
       );
     }
     this.emit({ type: "kill", id: m.id, x: m.x, y: m.y, mob: m.type,
-      rarity: m.rarity, radius: m.radius, angle: m.angle });
+      rarity: m.rarity, radius: m.radius, angle: m.angle, ...mobSnapshot(m, this) });
     if (MOBS[m.type].boss)
       this.emit({
         type: "notice",
-        text: `${killer?.name || "花朵们"} 击败了${RARITIES[m.rarity].zh}蚁后！`,
+        text: `${killer?.name || "花朵们"} 击败了${RARITIES[m.rarity].zh}${MOBS[m.type].zh}！`,
       });
   }
   damageMob(m, damage, p, kind = "mob") {
@@ -480,7 +530,7 @@ export class GameWorld {
       for (const petal of p.petals) {
         if (!petal?.ready) continue;
         const stats = petalStats(petal.type, petal.rarity);
-        const obstacles = [...this.mobs.values()];
+        const obstacles = [...this.mobs.values()].flatMap(mobCircles);
         const contacts = advancePetal(
           petal,
           { x: petal.targetX, y: petal.targetY },
@@ -512,6 +562,9 @@ export class GameWorld {
             mob.poisonUntil = this.time + 3;
             mob.poisonOwner = p.id;
           }
+          PETAL_TYPES[petal.type]?.effects?.onHit?.({
+            ...this.contentContext(mob), petal, stats, owner: p,
+          });
           if (petal.hp <= 0) {
             petal.hp = 0;
             petal.ready = false;
@@ -526,53 +579,30 @@ export class GameWorld {
   resolveBodyContacts(living) {
     for (const m of this.mobs.values()) {
       for (const p of living) {
-        if (
-          !p.alive ||
-          dist2(m, p) >= (m.radius + FLOWER_RADIUS) ** 2
-        )
-          continue;
-        const angle = Math.atan2(p.y - m.y, p.x - m.x);
-        const overlap = m.radius + FLOWER_RADIUS - Math.sqrt(dist2(m, p));
-        p.x = clamp(
-          p.x + Math.cos(angle) * overlap * 0.7,
-          FLOWER_RADIUS,
-          WORLD.width - FLOWER_RADIUS,
-        );
-        p.y = clamp(
-          p.y + Math.sin(angle) * overlap * 0.7,
-          FLOWER_RADIUS,
-          WORLD.height - FLOWER_RADIUS,
-        );
-        if (
-          m.lastHit.get(p.id) === this.tick ||
-          p.invulnerableUntil > this.time
-        )
-          continue;
-        const damage =
-          mobStats(m.type, m.rarity).damage *
-          (p.stance === "defend" ? 0.6 : 1);
-        p.hp -= damage;
-        if (damage > 0) {
-          p.x = clamp(p.x + Math.cos(angle) * PLAYER_HIT_KNOCKBACK_DISTANCE,
+        for (const circle of mobCircles(m)) {
+          if (!p.alive || dist2(circle, p) >= (circle.radius + FLOWER_RADIUS) ** 2) continue;
+          const angle = Math.atan2(p.y - circle.y, p.x - circle.x);
+          const overlap = circle.radius + FLOWER_RADIUS - Math.sqrt(dist2(circle, p));
+          p.x = clamp(p.x + Math.cos(angle) * overlap * 0.7,
             FLOWER_RADIUS, WORLD.width - FLOWER_RADIUS);
-          p.y = clamp(p.y + Math.sin(angle) * PLAYER_HIT_KNOCKBACK_DISTANCE,
+          p.y = clamp(p.y + Math.sin(angle) * overlap * 0.7,
             FLOWER_RADIUS, WORLD.height - FLOWER_RADIUS);
-        }
-        m.lastHit.set(p.id, this.tick);
-        this.emit({
-          type: "hit",
-          x: p.x,
-          y: p.y,
-          damage: round(damage),
-          kind: "player",
-          id: p.id,
-        });
-        if (p.hp <= 0) {
-          p.hp = 0;
-          p.alive = false;
-          p.deathTime = this.time;
-          p.input = { x: 0, y: 0 };
-          this.emit({ type: "death", id: p.id });
+          if (m.lastHit.get(p.id) === this.tick || p.invulnerableUntil > this.time) continue;
+          const damage = mobStats(m.type, m.rarity).damage * (p.stance === "defend" ? 0.6 : 1);
+          p.hp -= damage;
+          if (damage > 0) {
+            p.x = clamp(p.x + Math.cos(angle) * PLAYER_HIT_KNOCKBACK_DISTANCE,
+              FLOWER_RADIUS, WORLD.width - FLOWER_RADIUS);
+            p.y = clamp(p.y + Math.sin(angle) * PLAYER_HIT_KNOCKBACK_DISTANCE,
+              FLOWER_RADIUS, WORLD.height - FLOWER_RADIUS);
+          }
+          m.lastHit.set(p.id, this.tick);
+          this.emit({ type: "hit", x: p.x, y: p.y, damage: round(damage), kind: "player", id: p.id });
+          if (p.hp <= 0) {
+            p.hp = 0; p.alive = false; p.deathTime = this.time;
+            p.input = { x: 0, y: 0 };
+            this.emit({ type: "death", id: p.id });
+          }
         }
       }
     }
@@ -588,12 +618,8 @@ export class GameWorld {
         p.input = { x: 0, y: 0 };
         p.stance = "neutral";
       }
-      const speed =
-        165 +
-        p.petals.reduce(
-          (sum, item) => sum + (item ? PETALS[item.type].speed || 0 : 0),
-          0,
-        );
+      const equippedStats = p.petals.map(item => item ? petalStats(item.type, item.rarity) : null);
+      const speed = 165 + equippedStats.reduce((sum, stats) => sum + (stats?.speed || 0), 0);
       p.x = clamp(
         p.x + p.input.x * speed * dt,
         FLOWER_RADIUS,
@@ -604,12 +630,7 @@ export class GameWorld {
         FLOWER_RADIUS,
         WORLD.height - FLOWER_RADIUS,
       );
-      const spin =
-        1.9 +
-        p.petals.reduce(
-          (s, item) => s + (item ? PETALS[item.type].spin || 0 : 0),
-          0,
-        );
+      const spin = 1.9 + equippedStats.reduce((sum, stats) => sum + (stats?.spin || 0), 0);
       p.angle = (p.angle + spin * dt) % TAU;
       const radius =
         p.stance === "attack" ? 112 : p.stance === "defend" ? 42 : 68;
@@ -619,7 +640,7 @@ export class GameWorld {
       for (let i = 0; i < p.petals.length; i++) {
         const petal = p.petals[i];
         if (!petal) continue;
-        const stats = petalStats(petal.type, petal.rarity);
+        const stats = equippedStats[i];
         const angle = p.angle + (TAU * orbitIndex++) / orbitCount;
         petal.targetX = p.x + Math.cos(angle) * radius;
         petal.targetY = p.y + Math.sin(angle) * radius;
@@ -666,22 +687,28 @@ export class GameWorld {
     for (const m of this.mobs.values()) {
       m.previousX = m.x;
       m.previousY = m.y;
+    }
+    for (const m of this.mobs.values()) {
       const base = MOBS[m.type];
-      if (base.training) {
+      const behavior = MOB_TYPES[m.type].behavior;
+      if (behavior?.update?.(this.contentContext(m, { dt, living })) === true) {
+        // A type may own movement while poison/contact combat stays generic.
+      } else if (base.training || base.speed <= 0) {
         m.x = m.homeX;
         m.y = m.homeY;
         m.angle = 0;
       } else {
         let target = null,
-          best = base.aggro ** 2;
+          best = (base.aggro * MOB_AGGRO_MULTIPLIER) ** 2;
         for (const p of living) {
           if (!p.alive) continue;
-          const d = dist2(m, p);
+          const d = mobCircles(m).reduce((nearest, circle) => Math.min(nearest, dist2(circle, p)), Infinity);
           if (d < best) {
             target = p;
             best = d;
           }
         }
+        const previousAngle = m.angle;
         let speed = base.speed * (1 + m.rarity * 0.035);
         if (target) {
           m.angle = Math.atan2(target.y - m.y, target.x - m.x);
@@ -693,6 +720,9 @@ export class GameWorld {
           m.angle = m.walkAngle;
           speed *= 0.3;
         }
+        m.angle = behavior?.steer?.(this.contentContext(m, {
+          dt, target, speed, previousAngle, desiredAngle: m.angle,
+        })) ?? m.angle;
         m.x = clamp(
           m.x + Math.cos(m.angle) * speed * dt,
           m.radius,
@@ -725,36 +755,15 @@ export class GameWorld {
           if (!this.players.has(id)) m.contributors.delete(id);
       }
     }
-    // A broad grid limits crowd resolution to neighboring cells.
-    const grid = new Map();
-    const cellSize = 160;
-    for (const m of this.mobs.values()) {
-      const cx = Math.floor(m.x / cellSize),
-        cy = Math.floor(m.y / cellSize);
-      for (let dx = -1; dx <= 1; dx++)
-        for (let dy = -1; dy <= 1; dy++)
-          for (const n of grid.get(`${cx + dx},${cy + dy}`) || []) {
-            const d2 = dist2(m, n),
-              r = m.radius + n.radius;
-            if (d2 < r * r) {
-              const d = Math.sqrt(d2) || 1,
-                overlap = r - d,
-                ax = (m.x - n.x) / d,
-                ay = (m.y - n.y) / d,
-                fixedM = !!MOBS[m.type].training,
-                fixedN = !!MOBS[n.type].training,
-                shareM = fixedM ? 0 : fixedN ? 1 : 0.5,
-                shareN = fixedN ? 0 : fixedM ? 1 : 0.5;
-              m.x += ax * overlap * shareM;
-              m.y += ay * overlap * shareM;
-              n.x -= ax * overlap * shareN;
-              n.y -= ay * overlap * shareN;
-            }
-          }
-      const key = `${cx},${cy}`;
-      if (!grid.has(key)) grid.set(key, []);
-      grid.get(key).push(m);
+    const constraintGroups = new Map();
+    for (const mob of this.mobs.values()) if (MOB_TYPES[mob.type].behavior?.constraints) {
+      if (!constraintGroups.has(mob.type)) constraintGroups.set(mob.type, new Map());
+      constraintGroups.get(mob.type).set(mob.id, mob);
     }
+    for (const [type, entities] of constraintGroups)
+      MOB_TYPES[type].behavior.constraints(this.contentContext(undefined, { entities, allEntities: this.mobs, definition: MOBS[type], dt }));
+    resolveMobCrowds([...this.mobs.values()], WORLD,
+      m => !!MOBS[m.type].training || MOBS[m.type].speed <= 0);
     for (const m of this.mobs.values()) {
       m.vx = dt > 0 ? (m.x - m.previousX) / dt : 0;
       m.vy = dt > 0 ? (m.y - m.previousY) / dt : 0;
@@ -776,13 +785,24 @@ export class GameWorld {
     this.spawnTimer += dt;
     if (this.spawnTimer >= 2) {
       this.spawnTimer = 0;
-      if ([...this.mobs.values()].filter(m => !MOBS[m.type].training).length < 124) this.spawnMob();
-      if (![...this.mobs.values()].some((m) => m.type === "queen"))
-        this.spawnMob("queen", 3, { x: 5500, y: 2100 });
+      const population = new Map(WORLD.biomes.map(b => [b.id, 0]));
+      for (const m of this.mobs.values())
+        if (!MOBS[m.type].training && !m.encounterId &&
+            (MOB_TYPES[m.type].behavior?.countsForPopulation?.(this.contentContext(m)) ?? true))
+          population.set(m.biomeId, (population.get(m.biomeId) || 0) + 1);
+      const region = WORLD.biomes
+        .map(biome => ({ biome, missing: biome.population - (population.get(biome.id) || 0) }))
+        .filter(entry => entry.missing > 0)
+        .sort((a, b) => b.missing - a.missing)[0]?.biome;
+      if (region) this.spawnMob(undefined, undefined, pointInBiome(region, this.random));
+      for (const encounter of this.encounters) if (encounter.respawn !== false &&
+          ![...this.mobs.values()].some(mob => mob.encounterId === encounter.key))
+        this.spawnEncounter(encounter, true);
     }
   }
   snapshot(viewer) {
-    const visible = (e) => !viewer || dist2(e, viewer) < 1600 ** 2;
+    const visible = (e) => !viewer || mobCircles(e).some(circle =>
+      dist2(circle, viewer) < (1600 + (circle.radius || 0)) ** 2);
     return {
       type: "state",
       tick: this.tick,
@@ -816,6 +836,7 @@ export class GameWorld {
                   hp: round(item.hp),
                   maxHp: round(item.maxHp),
                   ready: item.ready,
+                  cooldown: Math.max(0, Math.round((item.cooldown || 0) * 1000) / 1000),
                   slot: item.slot,
                   hurtAt: item.hurtAt,
                 }
@@ -835,6 +856,7 @@ export class GameWorld {
         radius: round(m.radius),
         angle: Math.round(m.angle * 10000) / 10000,
         hurtAt: m.hurtAt,
+        ...mobSnapshot(m, this),
       })),
       drops: [...this.drops.values()]
         .filter(

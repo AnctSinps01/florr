@@ -17,6 +17,10 @@ const PANEL_LAYOUT = Object.freeze({
   inventoryWidth: 260, inventoryHeight: 360,
   craftWidth: 386, craftHeight: 520, craftControlsHeight: 176,
 });
+const DEATH_BUTTON_MOTION = Object.freeze({ duration: 360, reducedDuration: 0 });
+export const CARD_RELOAD_SPIN_N = 3;
+// 暗色底：每个 RGB 通道固定减少的数值（0–255），越大越暗。
+export const CARD_DARKEN_AMOUNT = 42;
 const SLOT_SWAP_MOTION = Object.freeze({ duration: 230, reducedDuration: 100, bend: 12 });
 const RARITY_BORDERS = RARITIES.map(({ color }) => {
   const hex = color.replace("#", "");
@@ -48,16 +52,19 @@ export class CanvasUI {
     this.panels = {};
     this.drag = null;
     this.returnAnimations = [];
+    this.equipAnimations = [];
+    this.equipQueue = [];
     this.inventoryTargets = new Map();
     this.swapAnimations = [];
     this.swapHints = new Map();
     this.pendingMove = null;
-    this.rarityPicker = null;
+    this.deathStartedAt = null;
     this.panelMotion = { inventory: 0, craft: 0, settings: 0 };
     this.lastFrame = null;
     this.lastEquipment = null;
     this.pointers = new Map();
-    this.scroll = { inventory: 0, craft: 0, chat: 0 };
+    this.scroll = { inventory: 0, craft: 0, chat: 0, settings: 0 };
+    this.scrollTarget = { ...this.scroll };
     this.scrollAreas = {};
     this.hover = null;
     this.mousePosition = null;
@@ -92,7 +99,11 @@ export class CanvasUI {
         if (area) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          this.setScroll(area.key, this.scroll[area.key] + e.deltaY);
+          this.setScroll(
+            area.key,
+            this.scrollTarget[area.key] + e.deltaY,
+            area.key === "inventory" || area.key === "craft",
+          );
         } else if (this.hit(p)) e.preventDefault();
       },
       { passive: false, capture: true },
@@ -108,22 +119,22 @@ export class CanvasUI {
     });
   }
   displayState(state = this.getState()) {
-    const move = this.pendingMove;
-    if (!move || !state.profile) return state;
+    const moves = [...(this.pendingMove ? [this.pendingMove] : []), ...this.equipQueue];
+    if (!moves.length || !state.profile) return state;
     const profile = {
       ...state.profile,
       loadout: [...(state.profile.loadout || [])],
       reserve: [...(state.profile.reserve || [])],
     };
     const bank = (name) => name === "main" ? profile.loadout : profile.reserve;
-    const { from, to } = move;
-    if (from.bank === "inventory") {
-      if (to.bank !== "inventory")
-        bank(to.bank)[to.slot] = { type: from.petal, rarity: from.rarity };
-    } else if (to.bank === "inventory") bank(from.bank)[from.slot] = null;
-    else {
-      const source = bank(from.bank), target = bank(to.bank);
-      [source[from.slot], target[to.slot]] = [target[to.slot] || null, source[from.slot] || null];
+    for (const { from, to } of moves) {
+      if (from.bank === "inventory") {
+        if (to.bank !== "inventory") bank(to.bank)[to.slot] = { type: from.petal, rarity: from.rarity };
+      } else if (to.bank === "inventory") bank(from.bank)[from.slot] = null;
+      else {
+        const source = bank(from.bank), target = bank(to.bank);
+        [source[from.slot], target[to.slot]] = [target[to.slot] || null, source[from.slot] || null];
+      }
     }
     return { ...state, profile };
   }
@@ -138,7 +149,7 @@ export class CanvasUI {
         this.drag.petal.type === type && this.drag.petal.rarity === rarity) free--;
     return Math.max(0, free);
   }
-  move(from, to, origin = null) {
+  move(from, to, origin = null, onSettled = null) {
     if (this.pendingMove) {
       if (origin) this.returnCard(origin.petal, origin.x, origin.y, from);
       return false;
@@ -168,9 +179,14 @@ export class CanvasUI {
         this.swapAnimations = this.swapAnimations.filter((a) =>
           ![from, to].some((p) => (a.from.bank === p.bank && a.from.slot === p.slot) ||
             (a.to.bank === p.bank && a.to.slot === p.slot)));
-        const r = origin || this.hitRegions.find((r) => r.kind === "slot" && r.bank === to.bank && r.slot === to.slot) || home;
+        const flight = pending.equipAnimation;
+        const r = flight ? this.equipFlightPose(flight, performance.now()) :
+          origin || this.hitRegions.find((r) => r.kind === "slot" && r.bank === to.bank && r.slot === to.slot) || home;
+        if (flight) this.equipAnimations = this.equipAnimations.filter(a => a !== flight);
         if (r) this.returnCard(petal, r.x + (r.w || 0) / 2, r.y + (r.h || 0) / 2, from);
       }
+      onSettled?.(ok);
+      this.processEquipQueue();
     };
     try {
       const result = this.actions.move(from, to);
@@ -179,6 +195,73 @@ export class CanvasUI {
       else settle(result === true);
     } catch { settle(false); }
     return true;
+  }
+  equipInventory(petal, rect = null) {
+    const s = this.displayState();
+    if (!petal || !s.profile || s.dead || !s.connected || s.craftMode ||
+        this.freeCount(petal.type, petal.rarity, s) <= this.returningCount(petal.type, petal.rarity)) return false;
+    const source = rect && (rect.w || rect.width) > 0 ? rect :
+      this.hitRegions.find(r => r.kind === "petal" && r.petal.type === petal.type && r.petal.rarity === petal.rarity) ||
+      this.inventoryTargets.get(`${petal.type}:${petal.rarity}`);
+    if (!source) return false;
+    const size = source.w || source.width || this.panelCardSize(),
+      origin = { petal: { ...petal }, x: source.x + size / 2, y: source.y + (source.h || source.height || size) / 2 };
+    let to = null;
+    const n = slotsForLevel(s.profile.level);
+    for (const bank of ["main", "reserve"]) {
+      const items = bank === "main" ? s.profile.loadout : s.profile.reserve;
+      for (let slot = 0; slot < n; slot++) if (!items?.[slot]) { to = { bank, slot }; break; }
+      if (to) break;
+    }
+    if (!to) {
+      const bounce = this.returnCard(petal, origin.x, origin.y, { bank: "inventory", petal: petal.type, rarity: petal.rarity });
+      if (bounce) { bounce.bounce = true; bounce.startSize = size; bounce.duration = s.prefs.motion ? 100 : 180; }
+      return false;
+    }
+    const flight = {
+      petal: { ...petal }, from: { bank: "inventory", petal: petal.type, rarity: petal.rarity }, to,
+      origin, x: origin.x, y: origin.y, startSize: size,
+      start: performance.now(), duration: s.prefs.motion ? 120 : 280, status: "queued",
+    };
+    this.equipQueue.push(flight);
+    this.equipAnimations.push(flight);
+    this.processEquipQueue();
+    return true;
+  }
+  processEquipQueue() {
+    if (this.pendingMove || !this.equipQueue.length) return;
+    const flight = this.equipQueue[0], s = this.getState(),
+      items = flight.to.bank === "main" ? s.profile?.loadout : s.profile?.reserve;
+    if (s.dead || !s.connected || s.craftMode || items?.[flight.to.slot] ||
+        this.freeCount(flight.petal.type, flight.petal.rarity, s) <= 0) {
+      this.equipQueue.shift();
+      this.equipAnimations = this.equipAnimations.filter(a => a !== flight);
+      const r = this.equipFlightPose(flight, performance.now());
+      this.returnCard(flight.petal, r.x + r.w / 2, r.y + r.h / 2, flight.from);
+      this.processEquipQueue();
+      return;
+    }
+    flight.status = "pending";
+    const accepted = this.move(flight.from, flight.to, flight.origin, ok => {
+      flight.status = ok ? "complete" : "failed";
+      this.equipQueue = this.equipQueue.filter(a => a !== flight);
+    });
+    if (accepted && this.pendingMove && flight.status === "pending") this.pendingMove.equipAnimation = flight;
+    else if (!accepted) {
+      this.equipQueue = this.equipQueue.filter(a => a !== flight);
+      this.equipAnimations = this.equipAnimations.filter(a => a !== flight);
+      this.returnCard(flight.petal, flight.x, flight.y, flight.from);
+      this.processEquipQueue();
+    }
+  }
+  equipFlightPose(a, now) {
+    const target = this.slotRect(a.to.bank, a.to.slot),
+      t = clamp((now - a.start) / a.duration, 0, 1), ease = t * t * (3 - 2 * t),
+      size = a.startSize + ((target?.w || a.startSize) - a.startSize) * ease,
+      x = a.x + ((target ? target.x + target.w / 2 : a.x) - a.x) * ease,
+      y = a.y + ((target ? target.y + target.h / 2 : a.y) - a.y) * ease -
+        Math.sin(t * Math.PI) * (this.getState().prefs.motion ? 0 : 18);
+    return { x: x - size / 2, y: y - size / 2, w: size, h: size };
   }
   blocksMouseFollow() {
     return ["inventoryPanel", "craftWindow", "settingsModal"].some(shown);
@@ -196,8 +279,10 @@ export class CanvasUI {
       .reverse()
       .find((r) => inside(p, r) && (!r.clip || inside(p, r.clip)));
   }
-  setScroll(key, value) {
-    this.scroll[key] = clamp(value, 0, this.scrollAreas[key]?.max || 0);
+  setScroll(key, value, smooth = false) {
+    const target = clamp(value, 0, this.scrollAreas[key]?.max || 0);
+    this.scrollTarget[key] = target;
+    if (!smooth || this.getState().prefs.motion) this.scroll[key] = target;
   }
   cancel(forgetPosition = false) {
     if (this.drag?.active)
@@ -231,6 +316,7 @@ export class CanvasUI {
         pending.petal.type === petal.type && pending.petal.rarity === petal.rarity)
       pending.returnAnimation = animation;
     this.returnAnimations.push(animation);
+    return animation;
   }
   returningCount(type, rarity) {
     const now = this.now ?? performance.now();
@@ -266,8 +352,6 @@ export class CanvasUI {
     }
     if (e.type === "pointerdown") {
       const r = this.hit(p);
-      if (this.rarityPicker && (!r || (r.id !== "rarity-picker" && r.id !== "closeRarityPicker" &&
-          !(r.kind === "petal" && r.petal.type === this.rarityPicker.type)))) this.rarityPicker = null;
       this.blockPointer = !!r;
       if (!r) return;
       e.preventDefault();
@@ -292,7 +376,13 @@ export class CanvasUI {
       } catch {}
       if (r.kind === "touch") this.actions.touch(r.control, true);
       if (r.kind === "joystick") this.moveJoystick(p, r);
-      if (r.kind === "scrollbar") state.scrollStart = this.scroll[r.key];
+      if (r.kind === "scrollbar") {
+        this.setScroll(r.key, this.scroll[r.key]);
+        state.scrollStart = this.scroll[r.key];
+      } else if (state.touch) {
+        const area = Object.values(this.scrollAreas).find((a) => inside(p, a));
+        if (area) this.setScroll(area.key, this.scroll[area.key]);
+      }
       if (
         ["slot", "petal"].includes(r.kind) &&
         !s.craftMode &&
@@ -435,31 +525,24 @@ export class CanvasUI {
   }
   activate(r, button, e) {
     const s = this.displayState();
+    if (s.dead && r.id !== "respawnBtn") return;
+    if (r.id === "respawnBtn" && (!s.dead || !s.connected || $("respawnBtn").disabled)) return;
     if (r.disabled) return;
     if (r.kind === "craftCell") {
-      if (shown("craftWindow") && this.freeCount(r.petal.type, r.petal.rarity, s) > 0) this.actions.select(r.petal);
+      if (shown("craftWindow") && r.freeCount > 0)
+        this.actions.stageCraft?.(r.petal, !!e?.shiftKey, r);
     } else if (r.kind === "petal") {
-      this.actions.select(r.petal);
-      if (r.rarityChoice) this.rarityPicker = null;
-      else if (!s.inventoryExpanded && this.availableRarities(r.petal.type, s).length > 1)
-        this.rarityPicker = this.rarityPicker?.type === r.petal.type ? null : { type: r.petal.type };
-    } else if (r.id === "closeRarityPicker") this.rarityPicker = null;
-    else if (r.kind === "slot") {
+      this.equipInventory(r.petal, r);
+    } else if (r.kind === "slot") {
       if (s.craftMode || s.dead || !s.connected) return;
       if (button === 2 && r.petal) {
         this.move(r.from, { bank: "inventory" });
         this.returnCard(r.petal, r.x + r.w / 2, r.y + r.h / 2);
-      } else if (s.selected && this.freeCount(s.selected.type, s.selected.rarity, s) > 0)
-        this.move(
-          { bank: "inventory", petal: s.selected.type, rarity: s.selected.rarity },
-          { bank: r.bank, slot: r.slot },
-        );
-      else this.actions.openInventory();
+      } else this.actions.openInventory();
     } else if (r.panelName && this.actions.togglePanel) this.actions.togglePanel(r.panelName);
     else if (r.id === "inventoryLayout") {
-      this.scroll.inventory = 0;
-      this.rarityPicker = null;
-      this.actions.toggleInventoryLayout?.();
+      this.setScroll("inventory", 0);
+        this.actions.toggleInventoryLayout?.();
     } else if (r.kind === "setting") this.actions.setting(r.key);
     else if (r.id === "settings-backdrop") this.actions.click("closeSettings");
     else if (r.id === "craftBtn" && this.actions.craft) this.actions.craft(!!e?.shiftKey);
@@ -560,6 +643,29 @@ export class CanvasUI {
         r.h / 2,
       );
   }
+  drawCardIcon(c, petal, x, y, size) {
+    if (!petal) return;
+    this.cardIcons ||= new Map();
+    const key = `${petal.type}:${petal.rarity ?? 0}`;
+    let icon = this.cardIcons.get(key);
+    if (!icon) {
+      icon = document.createElement("canvas");
+      icon.width = 80; icon.height = 80;
+      const iconCtx = icon.getContext("2d");
+      iconCtx.save();
+      iconCtx.scale(2, 2);
+      iconCtx.translate(20, 20);
+      iconCtx.scale(40 / 37, 40 / 37);
+      this.drawPetal(iconCtx, petal.type, petal.rarity, 0);
+      iconCtx.restore();
+      if (this.cardIcons.size >= 192) this.cardIcons.delete(this.cardIcons.keys().next().value);
+      this.cardIcons.set(key, icon);
+    } else {
+      this.cardIcons.delete(key);
+      this.cardIcons.set(key, icon);
+    }
+    c.drawImage(icon, x - size / 2, y - size / 2, size, size);
+  }
   card(c, petal, r, options = {}) {
     if (options.scale && options.scale !== 1) {
       c.save();
@@ -571,29 +677,61 @@ export class CanvasUI {
       return;
     }
     const rarity = RARITIES[petal?.rarity],
-      fill = options.fill || (petal && rarity ? rarity.color : "#e6ead9b8");
+      fill = options.fill || (petal && rarity ? rarity.color : "#e6ead9b8"),
+      shadeFill = (color) => {
+        const hex = typeof color === "string" ? color.replace("#", "") : "";
+        if (!/^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex)) return "#687862";
+        return `#${[0, 2, 4].map((i) => Math.round(clamp(parseInt(hex.slice(i, i + 2), 16) - CARD_DARKEN_AMOUNT, 0, 255)).toString(16).padStart(2, "0")).join("")}${hex.length === 8 ? hex.slice(6) : ""}`;
+      },
+      durability = Number.isFinite(options.durability) ? clamp(options.durability, 0, 1) : null,
+      reloadProgress = Number.isFinite(options.reloadProgress) ? clamp(options.reloadProgress, 0, 1) : null,
+      cardRadius = Math.max(7, r.w * 0.16);
     c.save();
     if (options.faded) c.globalAlpha *= 0.32;
-    this.box(c, r, fill, null, Math.max(7, r.w * 0.16));
+    if (reloadProgress !== null) {
+      this.box(c, r, shadeFill(fill), null, cardRadius);
+      if (reloadProgress > 0) {
+        c.save();
+        c.beginPath();
+        c.roundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, Math.max(5, r.w * 0.14));
+        c.clip();
+        if (reloadProgress >= 1 - 1e-6) this.box(c, r, fill, null, cardRadius);
+        else {
+          const cx = r.x + r.w / 2, cy = r.y + r.h / 2,
+            start = -Math.PI / 2 + CARD_RELOAD_SPIN_N * Math.PI * 2 * reloadProgress,
+            end = start + Math.PI * 2 * reloadProgress;
+          c.beginPath();
+          c.moveTo(cx, cy);
+          c.arc(cx, cy, Math.hypot(r.w, r.h), start, end);
+          c.closePath();
+          c.fillStyle = fill;
+          c.fill();
+        }
+        c.restore();
+      }
+    } else if (durability !== null && petal) {
+      this.box(c, r, shadeFill(fill), null, cardRadius);
+      if (durability > 0) {
+        c.save();
+        c.beginPath();
+        c.roundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, Math.max(5, r.w * 0.14));
+        c.clip();
+        c.fillStyle = fill;
+        const inset = 2.3, height = Math.max(0, r.h - inset * 2);
+        c.fillRect(r.x, r.y + inset + height * (1 - durability), r.w, height * durability);
+        c.restore();
+      }
+    } else this.box(c, r, fill, null, cardRadius);
     c.strokeStyle = rarity ? RARITY_BORDERS[petal.rarity] : "#849679";
-    c.lineWidth = rarity ? 2 : 1.4;
+    c.lineWidth = rarity ? 2.6 : 1.6;
     c.beginPath();
     c.roundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, Math.max(6, r.w * 0.15));
     c.stroke();
-    if (options.selected) {
-      c.strokeStyle = "#fffdf2";
-      c.lineWidth = 2;
-      c.beginPath();
-      c.roundRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6, Math.max(5, r.w * 0.12));
-      c.stroke();
-    }
     if (petal) {
-      c.save();
-      c.translate(r.x + r.w / 2, r.y + r.h * (options.noLabel ? 0.5 : r.w >= 62 ? 0.4 : 0.48));
-      const scale = r.w >= 62 ? r.w / 37 : r.w / 35;
-      c.scale(scale, scale);
-      this.drawPetal(c, petal.type, petal.rarity, 0);
-      c.restore();
+      const iconX = r.x + r.w / 2,
+        iconY = r.y + r.h * (options.noLabel ? 0.5 : r.w >= 62 ? 0.4 : 0.48),
+        iconSize = r.w >= 62 ? r.w : r.w * 37 / 35;
+      this.drawCardIcon(c, petal, iconX, iconY, iconSize);
       if (r.w >= 47 && !options.noLabel)
         this.text(
           c,
@@ -656,6 +794,9 @@ export class CanvasUI {
   scrollArea(c, key, r, contentHeight, draw) {
     const max = Math.max(0, contentHeight - r.h);
     this.scroll[key] = clamp(this.scroll[key], 0, max);
+    const target = this.scrollTarget[key] = clamp(this.scrollTarget[key], 0, max);
+    this.scroll[key] += (target - this.scroll[key]) * this.scrollEase;
+    if (Math.abs(target - this.scroll[key]) < 0.1) this.scroll[key] = target;
     this.scrollAreas[key] = { ...r, key, max, contentHeight };
     c.save();
     c.beginPath();
@@ -686,11 +827,14 @@ export class CanvasUI {
   }
   draw(c, width, height, now) {
     const raw = this.getState();
-    if (!raw.joined) { this.lastFrame = null; return; }
+    if (!raw.joined) { this.lastFrame = null; this.deathStartedAt = null; return; }
     this.dt = clamp(this.lastFrame === null ? 1 / 60 : (now - this.lastFrame) / 1000, 0, 0.05);
     this.lastFrame = now;
     this.now = now;
     const s = this.displayState(raw);
+    if (!s.dead) this.deathStartedAt = null;
+    else if (this.deathStartedAt === null) this.deathStartedAt = now;
+    this.scrollEase = s.prefs.motion ? 1 : 1 - Math.exp(-this.dt / 0.075);
     this.width = width;
     this.height = height;
     this.hitRegions = [];
@@ -722,14 +866,16 @@ export class CanvasUI {
     this.drawRails(c, s);
     this.drawQuestDrops(c, s, width);
     this.drawChat(c, s, width);
-    if (s.coarse) this.drawTouch(c, s, width);
-    if (this.panelMotion.inventory > 0) this.drawInventory(c, s, width, height);
-    if (this.panelMotion.craft > 0) this.drawCraft(c, s, width, height);
-    if (this.panelMotion.settings > 0) this.drawSettings(c, s, width, height);
-    if (s.dead) this.drawDeath(c, width, height);
-    if (shown("connection")) this.drawConnection(c, width, height);
+    if (!s.dead) {
+      if (s.coarse) this.drawTouch(c, s, width);
+      if (this.panelMotion.inventory > 0) this.drawInventory(c, s, width, height);
+      if (this.panelMotion.craft > 0) this.drawCraft(c, s, width, height);
+      if (this.panelMotion.settings > 0) this.drawSettings(c, s, width, height);
+      if (shown("connection")) this.drawConnection(c, width, height);
+    }
     this.drawToasts(c, width, height);
     this.drawFloatingCards(c, now);
+    if (s.dead) this.drawDeath(c, width, height, s);
     if (this.mousePosition && !this.drag?.active && !s.dead) {
       const hovered = this.hit(this.mousePosition);
       if (hovered?.petal && ["petal", "craftCell", "slot"].includes(hovered.kind) &&
@@ -830,7 +976,7 @@ export class CanvasUI {
       mr = { x: w - ms - 12, y: compact ? 54 : 57, w: ms, h: ms + 38 };
     this.panel(c, "map", mr);
     const biome = s.world.biomes.find(
-      (b) => p && p.x >= b.x && p.x < b.x + b.w,
+      (b) => p && p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h,
     );
     this.text(
       c,
@@ -869,7 +1015,7 @@ export class CanvasUI {
   drawMap(c, s, r) {
     c.save();
     c.beginPath();
-    c.arc(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, 0, Math.PI * 2);
+    c.rect(r.x, r.y, r.w, r.h);
     c.clip();
     c.fillStyle = "#cbd5ac";
     c.fillRect(r.x, r.y, r.w, r.h);
@@ -959,6 +1105,37 @@ export class CanvasUI {
     for (const [a, b, petal, direction] of [[from, to, source, 1], [to, from, target, -1]])
       if (petal) this.swapAnimations.push({ from: a, to: b, petal: { ...petal }, start: now, duration, direction });
   }
+  slotCardState(s, bank, slot, petal) {
+    const state = { durability: 1 };
+    if (!petal || bank !== "main") return state;
+    const snapshotPlayer = s.snapshot?.players?.find((player) => player.id === s.id),
+      runtime = s.player?.petals?.[slot] || snapshotPlayer?.petals?.[slot];
+    if (!runtime || runtime.type !== petal.type || runtime.rarity !== petal.rarity) return state;
+    const hp = Number(runtime.hp), maxHp = Number(runtime.maxHp);
+    if (Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0)
+      state.durability = clamp(hp / maxHp, 0, 1);
+    const reload = Number(petalStats(petal.type, petal.rarity)?.reload),
+      now = Number.isFinite(this.now) ? this.now : performance.now();
+    if (!(reload > 0)) return state;
+    this.reloadClocks ||= new Map();
+    const key = `${bank}:${slot}:${petal.type}:${petal.rarity}`;
+    if (runtime.ready !== false) {
+      this.reloadClocks.delete(key);
+      return state;
+    }
+    const cooldown = Number(runtime.cooldown);
+    if (Number.isFinite(cooldown)) {
+      const old = this.reloadClocks.get(key);
+      if (!old || Math.abs(cooldown - old.raw) > 0.075 || cooldown > old.raw + 0.01)
+        this.reloadClocks.set(key, { raw: cooldown, at: now });
+      const clock = this.reloadClocks.get(key), remaining = Math.max(0, clock.raw - (now - clock.at) / 1000);
+      state.reloadProgress = 1 - clamp(remaining / reload, 0, 1);
+    } else state.reloadProgress = 0;
+    return state;
+  }
+  slotDurability(s, bank, slot, petal) {
+    return this.slotCardState(s, bank, slot, petal).durability;
+  }
   drawEquipment(c, s, w, h) {
     this.bottom = this.bottomLayout(s, w, h);
     const { n, size, total, x, y, reserveScale } = this.bottom.equipment,
@@ -985,17 +1162,19 @@ export class CanvasUI {
         const petal = current[bank][i] || null, r = this.slotRect(bank, i),
           flying = this.swapAnimations.some(a => [a.from, a.to].some(p => p.bank === bank && p.slot === i)),
           lifted = this.drag?.active && this.drag.from.bank === bank && this.drag.from.slot === i,
-          returning = this.returnAnimations.some(a => !a.toInventory && a.from?.bank === bank &&
+          equipFlying = (this.equipAnimations || []).some((a) => a?.to?.bank === bank && a.to.slot === i && Number.isFinite(a.start) && Number.isFinite(a.duration) && this.now - a.start < a.duration),
+           returning = this.returnAnimations.some(a => !a.toInventory && a.from?.bank === bank &&
             a.from.slot === i && this.now - a.start < a.duration),
-          hidden = flying || lifted || returning;
-        this.card(c, hidden ? null : petal, r, { index: i === 9 ? 0 : i + 1, scale });
+          hidden = flying || lifted || returning || equipFlying;
+        const cardState = hidden ? {} : this.slotCardState(s, bank, i, petal);
+         this.card(c, hidden ? null : petal, r, { index: i === 9 ? 0 : i + 1, scale, ...cardState });
         if (this.drag?.target?.bank === bank && this.drag.target.slot === i) {
           c.strokeStyle = "#fffbe6"; c.lineWidth = 3 * scale; c.beginPath();
           c.roundRect(r.x - 3 * scale, r.y - 3 * scale, r.w + 6 * scale, r.h + 6 * scale, 12 * scale); c.stroke();
         }
         this.region(bank === "main" ? `slot-${i}` : `reserve-slot-${i}`, r, {
           kind: "slot", bank, slot: i, from: { bank, slot: i }, petal: hidden ? null : petal,
-          disabled: s.dead || !s.connected || s.craftMode });
+          disabled: s.dead || !s.connected || s.craftMode || this.equipQueue.some(a => a.to.bank === bank && a.to.slot === i) });
       }
     }
     // Moving cards use the same rectangles for paint and pointer hit testing.
@@ -1009,10 +1188,10 @@ export class CanvasUI {
       const destination = current[a.to.bank][a.to.slot],
         owner = same(destination, a.petal) ? a.to : a.from;
       if (this.drag?.active && this.drag.from.bank === owner.bank && this.drag.from.slot === owner.slot) continue;
-      this.card(c, a.petal, r, { index: a.to.slot === 9 ? 0 : a.to.slot + 1, scale: r.w / size });
+      this.card(c, a.petal, r, { index: a.to.slot === 9 ? 0 : a.to.slot + 1, scale: r.w / size, ...this.slotCardState(s, a.to.bank, a.to.slot, a.petal) });
       this.region(`swap-${a.to.bank}-${a.to.slot}`, r, { kind: "slot", bank: owner.bank,
         slot: owner.slot, from: owner, petal: a.petal, animated: true,
-        disabled: s.dead || !s.connected || s.craftMode });
+        disabled: s.dead || !s.connected || s.craftMode || this.equipQueue.some(a => a.to.bank === owner.bank && a.to.slot === owner.slot) });
     }
   }
   drawRails(c, s) {
@@ -1020,7 +1199,7 @@ export class CanvasUI {
       chatTop = this.bottom.chat.logH ? this.bottom.chat.logY : this.bottom.chat.y,
       bottom = this.bottom.stacked && this.bottom.equipment.x < 58
         ? Math.min(chatTop - 10, this.equipmentTop - 10) : chatTop - 10,
-      entries = [["inventoryBtn", "inventory", "bag", "B"], ["craftPanelBtn", "craft", "craft", "C"],
+      entries = [["inventoryBtn", "inventory", "bag", "Z"], ["craftPanelBtn", "craft", "craft", "C"],
         ["settingsPanelBtn", "settings", "settings", "Esc"]],
       size = Math.min(this.mobile ? 40 : 44, Math.max(20, (bottom - 8 - (entries.length - 1) * gap) / entries.length));
     for (let i = 0; i < entries.length; i++) {
@@ -1199,18 +1378,19 @@ export class CanvasUI {
       const [type, str] = key.split(":"), rarity = Number(str);
       if (total <= 0 || !PETALS[type] || !RARITIES[rarity]) continue;
       if (!byType.has(type)) byType.set(type, []);
-      byType.get(type).push({ type, rarity, total, free: this.freeCount(type, rarity, s) });
+      const free = s.craftAvailable?.type === type && s.craftAvailable.rarity === rarity
+          ? s.craftAvailable.count : this.freeCount(type, rarity, s),
+        staged = s.craftMaterial?.type === type && s.craftMaterial.rarity === rarity ? s.craftMaterial.count : 0,
+        visible = Math.max(0, free - this.returningCount(type, rarity) -
+          (this.craftReturningCount?.(type, rarity) || 0) - staged);
+      byType.get(type).push({ type, rarity, total, free, visible });
     }
     const types = [...byType.keys()].sort((a, b) => a.localeCompare(b));
     for (const entries of byType.values()) entries.sort((a, b) => b.rarity - a.rarity);
     const items = s.inventoryExpanded
-      ? types.flatMap(type => byType.get(type).filter(p => p.free > 0).map(p => ({ petal: p, stack: [] })))
+      ? types.flatMap(type => byType.get(type).filter(p => p.free > 0).map(p => ({ type, petal: p })))
           .sort((a, b) => b.petal.rarity - a.petal.rarity || a.petal.type.localeCompare(b.petal.type))
-      : types.map(type => {
-          const available = byType.get(type).filter(p => p.free > 0);
-          const top = available.find(p => p.type === s.selected?.type && p.rarity === s.selected?.rarity) || available[0] || null;
-          return { type, petal: top, stack: available.filter(p => p !== top).slice(0, 2) };
-        });
+      : types.map(type => ({ type, petal: byType.get(type).find(p => p.visible > 0) || null }));
     const cells = [{ layout: true }, ...items], margin = PANEL_LAYOUT.margin,
       x = margin, pad = PANEL_LAYOUT.padding, gap = PANEL_LAYOUT.gap, cols = 5,
       pw = Math.min(PANEL_LAYOUT.inventoryWidth, Math.max(1, w - 2 * margin)),
@@ -1232,9 +1412,9 @@ export class CanvasUI {
           cr = { x: area.x + offset + (i % cols) * (size + gap),
             y: area.y + 3 + row * (size + gap) - scroll, w: size, h: size };
         if (!cell.layout) {
-          const entries = s.inventoryExpanded ? [petal] : byType.get(cell.type || petal.type);
-          for (const entry of entries || [])
-            if (entry) this.inventoryTargets.set(entry.type + ":" + entry.rarity, { ...cr, clip: area });
+          const entries = s.inventoryExpanded ? [petal] : byType.get(cell.type);
+          for (const entry of entries || []) if (entry)
+            this.inventoryTargets.set(entry.type + ":" + entry.rarity, { ...cr, clip: area });
         }
         if (cr.y + size < area.y || cr.y > area.y + area.h) continue;
         if (cell.layout) {
@@ -1247,33 +1427,72 @@ export class CanvasUI {
           this.region("inventoryLayout", cr, { kind: "button", checked, clip: area });
           continue;
         }
-        if (!petal) {
+        if (!petal || !petal.visible) {
           this.card(c, null, cr, { empty: true });
           this.text(c, PETALS[cell.type]?.zh || cell.type, cr.x + size / 2, cr.y + size / 2, 8, "#899b7e", 600, "center", size - 4);
           this.region("empty-petal-" + cell.type, cr, { kind: "panel", clip: area });
           continue;
         }
-        for (let j = cell.stack.length - 1; j >= 0; j--) {
-          const p = cell.stack[j];
-          if (p.free <= this.returningCount(p.type, p.rarity)) continue;
-          const delta = (j + 1) * 2;
-          this.card(c, p, { x: cr.x + delta, y: cr.y - delta, w: size, h: size }, { noLabel: true });
-        }
-        const visibleCount = Math.max(0, petal.free - this.returningCount(petal.type, petal.rarity));
-        if (!visibleCount) {
-          this.card(c, null, cr, { empty: true, fill: "#b9cba8" });
-          this.region("returning-petal-" + petal.type + "-" + petal.rarity, cr, { kind: "panel", clip: area });
-          continue;
-        }
-        this.card(c, petal, cr, { count: visibleCount, noLabel: true,
-          selected: s.selected?.type === petal.type && s.selected?.rarity === petal.rarity });
+        this.card(c, petal, cr, { count: petal.visible, noLabel: true });
         this.region("petal-" + petal.type + "-" + petal.rarity, cr, { kind: "petal", petal: { type: petal.type, rarity: petal.rarity },
           from: { bank: "inventory", petal: petal.type, rarity: petal.rarity }, clip: area,
-          disabled: !shown("inventoryPanel"), freeCount: visibleCount, total: petal.total });
+          disabled: !shown("inventoryPanel") || s.dead || !s.connected,
+          freeCount: petal.visible, total: petal.total });
       }
       if (!items.length) this.text(c, "暂无花瓣", area.x + 4, area.y + size + 22, 10, MUTED);
     });
-    this.drawRarityPicker(c, s);
+  }
+  craftTransferRect(transfer, now = performance.now()) {
+    const progress = clamp((now - transfer.born) / transfer.duration, 0, 1);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    const liveTarget = transfer.direction === "in" ? this.craftPreviewRect
+      : (shown("craftWindow") ? this.craftTargets?.get(transfer.key)
+        : this.inventoryTargets?.get(transfer.key));
+    const target = liveTarget || transfer.to;
+    const rect = {};
+    for (const field of ["x", "y", "w", "h"])
+      rect[field] = transfer.from[field] + (target[field] - transfer.from[field]) * eased;
+    rect.y -= Math.sin(progress * Math.PI) * 20;
+    return rect;
+  }
+  animateCraftStage(material, originRect, quantity = material.count) {
+    const now = performance.now(), key = material.type + ":" + material.rarity;
+    this.craftTransfers ||= [];
+    this.craftTransfers = this.craftTransfers.filter(transfer => transfer.key !== key || transfer.direction !== "out");
+    const source = originRect || this.craftTargets?.get(key) || this.inventoryTargets?.get(key) || this.craftPreviewRect;
+    const target = this.craftPreviewRect || source;
+    if (!source || !target || quantity <= 0) return;
+    this.craftTransfers.push({ key, petal: { type: material.type, rarity: material.rarity },
+      count: quantity, direction: "in", from: { ...source }, to: { ...target },
+      born: now, duration: this.getState().prefs?.motion ? 100 : 300 });
+  }
+  animateCraftRelease(material, quantity = material.count) {
+    const now = performance.now(), key = material.type + ":" + material.rarity;
+    this.craftTransfers ||= [];
+    const incoming = this.craftTransfers.find(transfer => transfer.key === key && transfer.direction === "in");
+    const source = incoming ? this.craftTransferRect(incoming, now) : this.craftPreviewRect;
+    // A result can arrive while the card is still moving into the preview.
+    this.craftTransfers = this.craftTransfers.filter(transfer => transfer.key !== key || transfer.direction !== "in");
+    if (quantity <= 0) return;
+    const target = (shown("craftWindow") ? this.craftTargets?.get(key) : this.inventoryTargets?.get(key))
+      || this.craftTargets?.get(key) || source;
+    if (!source || !target) return;
+    this.craftTransfers.push({ key, petal: { type: material.type, rarity: material.rarity }, count: quantity,
+      direction: "out", from: { ...source }, to: { ...target },
+      born: now, duration: this.getState().prefs?.motion ? 100 : 300 });
+  }
+  craftReturningCount(type, rarity) {
+    const now = performance.now(), key = type + ":" + rarity;
+    return (this.craftTransfers || []).reduce((sum, transfer) => sum +
+      (transfer.direction === "out" && transfer.key === key && now - transfer.born < transfer.duration ? transfer.count : 0), 0);
+  }
+  drawCraftTransfers(c, s) {
+    const now = performance.now();
+    this.craftTransfers = (this.craftTransfers || []).filter(transfer => now - transfer.born < transfer.duration);
+    for (const transfer of this.craftTransfers) {
+      const rect = this.craftTransferRect(transfer, now);
+      this.card(c, transfer.petal, rect, { count: transfer.count, noLabel: true });
+    }
   }
   drawCraft(c, s, w, h) {
     const margin = PANEL_LAYOUT.margin, x = margin, pad = PANEL_LAYOUT.padding, gap = PANEL_LAYOUT.gap,
@@ -1285,7 +1504,7 @@ export class CanvasUI {
       controlsHeight = Math.min(PANEL_LAYOUT.craftControlsHeight, Math.max(112, ph - 74)),
       gridHeader = 8, types = Object.keys(PETALS),
       contentHeight = types.length * (size + gap) - gap + 4,
-      selection = s.selected, free = selection ? this.freeCount(selection.type, selection.rarity, s) : 0,
+      selection = s.craftMaterial, free = selection?.count || 0,
       chance = selection ? CRAFT_CHANCE[selection.rarity] : undefined,
       result = $("craftResult").textContent.trim();
     this.compactPanel(c, "craft", { x, y, w: pw, h: ph });
@@ -1295,11 +1514,18 @@ export class CanvasUI {
     const previewSize = 64, preview = { x: x + pad + 8, y: y + 31, w: previewSize, h: previewSize },
       buttonWidth = 64, buttonHeight = 56, buttonX = x + pw - pad - buttonWidth - 36,
       dataX = x + 90, dataWidth = Math.max(1, buttonX - dataX - 10);
-    this.card(c, selection, preview, { empty: true, noLabel: true, count: free,
-      fill: !selection || free === 0 ? "#f0eddf" : free < 5 || chance === undefined ? "#dfe2dd" : RARITIES[selection.rarity].color });
+    this.craftPreviewRect = { ...preview };
+    this.craftTargets ||= new Map();
+    this.craftTargets.clear();
+    const entering = selection ? (this.craftTransfers || []).reduce((sum, transfer) => sum +
+      (transfer.direction === "in" && transfer.key === selection.type + ":" + selection.rarity &&
+        performance.now() - transfer.born < transfer.duration ? transfer.count : 0), 0) : 0;
+    const previewCount = Math.max(0, free - entering);
+    this.card(c, previewCount > 0 ? selection : null, preview, { empty: true, noLabel: true, count: previewCount,
+      fill: !selection || previewCount === 0 ? "#f0eddf" : free < 5 || chance === undefined ? "#dfe2dd" : RARITIES[selection.rarity].color });
     this.text(c, selection ? RARITIES[selection.rarity].zh + " " + PETALS[selection.type].zh : "选择材料",
       dataX, y + 39, 11, INK, 700, "left", dataWidth);
-    this.text(c, "未装备 × " + free, dataX, y + 60, 11, INK, 600, "left", dataWidth);
+    this.text(c, "暂存 × " + free, dataX, y + 60, 11, INK, 600, "left", dataWidth);
     this.text(c, chance === undefined ? (selection ? "最高等级" : "") : "成功率 " + Math.round(chance * 100) + "%",
       dataX, y + 80, 10, MUTED, 500, "left", dataWidth);
     this.text(c, selection && chance !== undefined
@@ -1327,51 +1553,22 @@ export class CanvasUI {
     this.scrollArea(c, "craft", area, contentHeight, scroll => {
       for (let row = 0; row < types.length; row++) {
         const type = types[row], cy = area.y + 2 + row * (size + gap) - scroll;
-        if (cy + size < area.y || cy > area.y + area.h) continue;
         for (let rarity = 0; rarity < count; rarity++) {
-          const n = this.freeCount(type, rarity, s), petal = { type, rarity },
+          const petal = { type, rarity }, key = type + ":" + rarity,
+            override = s.craftAvailable?.type === type && s.craftAvailable.rarity === rarity,
+            available = override ? s.craftAvailable.count : this.freeCount(type, rarity, s),
+            staged = selection?.type === type && selection.rarity === rarity ? selection.count : 0,
+            n = Math.max(0, available - staged - this.craftReturningCount(type, rarity)),
             cr = { x: area.x + gridOffset + rarity * (size + gap), y: cy, w: size, h: size },
-            selected = selection?.type === type && selection?.rarity === rarity,
             ready = n >= 5 && CRAFT_CHANCE[rarity] !== undefined;
-          this.card(c, n > 0 ? petal : null, cr, { count: n, noLabel: true, empty: true, selected,
+          this.craftTargets.set(key, { ...cr, clip: area });
+          if (cy + size < area.y || cy > area.y + area.h) continue;
+          this.card(c, n > 0 ? petal : null, cr, { count: n, noLabel: true, empty: true,
             fill: n === 0 ? "#f0eddf" : ready ? RARITIES[rarity].color : "#dfe2dd" });
           this.region("craft-cell-" + type + "-" + rarity, cr, { kind: "craftCell", petal,
-            freeCount: n, clip: area, disabled: n === 0 || !shown("craftWindow") });
+            freeCount: n, clip: area, disabled: n === 0 || s.craftPending || s.dead || !s.connected || !shown("craftWindow") });
         }
       }
-    });
-  }
-  availableRarities(type, s = this.displayState()) {
-    return Object.entries(s.profile?.inventory || {}).flatMap(([key, total]) => {
-      const [kind, tier] = key.split(":"), rarity = Number(tier), free = this.freeCount(kind, rarity, s);
-      return kind === type && total > 0 && RARITIES[rarity] && free > 0
-        ? [{ type, rarity, free }] : [];
-    }).sort((a, b) => b.rarity - a.rarity);
-  }
-  drawRarityPicker(c, s) {
-    if (!this.rarityPicker || s.inventoryExpanded || !shown("inventoryPanel")) return;
-    const type = this.rarityPicker.type, variants = this.availableRarities(type, s),
-      anchor = this.hitRegions.find((r) => r.kind === "petal" && r.petal.type === type),
-      panel = this.panels.inventory;
-    if (!anchor || !variants.length) { this.rarityPicker = null; return; }
-    const size = this.panelCardSize(), gap = 5, cols = Math.min(variants.length, Math.max(1, Math.floor((this.width - 36) / (size + gap)))),
-      pw = cols * (size + gap) - gap + 20,
-      ph = Math.ceil(variants.length / cols) * (size + gap) - gap + 46,
-      x = clamp(anchor.x, 8, Math.max(8, this.width - pw - 8)),
-      y = clamp(anchor.y - ph - 6, 8, Math.max(8, this.height - ph - 8));
-    this.box(c, { x, y, w: pw, h: ph }, "#fffdf2", "#94ab80", 11, true);
-    this.region("rarity-picker", { x, y, w: pw, h: ph }, { kind: "panel" });
-    this.text(c, "选择稀有度", x + 10, y + 17, 10, INK, 700);
-    this.button(c, "closeRarityPicker", "×", { x: x + pw - 27, y: y + 5, w: 22, h: 22 }, { size: 16 });
-    variants.forEach((petal, i) => {
-      const r = { x: x + 10 + (i % cols) * (size + gap), y: y + 34 + Math.floor(i / cols) * (size + gap), w: size, h: size };
-      this.inventoryTargets.set(type + ":" + petal.rarity, { ...r });
-      const visibleCount = Math.max(0, petal.free - this.returningCount(type, petal.rarity));
-      this.card(c, visibleCount ? petal : null, r, { count: visibleCount, empty: true, noLabel: true,
-        selected: visibleCount > 0 && s.selected?.type === type && s.selected?.rarity === petal.rarity });
-      this.region(`rarity-choice-${type}-${petal.rarity}`, r, { kind: "petal", rarityChoice: true,
-        petal: { type, rarity: petal.rarity }, from: { bank: "inventory", petal: type, rarity: petal.rarity },
-        freeCount: visibleCount, disabled: visibleCount === 0 });
     });
   }
   drawSettings(c, s, w, h) {
@@ -1383,95 +1580,72 @@ export class CanvasUI {
     c.restore();
     const margin = PANEL_LAYOUT.margin, player = this.panels.player,
       pw = Math.min(360, w - 2 * margin),
-      y = (player ? player.y + player.h : margin + 90) + margin,
-      ph = Math.min(328, Math.max(150, h - y - margin)),
+      y = Math.min((player ? player.y + player.h : margin + 90) + margin,
+        Math.max(margin, h - margin - 150)),
+      ph = Math.max(1, Math.min(510, h - y - margin)),
       x = margin - (pw + margin) * (1 - this.panelMotion.settings);
     this.panel(c, "settings", { x, y, w: pw, h: ph });
     this.text(c, "花园设置", x + 20, y + 28, 19, "#f5f5df", 750);
-    this.button(
-      c,
-      "closeSettings",
-      "×",
-      { x: x + pw - 46, y: y + 14, w: 30, h: 30 },
-      { size: 20 },
-    );
+    this.button(c, "closeSettings", "×",
+      { x: x + pw - 46, y: y + 14, w: 30, h: 30 }, { size: 20 });
     const rows = [
         ["sound", "soundSetting", "音效"],
-        ["mouse", "mouseSetting", "鼠标跟随移动"],
-        ["damage", "damageSetting", "显示伤害数字"],
+        ["mouse", "mouseSetting", "鼠标跟随移动 [M]"],
+        ["damage", "damageSetting", "显示怪物伤害数字"],
         ["motion", "motionSetting", "减少动态效果"],
       ],
-      step = Math.min(48, (ph - 106) / 4);
-    rows.forEach(([key, id, label], i) => {
-      const ry = y + 65 + i * step;
-      this.box(c, { x: x + 12, y: ry - 3, w: pw - 24, h: step - 3 }, "#cddbb780", "#617b5366", 6);
-      this.text(c, label, x + 20, ry + 14, 13);
-      this.box(
-        c,
-        { x: x + pw - 68, y: ry + 2, w: 44, h: 24 },
-        s.prefs[key] ? "#7fa16b" : "#d7dfca",
-        null,
-        12,
-      );
-      this.box(
-        c,
-        { x: x + pw - 65 + (s.prefs[key] ? 20 : 0), y: ry + 5, w: 18, h: 18 },
-        CREAM,
-        null,
-        9,
-      );
-      this.region(
-        id,
-        { x: x + 14, y: ry - 2, w: pw - 28, h: step - 4 },
-        { kind: "setting", key },
-      );
+      hints = [
+        "WASD / 方向键：移动",
+        "左键 / 空格：进攻；右键 / Shift：防御",
+        "数字 1–0：主副槽互换",
+        "Z：背包；C：合成；Esc：设置",
+        "按住 Shift 点合成：合成全部",
+        "Enter：聊天；聊天时 Esc：关闭聊天",
+        "拖动卡片：装备 / 换位；右键槽位：卸下",
+        "背包：点卡装备，布局键切换堆叠 / 展开",
+      ],
+      step = 42, hintStep = 21,
+      contentHeight = rows.length * step + 34 + hints.length * hintStep + 30,
+      area = { x: x + 10, y: y + 58, w: Math.max(1, pw - 20), h: Math.max(1, ph - 68) };
+    this.scrollArea(c, "settings", area, contentHeight, scroll => {
+      rows.forEach(([key, id, label], i) => {
+        const ry = area.y + 3 + i * step - scroll,
+          rect = { x: area.x + 2, y: ry - 2, w: area.w - 12, h: step - 4 };
+        this.box(c, rect, "#cddbb780", "#617b5366", 6);
+        this.text(c, label, rect.x + 8, ry + 14, 12, INK, 500, "left", rect.w - 66);
+        this.box(c, { x: rect.x + rect.w - 54, y: ry + 2, w: 44, h: 24 },
+          s.prefs[key] ? "#7fa16b" : "#d7dfca", null, 12);
+        this.box(c, { x: rect.x + rect.w - 51 + (s.prefs[key] ? 20 : 0), y: ry + 5, w: 18, h: 18 },
+          CREAM, null, 9);
+        this.region(id, rect, { kind: "setting", key, clip: area });
+      });
+      const hintsY = area.y + rows.length * step + 17 - scroll;
+      this.text(c, "操作提示", area.x + 10, hintsY, 12, INK, 750);
+      hints.forEach((hint, i) => this.text(c, hint, area.x + 10,
+        hintsY + 24 + i * hintStep, 11, INK, 500, "left", area.w - 25));
+      this.text(c, "设置会自动保存在当前浏览器。", area.x + 10,
+        hintsY + 24 + hints.length * hintStep + 7, 10, MUTED, 500, "left", area.w - 25);
     });
-    this.text(
-      c,
-      "设置会自动保存在当前浏览器。",
-      x + 20,
-      y + ph - 24,
-      11,
-      MUTED,
-    );
   }
-  drawDeath(c, w, h) {
-    c.fillStyle = "#213e3566";
-    c.fillRect(0, 0, w, h);
+  drawDeath(c, w, h, s) {
+    this.hitRegions = [];
+    this.scrollAreas = {};
     this.region("death-backdrop", { x: 0, y: 0, w, h }, { kind: "panel" });
-    const pw = Math.min(380, w - 32),
-      ph = Math.min(300, h - 30),
-      x = (w - pw) / 2,
-      y = (h - ph) / 2;
-    this.panel(c, "death", { x, y, w: pw, h: ph });
-    this.text(c, "❀", w / 2, y + ph * 0.2, 48, "#91a578", 500, "center");
-    this.text(
-      c,
-      "花朵需要片刻休息",
-      w / 2,
-      y + ph * 0.43,
-      21,
-      INK,
-      750,
-      "center",
-    );
-    this.text(
-      c,
-      "每次重新盛开，都是新的冒险。",
-      w / 2,
-      y + ph * 0.58,
-      12,
-      MUTED,
-      500,
-      "center",
-    );
-    this.button(
-      c,
-      "respawnBtn",
-      "再次盛开 ↗",
-      { x: x + 24, y: y + ph - 67, w: pw - 48, h: 42 },
-      { primary: true, disabled: $("respawnBtn").disabled },
-    );
+    c.fillStyle = "#213e3550";
+    c.fillRect(0, 0, w, h);
+    const duration = s.prefs.motion ? DEATH_BUTTON_MOTION.reducedDuration : DEATH_BUTTON_MOTION.duration,
+      progress = duration ? clamp((this.now - this.deathStartedAt) / duration, 0, 1) : 1,
+      eased = 1 - (1 - progress) ** 3,
+      bw = Math.min(180, Math.max(1, w - 24)),
+      bh = Math.min(52, Math.max(1, h - 24)),
+      x = (w - bw) / 2,
+      startY = -bh - 12,
+      y = startY + ((h - bh) / 2 - startY) * eased,
+      pending = $("respawnBtn").disabled;
+    this.button(c, "respawnBtn",
+      !s.connected ? "正在连接…" : pending ? "正在重生…" : "再次盛开 ↗",
+      { x, y, w: bw, h: bh },
+      { primary: true, size: 15, disabled: pending || !s.connected });
   }
   drawConnection(c, w, h) {
     const pw = Math.min(490, w - 24),
@@ -1522,7 +1696,7 @@ export class CanvasUI {
       const version = JSON.stringify(rows);
       if (version !== this.chatVersion) {
         this.chatVersion = version;
-        this.scroll.chat = Math.max(0, total - logH);
+        this.scroll.chat = this.scrollTarget.chat = Math.max(0, total - logH);
       }
       this.box(c, area, "#a7bd8f99", "#53734c99", 8);
       this.region("chatLog", area, { kind: "panel" });
@@ -1676,7 +1850,7 @@ export class CanvasUI {
     });
   }
   drawFloatingCards(c, now) {
-    const bag = this.hitRegions.find((r) => r.id === "inventoryBtn");
+    const bag = this.hitRegions.find((r) => r.id === "inventoryBtn"), state = this.displayState();
     this.returnAnimations = this.returnAnimations.filter((a) => now - a.start < a.duration);
     for (const a of this.returnAnimations) {
       const slot = !a.toInventory && a.from ? this.slotRect(a.from.bank, a.from.slot) : null,
@@ -1687,17 +1861,23 @@ export class CanvasUI {
         rawY = target ? target.y + target.h / 2 : this.height - 80,
         ty = target?.clip ? clamp(rawY, target.clip.y + target.h / 2, target.clip.y + target.clip.h - target.h / 2) : rawY,
         x = a.x + (tx - a.x) * ease,
-        y = a.y + (ty - a.y) * ease - Math.sin(t * Math.PI) * (this.getState().prefs.motion ? 0 : 14),
-        size = a.startSize + ((target?.w || 40) - a.startSize) * ease;
+        y = a.y + (ty - a.y) * ease - Math.sin(t * Math.PI) * (state.prefs.motion ? 0 : 14),
+        size = (a.startSize + ((target?.w || 40) - a.startSize) * ease) * (a.bounce && !state.prefs.motion ? 1 + Math.sin(t * Math.PI) * 0.08 : 1),
+        health = slot ? this.slotCardState(state, a.from.bank, a.from.slot, a.petal) : {};
       c.save(); c.translate(x, y); c.globalAlpha = 1;
-      this.card(c, a.petal, { x: -size / 2, y: -size / 2, w: size, h: size }, { noLabel: true }); c.restore();
+      this.card(c, a.petal, { x: -size / 2, y: -size / 2, w: size, h: size }, { noLabel: true, ...health }); c.restore();
     }
+    this.equipAnimations = this.equipAnimations.filter(a => now - a.start < a.duration);
+    for (const a of this.equipAnimations) {
+      const rect = this.equipFlightPose(a, now);
+      this.card(c, a.petal, rect, { noLabel: true, ...this.slotCardState(state, a.to.bank, a.to.slot, a.petal) });
+    }
+    this.drawCraftTransfers?.(c, state);
     if (this.drag?.active) {
-      const d = this.drag, size = d.size;
-      c.save();
-      c.shadowColor = "#244b3d55"; c.shadowBlur = 14; c.shadowOffsetY = 6;
-      c.globalAlpha = 0.95;
-      this.card(c, d.petal, { x: d.x - size / 2, y: d.y - size / 2, w: size, h: size });
+      const d = this.drag, size = d.size,
+        slotState = d.from.bank === "inventory" ? {} : this.slotCardState(state, d.from.bank, d.from.slot, d.petal);
+      c.save(); c.globalAlpha = 0.95;
+      this.card(c, d.petal, { x: d.x - size / 2, y: d.y - size / 2, w: size, h: size }, { noLabel: true, ...slotState });
       c.restore();
     }
   }

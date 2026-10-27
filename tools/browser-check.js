@@ -3,10 +3,27 @@ import path from "node:path";
 import { artifacts, startSession, join, click, maybeClose, region, touchSession, touch, nextFrame } from "./canvas-test-utils.js";
 const session = await startSession("browser");
 const { app, checks, errors, pass: check } = session;
+// This suite checks controls and persistence; combat has separate deterministic tests.
+// With spawn protection intentionally removed, random PvE must not kill its UI fixture.
+// The training dummy also deals contact damage and lies directly east of spawn.
+// Include it in cleanup: this suite intentionally walks east before checking stances.
+app.world.mobs.clear();
+app.world.spawnTimer = -1e9;
 let current;
 try {
   const { page: a } = await session.context();
   current = a;
+  await a.evaluate(() => {
+    window.__browserCheckKeys = [];
+    for (const name of ["keydown", "keyup", "blur", "focus"])
+      window.addEventListener(name, event => {
+        window.__browserCheckKeys.push({ type: event.type, code: event.code,
+          repeat: event.repeat, at: performance.now(),
+          target: event.target?.id || event.target?.tagName,
+          active: document.activeElement?.id || document.activeElement?.tagName });
+        window.__browserCheckKeys.splice(0, Math.max(0, window.__browserCheckKeys.length - 30));
+      }, true);
+  });
   await a.waitForFunction(() => window.__florrDebug?.metrics.frames > 12);
   await a.screenshot({ path: path.join(artifacts, "garden-title.png") });
   check("首屏Canvas持续绘制");
@@ -25,12 +42,16 @@ try {
   }
   await click(a, "inventoryBtn");
   await click(a, "petal-basic-0");
-  await click(a, "craftTab");
+  await a.keyboard.press("c");
+  await a.waitForFunction(() => document.getElementById("inventoryPanel").classList.contains("hidden") &&
+    !document.getElementById("craftWindow").classList.contains("hidden"));
   await click(a, "craftBtn");
   await a.waitForFunction(() => window.__florrDebug.state.profile.inventory["basic:1"] === 1);
   assert.equal(app.world.players.get(start.id).profile.inventory["basic:1"], 1);
   check("Canvas合成UI与服务器库存同步");
-  await click(a, "bagTab");
+  await a.keyboard.press("z");
+  await a.waitForFunction(() => !document.getElementById("inventoryPanel").classList.contains("hidden") &&
+    document.getElementById("craftWindow").classList.contains("hidden"));
   await click(a, "petal-basic-1");
   await click(a, "slot-0");
   await a.waitForFunction(() => window.__florrDebug.state.profile.loadout[0]?.rarity === 1);
@@ -75,6 +96,7 @@ try {
   player.alive = false;
   player.hp = 0;
   await region(a, "respawnBtn");
+  await a.waitForFunction(() => performance.now() - window.__florrDebug.ui.deathStartedAt >= 360);
   await click(a, "respawnBtn");
   await a.waitForFunction(() => window.__florrDebug.player.alive && window.__florrDebug.player.hp > 0);
   check("Canvas死亡面板与复活流程");
@@ -102,9 +124,28 @@ try {
   check("Canvas触屏摇杆可移动角色");
   current = a;
   const takeover = await a.context().newPage();
+  current = takeover;
   takeover.on("pageerror", (error) => errors.push(error.message));
-  await takeover.goto(session.url);
+  let releaseManifest, observeManifest;
+  const manifestGate = new Promise(resolve => { releaseManifest = resolve; });
+  const manifestRequested = new Promise(resolve => { observeManifest = resolve; });
+  await takeover.route("**/shared/content/manifest.js", async route => {
+    observeManifest();
+    await manifestGate;
+    await route.continue();
+  });
+  await takeover.goto(session.url, { waitUntil: "commit" });
+  try {
+    await Promise.race([manifestRequested, takeover.waitForTimeout(10000).then(() => {
+      throw new Error("Takeover page never requested its content manifest");
+    })]);
+    assert.equal(await takeover.locator("#startBtn").isDisabled(), true,
+      "start button must remain disabled while content modules are loading");
+  } finally {
+    releaseManifest();
+  }
   await join(takeover);
+  await takeover.unroute("**/shared/content/manifest.js");
   await a.waitForFunction(() => !window.__florrDebug.state.connected);
   await takeover.waitForTimeout(1800);
   assert.equal(await takeover.evaluate(() => window.__florrDebug.state.connected), true);
@@ -118,7 +159,29 @@ try {
   assert.equal(checks.length, 17, "retain original 17 checks");
   session.report({ status: "passed", metrics: await a.evaluate(() => window.__florrDebug.metrics) });
 } catch (error) {
-  if (current && !current.isClosed()) await current.screenshot({ path: path.join(artifacts, "browser-failure.png") }).catch(() => {});
-  session.report({ status: "failed", failure: error.stack });
+  let diagnostic;
+  if (current && !current.isClosed()) {
+    diagnostic = await current.evaluate(() => {
+      const debug = window.__florrDebug, state = debug?.state;
+      return { input: state?.input, joined: state?.joined, connected: state?.connected,
+        id: state?.id, player: debug?.player,
+        snapshotPlayer: state?.snapshot?.players.find(player => player.id === state.id),
+        activeElement: { tag: document.activeElement?.tagName, id: document.activeElement?.id },
+        panels: Object.fromEntries(["settingsModal", "deathScreen", "inventoryPanel", "craftWindow"].map(id =>
+          [id, { hidden: document.getElementById(id)?.classList.contains("hidden") }])),
+        panelMotion: debug?.ui?.panelMotion, lastKeys: window.__browserCheckKeys,
+        metrics: debug?.metrics };
+    }).catch(failure => ({ diagnosticError: failure.message }));
+    const serverPlayer = app.world.players.get(diagnostic?.id);
+    diagnostic.server = serverPlayer && { alive: serverPlayer.alive, hp: serverPlayer.hp,
+      x: serverPlayer.x, y: serverPlayer.y, stance: serverPlayer.stance,
+      input: serverPlayer.input, inputAt: serverPlayer.inputAt, time: app.world.time,
+      nearbyMobs: [...app.world.mobs.values()].filter(mob =>
+        Math.hypot(mob.x - serverPlayer.x, mob.y - serverPlayer.y) < 300)
+        .map(mob => ({ id: mob.id, type: mob.type, x: mob.x, y: mob.y, radius: mob.radius })) };
+    console.error("BROWSER_FAILURE_STATE", JSON.stringify(diagnostic, null, 2));
+    await current.screenshot({ path: path.join(artifacts, "browser-failure.png") }).catch(() => {});
+  }
+  session.report({ status: "failed", failure: error.stack, diagnostic });
   throw error;
 } finally { await session.close(); }

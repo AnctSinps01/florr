@@ -1,0 +1,111 @@
+// One module per content type; the server and browser use the same discovered set.
+const GROUPS = ["petals", "mobs"];
+const ID = /^[a-z][A-Za-z0-9_-]*$/;
+const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+
+export async function discoverContent(directory = new URL("./", import.meta.url)) {
+  const { readdir } = await import("node:fs/promises");
+  const result = {};
+  for (const group of GROUPS) {
+    const files = await readdir(new URL(`${group}/`, directory), { withFileTypes: true });
+    result[group] = files.filter(file => file.isFile() && file.name.endsWith(".js") &&
+      !file.name.startsWith("_")).map(file => file.name.slice(0, -3)).sort();
+    for (const id of result[group]) if (!ID.test(id))
+      throw new Error(`Invalid ${group} module filename: ${id}.js`);
+  }
+  return result;
+}
+
+export function validateContent(group, id, module) {
+  const where = `${group}/${id}.js`;
+  if (!ID.test(id) || !GROUPS.includes(group)) throw new Error(`Invalid content type: ${where}`);
+  const def = module.definition;
+  if (!def || typeof def !== "object") throw new Error(`${where}: export definition is required`);
+  for (const field of ["name", "zh", "color"])
+    if (typeof def[field] !== "string" || !def[field].trim()) throw new Error(`${where}: definition.${field} must be a nonempty string`);
+  const positive = group === "petals" ? ["hp", "reload", "radius"] : ["hp", "radius"];
+  for (const field of positive)
+    if (!Number.isFinite(def[field]) || def[field] <= 0) throw new Error(`${where}: definition.${field} must be positive`);
+  const nonnegative = group === "petals"
+    ? ["damage", "heal", "bonusHp", "poison", "speed", "spin"] : ["damage", "speed", "aggro", "xp"];
+  for (const field of nonnegative)
+    if (own(def, field) && (!Number.isFinite(def[field]) || def[field] < 0))
+      throw new Error(`${where}: definition.${field} must be nonnegative`);
+  if (typeof module.draw !== "function") throw new Error(`${where}: export draw(ctx, entity, time, definition) is required`);
+  if (module.order !== undefined && !Number.isFinite(module.order)) throw new Error(`${where}: order must be finite`);
+  if (module.showLabel !== undefined && typeof module.showLabel !== "function") throw new Error(`${where}: showLabel must be a function`);
+  for (const [biome, weight] of Object.entries(module.spawns || {}))
+    if (!ID.test(biome) || !Number.isSafeInteger(weight) || weight < 0 || weight > 1000)
+      throw new Error(`${where}: spawns.${biome} must be an integer from 0 to 1000`);
+  if (group === "mobs" && (!Array.isArray(def.drops) || def.drops.some(drop => typeof drop !== "string")))
+    throw new Error(`${where}: definition.drops must be an array of petal IDs`);
+  if (module.behavior !== undefined) {
+    if (!module.behavior || typeof module.behavior !== "object") throw new Error(`${where}: behavior must be an object`);
+    for (const [hook, fn] of Object.entries(module.behavior)) {
+      if (!["initialize", "update", "steer", "beforeDeath", "snapshot", "constraints", "countsForPopulation"].includes(hook))
+        throw new Error(`${where}: unsupported behavior hook ${hook}`);
+      if (typeof fn !== "function") throw new Error(`${where}: behavior.${hook} must be a function`);
+    }
+  }
+  if (module.effects !== undefined) {
+    if (!module.effects || typeof module.effects !== "object") throw new Error(`${where}: effects must be an object`);
+    for (const [hook, fn] of Object.entries(module.effects)) {
+      if (!["bonuses", "onHit"].includes(hook) || typeof fn !== "function")
+        throw new Error(`${where}: unsupported or non-function petal effect ${hook}`);
+    }
+  }
+  if (!Number.isFinite(def.damage) || def.damage < 0) throw new Error(`${where}: definition.damage must be nonnegative`);
+  if (module.presentation !== undefined) {
+    if (!module.presentation || typeof module.presentation !== "object") throw new Error(`${where}: presentation must be an object`);
+    for (const [hook, fn] of Object.entries(module.presentation))
+      if (hook !== "afterSample" || typeof fn !== "function") throw new Error(`${where}: unsupported presentation hook ${hook}`);
+  }
+  if (module.encounters !== undefined && !Array.isArray(module.encounters) && typeof module.encounters !== "function")
+    throw new Error(`${where}: encounters must be an array or function`);
+  return Object.freeze({ ...module, id });
+}
+
+export function createRegistry(group, entries) {
+  const seen = new Set();
+  const modules = entries.map(([id, module]) => {
+    if (seen.has(id)) throw new Error(`Duplicate ${group} type: ${id}`);
+    seen.add(id);
+    return validateContent(group, id, module);
+  });
+  modules.sort((a, b) => (a.order ?? 10000) - (b.order ?? 10000) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return Object.freeze(Object.assign(Object.create(null), Object.fromEntries(modules.map(module => [module.id, module]))));
+}
+
+export async function loadContent(directory = new URL("./", import.meta.url)) {
+  let entries, manifest;
+  if (typeof process !== "undefined" && process.versions?.node) {
+    manifest = await discoverContent(directory);
+    entries = Object.fromEntries(await Promise.all(GROUPS.map(async group => [group,
+      await Promise.all(manifest[group].map(async id => [id, await import(new URL(`${group}/${id}.js`, directory).href)])),
+    ])));
+  } else {
+    const browser = await import(new URL("manifest.js", directory).href);
+    entries = browser.default;
+    manifest = Object.fromEntries(GROUPS.map(group => [group, entries[group].map(([id]) => id)]));
+  }
+  const petals = createRegistry("petals", entries.petals), mobs = createRegistry("mobs", entries.mobs);
+  for (const [id, mob] of Object.entries(mobs)) for (const drop of mob.definition.drops)
+    if (!petals[drop]) throw new Error(`mobs/${id}.js: unknown drop petal ${drop}`);
+  return { petals, mobs, manifest };
+}
+
+export function browserManifestSource(manifest) {
+  const imports = [], groups = [];
+  let index = 0;
+  for (const group of GROUPS) {
+    const entries = [];
+    for (const id of manifest[group] || []) {
+      if (!ID.test(id)) throw new Error(`Invalid manifest ID: ${id}`);
+      const variable = `content${index++}`;
+      imports.push(`import * as ${variable} from ${JSON.stringify(`./${group}/${id}.js`)};`);
+      entries.push(`[${JSON.stringify(id)}, ${variable}]`);
+    }
+    groups.push(`${JSON.stringify(group)}: [${entries.join(",")} ]`);
+  }
+  return `${imports.join("\n")}\nexport default {${groups.join(",")}};\n`;
+}

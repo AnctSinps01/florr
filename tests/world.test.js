@@ -250,7 +250,7 @@ function killPlayer(world, player) {
   assert.equal(player.alive, false);
 }
 
-test("death stops movement and equipment changes; respawn preserves progress and grants protection", () => {
+test("death stops movement and equipment changes; respawn preserves progress without invulnerability", () => {
   const { world, player, events } = fixture();
   const before = structuredClone(player.profile);
   killPlayer(world, player);
@@ -268,7 +268,7 @@ test("death stops movement and equipment changes; respawn preserves progress and
   assert.equal(player.y, WORLD.spawn.y);
   assert.deepEqual(player.input, { x: 0, y: 0 });
   assert.deepEqual(player.profile, before);
-  assert.ok(world.snapshot(player).players[0].invulnerable);
+  assert.equal(world.snapshot(player).players[0].invulnerable, false);
 });
 
 test("quest requires completion, grants exactly the reward, resets progress and prevents duplicate claims", () => {

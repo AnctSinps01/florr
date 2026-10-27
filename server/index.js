@@ -6,7 +6,9 @@ import { randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { ProfileStore, cleanName } from "./store.js";
 import { GameWorld } from "./world.js";
-import { WORLD } from "../shared/catalog.js";
+import { WORLD, CONTENT_MANIFEST } from "../shared/catalog.js";
+import { browserManifestSource } from "../shared/content/registry.js";
+const contentManifestSource = browserManifestSource(CONTENT_MANIFEST);
 import {
   TICK_RATE,
   TICK_SECONDS,
@@ -88,6 +90,13 @@ export function createGameServer({
           uptime: Math.round(world.time),
         }),
       );
+      return;
+    }
+    if (pathname === "/shared/content/manifest.js") {
+      res.setHeader("Content-Type", "text/javascript; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Content-Length", Buffer.byteLength(contentManifestSource));
+      res.end(req.method === "HEAD" ? undefined : contentManifestSource);
       return;
     }
     if (pathname === "/favicon.ico") {
@@ -304,7 +313,8 @@ export function createGameServer({
           ({ event, target }) =>
             (!target || target === s.id) &&
             (!Number.isFinite(event.x) ||
-              Math.hypot(event.x - s.player.x, event.y - s.player.y) < 1700),
+              Math.hypot(event.x - s.player.x, event.y - s.player.y) < 1700 ||
+              event.segments?.some(circle => Math.hypot(circle.x - s.player.x, circle.y - s.player.y) < 1700)),
         )
         .map(({ event }) => event);
       if (relevant.length)
