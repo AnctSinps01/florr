@@ -10,6 +10,23 @@ import {
   antennae,
 } from "../drawing.js";
 
+const ART = Object.freeze({
+  fallbackBody: "#8da967",
+  border: "#64745a",
+  bladeStroke: 1,
+  bladeCount: 7,
+  bladeLength: 11,
+  bladeBaseRadius: 2.5,
+  bladeSpread: 1,
+  coreRadius: 3,
+  coreColor: "#e9dfb7",
+  coreStroke: 1,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  bobSpeed: 8,
+  bobAmplitude: 2.4,
+});
+
 export const order = 16;
 export const definition = {
   name: "Yucca",
@@ -32,24 +49,42 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       type = "yucca",
       col = def?.color;
     time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
+      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
-    for (let i = 0; i < 7; i++) {
-      const a = (i * TAU) / 7;
+    for (let i = 0; i < ART.bladeCount; i++) {
+      const a = (i * TAU) / ART.bladeCount;
       polygon(
         c,
         [
-          [Math.cos(a + 1) * 2.5, Math.sin(a + 1) * 2.5],
-          [Math.cos(a) * 11, Math.sin(a) * 11],
-          [Math.cos(a - 1) * 2.5, Math.sin(a - 1) * 2.5],
+          [
+            Math.cos(a + ART.bladeSpread) * ART.bladeBaseRadius,
+            Math.sin(a + ART.bladeSpread) * ART.bladeBaseRadius,
+          ],
+          [
+            Math.cos(a) * ART.bladeLength,
+            Math.sin(a) * ART.bladeLength,
+          ],
+          [
+            Math.cos(a - ART.bladeSpread) * ART.bladeBaseRadius,
+            Math.sin(a - ART.bladeSpread) * ART.bladeBaseRadius,
+          ],
         ],
-        col || "#8da967",
-        BORDER,
-        1,
+        col || ART.fallbackBody,
+        ART.border,
+        ART.bladeStroke,
       );
     }
-    oval(c, 0, 0, 3, 3, "#e9dfb7", BORDER, 1);
+    oval(
+      c,
+      0,
+      0,
+      ART.coreRadius,
+      ART.coreRadius,
+      ART.coreColor,
+      ART.border,
+      ART.coreStroke,
+    );
   } finally {
     ctx.restore();
   }

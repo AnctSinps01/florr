@@ -7,12 +7,14 @@ import {
   slotsForLevel,
   xpForLevel,
 } from "../shared/catalog.js";
+import { normalizeTalents } from "../shared/talents.js";
 
 export function freshProfile(name = "小花") {
   return {
     name,
     level: 1,
     xp: 0,
+    talents: [],
     kills: 0,
     inventory: {
       "basic:0": 7,
@@ -29,7 +31,6 @@ export function freshProfile(name = "小花") {
       { type: "rock", rarity: 0 },
     ],
     reserve: Array(5).fill(null),
-    quest: { kills: 0, target: 5, reward: 3, completed: 0 },
   };
 }
 export function cleanName(value) {
@@ -44,10 +45,14 @@ export function validateProfile(raw) {
   const p = freshProfile(cleanName(raw?.name));
   if (!raw || typeof raw !== "object") return p;
   p.level = Math.max(1, Math.min(100, Math.floor(Number(raw.level) || 1)));
-  p.xp = Math.max(
-    0,
-    Math.min(xpForLevel(p.level) - 1, Math.floor(Number(raw.xp) || 0)),
-  );
+  const savedXp = Number(raw.xp);
+  p.xp = Number.isFinite(savedXp) ? Math.max(0, Math.floor(savedXp)) : 0;
+  while (p.level < 100 && p.xp >= xpForLevel(p.level)) {
+    p.xp -= xpForLevel(p.level);
+    p.level++;
+  }
+  p.xp = Math.min(xpForLevel(p.level) - 1, p.xp);
+  p.talents = normalizeTalents(raw.talents, p.level);
   p.kills = Math.max(0, Math.min(1e9, Math.floor(Number(raw.kills) || 0)));
   p.inventory = {};
   for (const [key, count] of Object.entries(raw.inventory || {})) {
@@ -87,18 +92,6 @@ export function validateProfile(raw) {
   if (!Object.values(p.inventory).some((count) => count > 0)) {
     p.inventory["basic:0"] = 1;
     p.loadout[0] = { type: "basic", rarity: 0 };
-  }
-  if (raw.quest) {
-    p.quest.completed = Math.max(
-      0,
-      Math.min(1e5, Math.floor(Number(raw.quest.completed) || 0)),
-    );
-    p.quest.target = 5 + Math.min(25, p.quest.completed * 3);
-    p.quest.kills = Math.max(
-      0,
-      Math.min(p.quest.target, Math.floor(Number(raw.quest.kills) || 0)),
-    );
-    p.quest.reward = 3 + Math.min(7, p.quest.completed);
   }
   return p;
 }

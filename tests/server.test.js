@@ -116,7 +116,6 @@ test("profile survives flush and a new store; tokens recover the same progress",
   profile.inventory["iris:2"] = 3;
   profile.loadout.push(null);
   profile.reserve.push(null);
-  profile.quest = { kills: 7, target: 8, reward: 4, completed: 1 };
   store.mark();
   store.flush();
   assert.equal(fs.existsSync(path.join(directory, "players.json.tmp")), false);

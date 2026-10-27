@@ -1,5 +1,14 @@
 import { TAU, ellipse, legacyLine as line } from "../drawing.js";
 
+const ART = Object.freeze({
+  borderColor: "#64745a",
+  strokeWidth: 1.6,
+  bodyRadius: 6,
+  bodyStroke: 1.6,
+  highlight: "#ffffffb0",
+  highlightRadius: 2,
+});
+
 export const order = 1;
 export const definition = {
   name: "Light",
@@ -21,11 +30,28 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       p = def,
       type = "light",
       col = p.color,
-      border = "#64745a";
-    c.lineWidth = 1.6;
+      border = ART.borderColor;
+    c.lineWidth = ART.strokeWidth;
 
-    ellipse(c, 0, 0, 6, 6, col, border, 1.6);
-    ellipse(c, -2, -3, 2, 2, "#ffffffb0", null);
+    ellipse(
+      c,
+      0,
+      0,
+      ART.bodyRadius,
+      ART.bodyRadius,
+      col,
+      border,
+      ART.bodyStroke,
+    );
+    ellipse(
+      c,
+      -2,
+      -3,
+      ART.highlightRadius,
+      ART.highlightRadius,
+      ART.highlight,
+      null,
+    );
   } finally {
     ctx.restore();
   }

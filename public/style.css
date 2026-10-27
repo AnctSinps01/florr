@@ -13,6 +13,16 @@
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb) var(--scroll-track);
 }
+*,
+*::before,
+*::after,
+*::placeholder {
+  font-family: var(--game-font-family, sans-serif) !important;
+  font-weight: var(--game-font-weight) !important;
+  -webkit-text-stroke: var(--game-text-outline-width) #000000;
+  paint-order: stroke fill;
+  text-shadow: none;
+}
 *::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -38,12 +48,14 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
   color: var(--ink);
   font-size: 13px;
 }
+body,
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
 }
 button {
@@ -105,7 +117,6 @@ h3 {
   font-weight: 700;
 }
 kbd {
-  font-family: inherit;
   background: #ebeedf;
   border: 1px solid #d6dfc8;
   padding: 2px 5px;
@@ -143,7 +154,6 @@ kbd {
   font-size: 49px;
   color: #fff8de;
   line-height: 1;
-  filter: drop-shadow(0 2px 0 #4b6d40);
 }
 .brand > div {
   font-size: 24px;
@@ -205,7 +215,6 @@ kbd {
   color: #ebc553;
   position: relative;
   width: 70px;
-  text-shadow: 0 2px #d5af3f;
 }
 .title-flower span {
   position: absolute;
@@ -329,7 +338,6 @@ h1 {
   width: 52px;
   flex-shrink: 0;
   color: #e7be4e;
-  text-shadow: 0 1px #b7a85d;
 }
 .player-info {
   flex: 1;
@@ -455,45 +463,8 @@ h1 {
   display: grid;
   gap: 12px;
 }
-.quest-card,
 .drops-card {
   padding: 16px;
-}
-.quest-card .eyebrow {
-  font-size: 7px;
-  letter-spacing: 1.3px;
-}
-.quest-card h3 {
-  margin: 9px 0;
-}
-.quest-card p {
-  font-size: 10px;
-  color: #8b967e;
-}
-.quest-progress {
-  height: 4px;
-  background: #e5ead7;
-  border-radius: 5px;
-  margin: 16px 0 11px;
-  overflow: hidden;
-}
-.quest-progress i {
-  display: block;
-  height: 100%;
-  width: 0;
-  background: #9eaf6e;
-}
-.quest-bottom {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 10px;
-}
-.quest-bottom button {
-  font-size: 9px;
-  padding: 5px 8px;
-  background: #e5ecd6;
-  border: 0;
 }
 .drops-card h3 {
   font-size: 11px;
@@ -501,7 +472,16 @@ h1 {
   justify-content: space-between;
 }
 .drops-card h3 span {
-  color: #b0ad75;
+  color: var(--ui-right-text-fill, #ffffff);
+}
+#settingsModal, #settingsModal * {
+  color: var(--ui-settings-text-fill, #ffffff) !important;
+}
+.right-rail, .right-rail *, .map-card, .map-card *, .top-tools, .top-tools *, .touch-actions, .touch-actions * {
+  color: var(--ui-right-text-fill, #ffffff) !important;
+}
+.equip-slot .slot-name {
+  color: var(--ui-slot-name-fill, #ffffff) !important;
 }
 .drop-list {
   font-size: 10px;
@@ -578,7 +558,6 @@ h1 {
   letter-spacing: 2px;
   margin-bottom: 11px;
   color: #faffed;
-  text-shadow: 0 1px 4px #395f40;
 }
 .equipment {
   display: flex;
@@ -815,7 +794,6 @@ h1 {
   display: grid;
   gap: 5px;
   color: #345e42;
-  text-shadow: 0 1px 1px #fffff075;
 }
 .chat-log > div {
   background: #eff4dc80;
@@ -932,6 +910,9 @@ h1 {
   display: grid;
   gap: 8px;
   pointer-events: none;
+}
+.toast, #connection, #connection *, body.playing .muted {
+  color: var(--ui-text-fill, #ffffff) !important;
 }
 .toast {
   background: #fffdefed;
@@ -1187,29 +1168,6 @@ body.playing .top-tools {
     top: 220px;
     width: 125px;
     gap: 7px;
-  }
-  .quest-card {
-    padding: 11px;
-  }
-  .quest-card .eyebrow {
-    display: none;
-  }
-  .quest-card h3 {
-    font-size: 11px;
-    margin: 0 0 7px;
-  }
-  .quest-card p {
-    font-size: 8px;
-  }
-  .quest-progress {
-    margin: 10px 0;
-  }
-  .quest-bottom {
-    font-size: 8px;
-  }
-  .quest-bottom button {
-    font-size: 8px;
-    padding: 4px;
   }
   .drops-card {
     display: none;

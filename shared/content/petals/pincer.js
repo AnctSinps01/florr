@@ -10,6 +10,18 @@ import {
   antennae,
 } from "../drawing.js";
 
+const ART = Object.freeze({
+  fallbackBody: "#cf8669",
+  border: "#64745a",
+  bodyStroke: 1.4,
+  seam: "#9b654f",
+  seamStroke: 1.1,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  bobSpeed: 8,
+  bobAmplitude: 2.4,
+});
+
 export const order = 18;
 export const definition = {
   name: "Pincer",
@@ -32,8 +44,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       type = "pincer",
       col = def?.color;
     time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
+      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
     shape(
       c,
@@ -48,9 +60,9 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         p.lineTo(4, 9);
         p.closePath();
       },
-      col || "#cf8669",
-      BORDER,
-      1.4,
+      col || ART.fallbackBody,
+      ART.border,
+      ART.bodyStroke,
     );
     line(
       c,
@@ -59,8 +71,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [3, 1],
         [5, -4],
       ],
-      "#9b654f",
-      1.1,
+      ART.seam,
+      ART.seamStroke,
     );
   } finally {
     ctx.restore();

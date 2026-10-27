@@ -10,6 +10,35 @@ import {
   antennae,
 } from "../drawing.js";
 
+const ART = Object.freeze({
+  fallbackBody: "#eeeade",
+  border: "#64745a",
+  band: "#b9cddd",
+  accentBand: "#efd4dd",
+  highlight: "#fffdf2",
+  glint: "#f9f2e9",
+  bodyRadius: 9.7,
+  bodyStroke: 1.5,
+  bandRadius: 7.1,
+  bandStart: 0.15,
+  bandEnd: 1.9,
+  bandStroke: 2.7,
+  accentBandRadius: 7.4,
+  accentBandStart: 2.4,
+  accentBandEnd: 4.5,
+  accentBandStroke: 2.2,
+  highlightRx: 3.7,
+  highlightRy: 2.8,
+  highlightStroke: 1,
+  highlightAngle: -0.5,
+  glintRx: 1.6,
+  glintRy: 1.3,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  bobSpeed: 8,
+  bobAmplitude: 2.4,
+});
+
 export const order = 14;
 export const definition = {
   name: "Pearl",
@@ -33,14 +62,52 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       type = "pearl",
       col = def?.color;
     time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
+      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
-    oval(c, 0, 0, 9.7, 9.7, col || "#eeeade", BORDER, 1.5);
-    shape(c, (p) => p.arc(0, 0, 7.1, 0.15, 1.9), null, "#b9cddd", 2.7);
-    shape(c, (p) => p.arc(0, 0, 7.4, 2.4, 4.5), null, "#efd4dd", 2.2);
-    oval(c, -3, -3.5, 3.7, 2.8, "#fffdf2", null, 1, -0.5);
-    oval(c, 3.5, 3, 1.6, 1.3, "#f9f2e9", null);
+    oval(
+      c,
+      0,
+      0,
+      ART.bodyRadius,
+      ART.bodyRadius,
+      col || ART.fallbackBody,
+      ART.border,
+      ART.bodyStroke,
+    );
+    shape(
+      c,
+      (p) => p.arc(0, 0, ART.bandRadius, ART.bandStart, ART.bandEnd),
+      null,
+      ART.band,
+      ART.bandStroke,
+    );
+    shape(
+      c,
+      (p) =>
+        p.arc(
+          0,
+          0,
+          ART.accentBandRadius,
+          ART.accentBandStart,
+          ART.accentBandEnd,
+        ),
+      null,
+      ART.accentBand,
+      ART.accentBandStroke,
+    );
+    oval(
+      c,
+      -3,
+      -3.5,
+      ART.highlightRx,
+      ART.highlightRy,
+      ART.highlight,
+      null,
+      ART.highlightStroke,
+      ART.highlightAngle,
+    );
+    oval(c, 3.5, 3, ART.glintRx, ART.glintRy, ART.glint, null);
   } finally {
     ctx.restore();
   }

@@ -1,5 +1,15 @@
 import { TAU, ellipse, legacyLine as line } from "../drawing.js";
 
+const ART = Object.freeze({
+  borderColor: "#64745a",
+  strokeWidth: 1.6,
+  sides: 6,
+  radius: 10,
+  jag: 1,
+  highlight: "#c0c5c7",
+  highlightStroke: 2,
+});
+
 export const order = 2;
 export const definition = {
   name: "Rock",
@@ -20,13 +30,14 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       p = def,
       type = "rock",
       col = p.color,
-      border = "#64745a";
-    c.lineWidth = 1.6;
+      border = ART.borderColor;
+    c.lineWidth = ART.strokeWidth;
 
     c.beginPath();
-    for (let i = 0; i < 6; i++) {
-      const a = (i * TAU) / 6;
-      c.lineTo(Math.cos(a) * (10 + (i % 2)), Math.sin(a) * (10 + (i % 2)));
+    for (let i = 0; i < ART.sides; i++) {
+      const a = (i * TAU) / ART.sides,
+        r = ART.radius + (i % 2) * ART.jag;
+      c.lineTo(Math.cos(a) * r, Math.sin(a) * r);
     }
     c.closePath();
     c.fillStyle = col;
@@ -40,8 +51,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [0, -7],
         [5, -3],
       ],
-      "#c0c5c7",
-      2,
+      ART.highlight,
+      ART.highlightStroke,
     );
   } finally {
     ctx.restore();

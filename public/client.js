@@ -8,14 +8,25 @@ import {
   slotsForLevel,
   petalStats,
 } from "/shared/catalog.js";
+import { rarityColor } from "/shared/rarities.js";
+import { TALENT_NODES, talentState } from "/shared/talents.js";
 import { projectPetalOutside } from "/shared/petal-physics.js";
 import { FLOWER_RADIUS } from "/shared/balance.js";
 import { drawExpandedBiomeDetail } from "/expanded-content-art.js";
 import { drawPetalModel, drawMobModel, showMobLabel } from "/content-renderer.js";
 import { CanvasUI } from "/canvas-ui.js";
-import { UI_BREAKPOINTS } from "/ui-config.js";
+import {
+  UI_BREAKPOINTS, PLAYER_STATUS, MOB_STATUS, STATUS_BAR_STYLE,
+  DAMAGE_TEXT, MOB_DEATH, PLAYER_ART, MOB_ART, SCENE_ART, MINIMAP_ART,
+  PARTICLES, CLIENT_TIMING, AUDIO, UI_PALETTE,
+} from "/ui-config.js";
+import { gameFont, paintText, applyTypography } from "/typography.js";
+import { healthTrails, drawStatusBar } from "/status-bars.js";
 import { SnapshotBuffer } from "/snapshot-buffer.js";
 import { GameEffects, drawDropCard } from "/game-effects.js";
+import { drawFlowerBody } from "/flower-art.js";
+
+applyTypography();
 
 const $ = (id) => document.getElementById(id),
   canvas = $("gameCanvas"),
@@ -41,6 +52,7 @@ const storage = {
 let inventoryExpanded = storage.get("florr-inventory-expanded") === "true";
 let profileRevision = 0, moveSequence = 0;
 const pendingMoves = new Map();
+let talentPending = false;
 let prefs = { sound: true, mouse: false, damage: true, motion: false };
 try {
   Object.assign(prefs, JSON.parse(storage.get("florr-settings") || "{}"));
@@ -67,13 +79,13 @@ let width = innerWidth,
   dpr = 1,
   frameTime = 0,
   frameCount = 0,
-  fps = 60,
+  fps = CLIENT_TIMING.fallbackFps,
   lastHud = 0,
   lastMini = 0,
   latency = 0,
   networkIn = 0,
   networkOut = 0;
-const camera = { x: 720, y: 2100 },
+const camera = { x: CLIENT_TIMING.demoCamera.x, y: CLIENT_TIMING.demoCamera.y },
   keys = new Set(),
   pointer = { x: 0, y: 0, active: false, attack: false, defend: false },
   touch = { x: 0, y: 0, attack: false, defend: false },
@@ -83,25 +95,11 @@ const camera = { x: 720, y: 2100 },
 let audio = null,
   renderedPlayer = null,
   sceneTime = 0,
-  snapshotInterval = 100;
+  snapshotInterval = CLIENT_TIMING.snapshotFallbackMs;
 let ui = null,
   renderedScene = null;
 const timeline = new SnapshotBuffer();
 const effects = new GameEffects();
-const DAMAGE_TEXT = Object.freeze({
-  mergeWindow: 200,
-  duration: 1000,
-  fontMin: 6,
-  fontMax: 30,
-  fontGain: 1.5,
-  speedMin: 190,
-  speedMax: 230,
-  angleDegrees: 20,
-  gravity: 480,
-  fadeScale: 1.3,
-  physical: "#df504a",
-  poison: "#a665d8",
-});
 const damageBuckets = new Map();
 function addDamageNumber(e) {
   if (e.kind && e.kind !== "mob") return;
@@ -128,7 +126,6 @@ function addDamageNumber(e) {
 }
 import { mobCircles } from "/shared/mob-bodies.js";
 
-const MOB_DEATH = Object.freeze({ duration: 240, scale: 1.45, blur: 1.2 });
 const mobDeaths = new Map(), deadMobIds = new Map(), visibleMobs = new Map();
 function queueMobDeath(e) {
   const now = performance.now();
@@ -138,7 +135,7 @@ function queueMobDeath(e) {
     for (const m of visibleMobs.values()) {
       if (m.type !== e.mob || m.rarity !== e.rarity || deadMobIds.has(m.id)) continue;
       const distance = Math.hypot(m.x - e.x, m.y - e.y);
-      if (distance <= Math.max(64, m.radius * 2) && distance < nearest) {
+      if (distance <= Math.max(MOB_ART.deathMatchRadius, m.radius * 2) && distance < nearest) {
         source = m; nearest = distance;
       }
     }
@@ -165,7 +162,7 @@ function toast(text) {
   el.className = "toast";
   el.textContent = text;
   $("toastArea").append(el);
-  setTimeout(() => el.remove(), 3500);
+  setTimeout(() => el.remove(), CLIENT_TIMING.toastMs);
 }
 function sound(kind = "hit") {
   if (!prefs.sound) return;
@@ -178,24 +175,15 @@ function sound(kind = "hit") {
     g.connect(audio.destination);
     o.type = kind === "hit" ? "sine" : "triangle";
     const now = audio.currentTime;
-    o.frequency.setValueAtTime(
-      kind === "level"
-        ? 660
-        : kind === "pickup"
-          ? 880
-          : kind === "craft"
-            ? 520
-            : 180,
-      now,
-    );
+    o.frequency.setValueAtTime(AUDIO.frequencies[kind] ?? AUDIO.frequencies.hit, now);
     o.frequency.exponentialRampToValueAtTime(
-      kind === "level" ? 1320 : kind === "pickup" ? 1100 : 80,
-      now + 0.15,
+      AUDIO.ramps[kind] ?? AUDIO.ramps.hit,
+      now + AUDIO.rampDuration,
     );
-    g.gain.setValueAtTime(0.045, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    g.gain.setValueAtTime(AUDIO.gain, now);
+    g.gain.exponentialRampToValueAtTime(AUDIO.decayGain, now + AUDIO.duration);
     o.start();
-    o.stop(now + 0.21);
+    o.stop(now + AUDIO.stopAfter);
   } catch {}
 }
 function send(data) {
@@ -221,7 +209,7 @@ function moveEquipment(from, to) {
     return Promise.resolve(false);
   const requestId = "move-" + Date.now() + "-" + (++moveSequence);
   return new Promise(resolve => {
-    const timer = setTimeout(() => finishMove(requestId, false), 8000);
+    const timer = setTimeout(() => finishMove(requestId, false), CLIENT_TIMING.moveTimeoutMs);
     pendingMoves.set(requestId, { resolve, timer });
     if (!send({ type: "movePetal", from, to, requestId })) finishMove(requestId, false);
   });
@@ -238,7 +226,7 @@ function closeCraft() {
   craftMode = false;
 }
 function togglePanel(name) {
-  const ids = { inventory: "inventoryPanel", craft: "craftWindow", settings: "settingsModal" };
+  const ids = { inventory: "inventoryPanel", craft: "craftWindow", talents: "talentWindow", settings: "settingsModal" };
   const id = ids[name];
   if (!id) return;
   const same = !$(id).classList.contains("hidden");
@@ -279,12 +267,12 @@ function connect() {
       status("连接较慢，正在重试…");
       ws.close();
     }
-  }, 9000);
+  }, CLIENT_TIMING.connectTimeoutMs);
   ws.onopen = () => {
     if (socket !== ws) return;
     send({
       type: "join",
-      name: ($("nameInput").value.trim() || "小花").slice(0, 18),
+      name: ($("nameInput").value.trim() || "小花").slice(0, CLIENT_TIMING.nameMaxLength),
       ...(storage.get("florr-token")
         ? { token: storage.get("florr-token") }
         : {}),
@@ -306,6 +294,7 @@ function connect() {
     clearTimeout(connectTimer);
     socket = null;
     cancelMoves();
+    talentPending = false;
     abandonCraftRequest();
     ui?.cancel();
     keys.clear();
@@ -324,7 +313,10 @@ function connect() {
       $("startBtn").textContent = "重新进入花园 →";
       retryTimer = setTimeout(
         connect,
-        Math.min(5000, 800 * 2 ** Math.min(retryCount++, 3)),
+        Math.min(
+          CLIENT_TIMING.retryCapMs,
+          CLIENT_TIMING.retryBaseMs * 2 ** Math.min(retryCount++, CLIENT_TIMING.retryExponentCap),
+        ),
       );
     }
   };
@@ -336,11 +328,12 @@ function handle(m) {
   switch (m.type) {
     case "welcome":
       cancelMoves();
+      talentPending = false;
       clearTimeout(connectTimer);
       myId = m.id;
       world = m.world || WORLD;
-      snapshotInterval = 1000 / (m.snapshotRate || 10);
-      timeline.delay = Math.max(0.14, (snapshotInterval / 1000) * 1.4);
+      snapshotInterval = 1000 / (m.snapshotRate || CLIENT_TIMING.fallbackSnapshotRate);
+      timeline.delay = Math.max(CLIENT_TIMING.timelineDelayMin, (snapshotInterval / 1000) * CLIENT_TIMING.timelineDelayFactor);
       previous = snapshot = null;
       effects.reset();
       damageBuckets.clear();
@@ -363,6 +356,7 @@ function handle(m) {
       camera.x = world.spawn.x;
       camera.y = world.spawn.y;
       timeline.reset();
+      healthTrails.clear();
       renderedPlayer = renderedScene = null;
       renderProfile();
       toast("欢迎来到花间，向着好奇的方向出发。");
@@ -376,7 +370,7 @@ function handle(m) {
         Number.isFinite(m.time - previous.time) &&
         m.time > previous.time
       )
-        snapshotInterval = clamp((m.time - previous.time) * 1000, 20, 500);
+        snapshotInterval = clamp((m.time - previous.time) * 1000, CLIENT_TIMING.snapshotClampMinMs, CLIENT_TIMING.snapshotClampMaxMs);
       received = performance.now();
       effects.syncSnapshot(snapshot, received);
       timeline.push(snapshot, received);
@@ -397,6 +391,7 @@ function handle(m) {
       finishMove(m.requestId, !!m.ok);
       break;
     case "profile":
+      talentPending = false;
       profile = m.profile;
       profileRevision++;
       craftSettlement = null;
@@ -414,6 +409,7 @@ function handle(m) {
       latency = Math.max(0, Date.now() - m.at);
       break;
     case "error":
+      talentPending = false;
       if (m.requestId) finishMove(m.requestId, false);
       if (!m.requestId) abandonCraftRequest();
       toast(m.message || "操作暂时无法完成");
@@ -428,28 +424,28 @@ function handle(m) {
       break;
   }
 }
-function burst(x, y, color, n = 12) {
+function burst(x, y, color, n = PARTICLES.burstCount) {
   if (prefs.motion) return;
   for (let i = 0; i < n; i++) {
     const a = Math.random() * TAU,
-      s = 20 + Math.random() * 90;
+      s = PARTICLES.speedMin + Math.random() * (PARTICLES.speedMax - PARTICLES.speedMin);
     particles.push({
       x,
       y,
       vx: Math.cos(a) * s,
       vy: Math.sin(a) * s,
-      life: 0.5 + Math.random() * 0.5,
+      life: PARTICLES.lifeMin + Math.random() * PARTICLES.lifeMax,
       max: 1,
       color,
-      r: 2 + Math.random() * 3,
+      r: PARTICLES.radiusMin + Math.random() * (PARTICLES.radiusMax - PARTICLES.radiusMin),
     });
   }
-  if (particles.length > 450) particles.splice(0, particles.length - 450);
+  if (particles.length > PARTICLES.max) particles.splice(0, particles.length - PARTICLES.max);
 }
 function event(e) {
   if (e.type === "dropSpawn") {
     effects.dropSpawn(e, performance.now());
-    burst(e.fromX ?? e.x, e.fromY ?? e.y, RARITIES[e.rarity]?.color || RARITIES[0].color, 16);
+    burst(e.fromX ?? e.x, e.fromY ?? e.y, rarityColor(e.rarity), PARTICLES.dropBurstCount);
   }
   if (e.type === "hit") {
     effects.hit(e, performance.now());
@@ -463,14 +459,14 @@ function event(e) {
     effects.pickupDrop(e, prefs, performance.now());
     const type = e.petal;
     recent.unshift({ type, rarity: e.rarity, time: Date.now() });
-    recent.splice(5);
+    recent.splice(CLIENT_TIMING.recentDropsMax);
     renderDrops();
     sound("pickup");
   }
   if (e.type === "level" && e.id === myId) {
     toast(`等级提升 · Lv. ${e.level}`);
     if (renderedPlayer)
-      burst(renderedPlayer.x, renderedPlayer.y, "#ffe9a0", 35);
+      burst(renderedPlayer.x, renderedPlayer.y, PARTICLES.levelBurstColor, PARTICLES.levelBurstCount);
     sound("level");
   }
   if (e.type === "death" && e.id === myId) {
@@ -514,7 +510,7 @@ function chat(name, text) {
   t.textContent = text;
   row.append(n, t);
   $("chatLog").append(row);
-  while ($("chatLog").children.length > 12) $("chatLog").firstChild.remove();
+  while ($("chatLog").children.length > CLIENT_TIMING.chatHistoryMax) $("chatLog").firstChild.remove();
   $("chatLog").scrollTop = 1e6;
 }
 function freeCount(type, rarity) {
@@ -529,13 +525,27 @@ function freeCount(type, rarity) {
 }
 function icon(c, type, rarity) {
   const x = c.getContext("2d");
-  c.width = c.height = 64;
-  x.translate(32, 32);
-  x.scale(1.8, 1.8);
+  c.width = c.height = CLIENT_TIMING.inventoryIconSize;
+  x.translate(CLIENT_TIMING.inventoryIconSize / 2, CLIENT_TIMING.inventoryIconSize / 2);
+  x.scale(CLIENT_TIMING.inventoryIconScale, CLIENT_TIMING.inventoryIconScale);
   drawPetal(x, type, rarity, 0);
+}
+function unlockTalent(nodeId) {
+  if (!joined || !profile || talentPending) return false;
+  const node = TALENT_NODES.find((candidate) => candidate.id === nodeId);
+  if (!node) return false;
+  const state = talentState(profile);
+  if (state.unlocked.includes(node.id) || state.available < node.cost ||
+      (node.parent !== null && !state.unlocked.includes(node.parent))) return false;
+  talentPending = send({ type: "unlockTalent", node: node.id });
+  if (!talentPending) toast("等待重新连接后再解锁天赋");
+  return talentPending;
 }
 function renderProfile() {
   if (!profile) return;
+  talentPending = false;
+  const talents = talentState(profile), info = $("talentInfo");
+  if (info) info.textContent = `可用天赋点 ${talents.available} / ${talents.total} · 已用 ${talents.spent} · 生命加成 +${Math.round(talents.healthBonus * 100)}%`;
   $("playerName").textContent = profile.name;
   $("playerLevel").textContent = `Lv. ${profile.level}`;
   $("xpText").textContent = `${profile.xp} / ${xpForLevel(profile.level)} XP`;
@@ -544,11 +554,6 @@ function renderProfile() {
   renderInventory();
   renderEquipment();
   renderCraft();
-  const q = profile.quest || { kills: 0, target: 10 };
-  $("questText").textContent = `${q.kills} / ${q.target}`;
-  $("questFill").style.width = `${clamp((q.kills / q.target) * 100, 0, 100)}%`;
-  $("claimQuestBtn").disabled = q.kills < q.target;
-  $("claimQuestBtn").title = q.reward ? `领取 ${q.reward} 枚花瓣` : "";
 }
 function renderEquipment() {
   $("equipment").replaceChildren();
@@ -569,7 +574,7 @@ function renderEquipment() {
       RARITIES[p.rarity]
     ) {
       btn.dataset.rarity = p.rarity;
-      btn.style.setProperty("--rarity", RARITIES[p.rarity].color);
+      btn.style.setProperty("--rarity", rarityColor(p.rarity));
       const c = document.createElement("canvas");
       icon(c, p.type, p.rarity);
       btn.append(c);
@@ -579,7 +584,7 @@ function renderEquipment() {
       btn.append(n);
       const dot = document.createElement("i");
       dot.className = "rarity-dot";
-      dot.style.background = RARITIES[p.rarity]?.color;
+      dot.style.background = rarityColor(p.rarity);
       btn.append(dot);
       btn.title = `${RARITIES[p.rarity]?.zh} ${PETALS[p.type]?.zh} · 右键卸下`;
     } else {
@@ -617,7 +622,7 @@ function renderInventory() {
     btn.className = "petal-item";
     btn.dataset.testid = `petal-${type}-${rarity}`;
     btn.dataset.rarity = rarity;
-    btn.style.setProperty("--rarity", RARITIES[rarity].color);
+    btn.style.setProperty("--rarity", rarityColor(rarity));
     btn.title = `${RARITIES[rarity]?.zh} · ${PETALS[type].description}\n伤害 ${Math.round(petalStats(type, rarity).damage)} · 耐久 ${Math.round(petalStats(type, rarity).hp)}\n库存 ${count} · 未装备 ${freeCount(type, rarity)}`;
     const c = document.createElement("canvas");
     icon(c, type, rarity);
@@ -632,7 +637,7 @@ function renderInventory() {
     total.textContent = `${freeCount(type, rarity)} / ${count} 枚`;
     const dot = document.createElement("i");
     dot.className = "petal-rarity";
-    dot.style.background = RARITIES[rarity]?.color;
+    dot.style.background = rarityColor(rarity);
     btn.append(c, name, quality, total, dot);
     btn.onclick = e => {
       const origin = btn.getBoundingClientRect();
@@ -705,7 +710,7 @@ function renderDrops() {
     const row = document.createElement("div");
     row.className = "drop-row";
     const dot = document.createElement("i");
-    dot.style.background = RARITIES[d.rarity]?.color;
+    dot.style.background = rarityColor(d.rarity);
     const name = document.createElement("span");
     name.textContent = `${PETALS[d.type]?.zh || d.type}`;
     const r = document.createElement("small");
@@ -759,6 +764,14 @@ $("reconnectBtn").onclick = () => {
 $("inventoryBtn").onclick = () => togglePanel("inventory");
 $("closeInventory").onclick = () => visible("inventoryPanel", false);
 $("closeCraft").onclick = closeCraft;
+$("talentsBtn").onclick = (e) => {
+  e.stopPropagation();
+  togglePanel("talents");
+};
+$("closeTalents").onclick = (e) => {
+  e.stopPropagation();
+  visible("talentWindow", false);
+};
 $("settingsBtn").onclick = () => togglePanel("settings");
 $("closeSettings").onclick = () => visible("settingsModal", false);
 $("settingsModal").onclick = (e) => {
@@ -813,11 +826,10 @@ function requestCraft(all = false) {
   renderCraft();
 }
 $("craftBtn").onclick = e => requestCraft(!!e.shiftKey);
-$("claimQuestBtn").onclick = () => send({ type: "claimQuest" });
 $("respawnBtn").onclick = () => {
   if (send({ type: "respawn" })) {
     $("respawnBtn").disabled = true;
-    setTimeout(() => ($("respawnBtn").disabled = false), 1200);
+    setTimeout(() => ($("respawnBtn").disabled = false), CLIENT_TIMING.respawnCooldownMs);
   } else toast("正在重新连接，稍后即可再次盛开");
 };
 function openChat() {
@@ -842,9 +854,9 @@ $("chatForm").onsubmit = (e) => {
   closeChat();
 };
 const MOVEMENT_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
-const MOUSE_FOLLOW_SLOW_RADIUS = 34;
 function typing() {
-  return ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName);
+  return ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) ||
+    document.activeElement?.isContentEditable === true;
 }
 window.addEventListener("keydown", (e) => {
   // Movement stays independent of focused UI, including the chat input.
@@ -881,6 +893,10 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.code === "KeyZ") togglePanel("inventory");
   if (e.code === "KeyC") togglePanel("craft");
+  if (e.code === "KeyX" && $("chatForm").classList.contains("hidden")) {
+    e.preventDefault();
+    togglePanel("talents");
+  }
   if (e.code === "KeyM") {
     prefs.mouse = !prefs.mouse;
     savePrefs();
@@ -931,9 +947,9 @@ function moveJoy(e) {
     dx = e.clientX - r.left - r.width / 2,
     dy = e.clientY - r.top - r.height / 2,
     len = Math.hypot(dx, dy),
-    k = Math.min(1, 38 / (len || 1));
-  touch.x = (dx * k) / 38;
-  touch.y = (dy * k) / 38;
+    k = Math.min(1, CLIENT_TIMING.joystickRadius / (len || 1));
+  touch.x = (dx * k) / CLIENT_TIMING.joystickRadius;
+  touch.y = (dy * k) / CLIENT_TIMING.joystickRadius;
   $("joystickKnob").style.transform = `translate(${dx * k}px,${dy * k}px)`;
 }
 $("joystick").onpointerdown = (e) => {
@@ -992,7 +1008,7 @@ function input() {
         dx = pointer.x - sx,
         dy = pointer.y - sy,
         len = Math.hypot(dx, dy);
-      const denominator = Math.max(MOUSE_FOLLOW_SLOW_RADIUS, len);
+      const denominator = Math.max(CLIENT_TIMING.mouseFollowSlowRadius, len);
       x = dx / denominator;
       y = dy / denominator;
     }
@@ -1029,14 +1045,14 @@ setInterval(() => {
           ? "守护花心 · DEFEND"
           : "自在盛开 · NEUTRAL";
   }
-}, 50);
+}, CLIENT_TIMING.inputSendMs);
 setInterval(() => {
   if (joined) send({ type: "ping", at: Date.now() });
-}, 3000);
+}, CLIENT_TIMING.pingMs);
 function resize() {
   width = innerWidth;
   height = innerHeight;
-  dpr = Math.min(2, devicePixelRatio || 1);
+  dpr = Math.min(CLIENT_TIMING.dprMax, devicePixelRatio || 1);
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
   canvas.style.width = `${width}px`;
@@ -1044,7 +1060,7 @@ function resize() {
 }
 window.addEventListener("resize", resize);
 resize();
-function ellipse(c, x, y, rx, ry, fill, stroke = "#365440", lw = 2) {
+function ellipse(c, x, y, rx, ry, fill, stroke = SCENE_ART.helperStroke, lw = SCENE_ART.helperWidth) {
   c.beginPath();
   c.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), 0, 0, TAU);
   c.fillStyle = fill;
@@ -1055,7 +1071,7 @@ function ellipse(c, x, y, rx, ry, fill, stroke = "#365440", lw = 2) {
     c.stroke();
   }
 }
-function line(c, points, color = "#3e4f3b", lw = 2) {
+function line(c, points, color = SCENE_ART.helperLine, lw = SCENE_ART.helperWidth) {
   c.beginPath();
   c.moveTo(...points[0]);
   for (const p of points.slice(1)) c.lineTo(...p);
@@ -1074,12 +1090,15 @@ function flower(c, p, t, self = false) {
   c.save();
   c.translate(p.x, p.y);
   const radius = FLOWER_RADIUS, bodyScale = radius / 24;
-  ellipse(c, 2 * bodyScale, 9 * bodyScale, 27 * bodyScale, 17 * bodyScale, "#325b3320", null);
+  ellipse(c, PLAYER_ART.shadowX * bodyScale, PLAYER_ART.shadowY * bodyScale,
+    PLAYER_ART.shadowRx * bodyScale, PLAYER_ART.shadowRy * bodyScale,
+    PLAYER_ART.shadowColor, null);
   if (p.invulnerable) {
     c.beginPath();
-    c.arc(0, 0, radius + 13 + Math.sin(t * 4) * 2, 0, TAU);
-    c.strokeStyle = "#fff7cb99";
-    c.lineWidth = 3;
+    c.arc(0, 0, radius + PLAYER_ART.invulnerableRadius +
+      Math.sin(t * PLAYER_ART.invulnerableSpeed) * PLAYER_ART.invulnerablePulse, 0, TAU);
+    c.strokeStyle = PLAYER_ART.invulnerableColor;
+    c.lineWidth = PLAYER_ART.invulnerableWidth;
     c.stroke();
   }
   for (const [slot, petal] of (p.petals || []).entries()) {
@@ -1093,23 +1112,21 @@ function flower(c, p, t, self = false) {
     if ((petal.ready === false || petal.hp <= 0) && flash <= 0) continue;
     c.save();
     c.translate(petal.x - p.x, petal.y - p.y);
-    if ((petal.rarity || 0) > 1) {
-      ellipse(c, 0, 0, 15, 15, `${RARITIES[petal.rarity].color}38`, null);
+    if ((petal.rarity || 0) > PLAYER_ART.rarityGlowMin) {
+      ellipse(c, 0, 0, PLAYER_ART.rarityGlowRadius, PLAYER_ART.rarityGlowRadius,
+        `${rarityColor(petal.rarity)}${PLAYER_ART.rarityGlowAlpha}`, null);
     }
     effects.drawFlashed(
       c,
       `petal:${petal.type}`,
-      (body) => drawPetal(body, petal.type, petal.rarity, t * 0.8),
+      (body) => drawPetal(body, petal.type, petal.rarity, t * PLAYER_ART.petalSpinFactor),
       flash,
-      { x: -22, y: -22, width: 44, height: 44 },
+      PLAYER_ART.flashBounds,
     );
     c.restore();
   }
   c.save();
   c.scale(bodyScale, bodyScale);
-  ellipse(c, 0, 0, 24, 24, "#f6d75f", "#8c8b46", 2.8);
-  ellipse(c, -8, -7, 8, 4, "#ffe995", null);
-  c.save();
   const a = p.angle || 0;
   let ex = Math.cos(a) * 2, ey = Math.sin(a) * 2;
   if (self) {
@@ -1119,27 +1136,31 @@ function flower(c, p, t, self = false) {
     ex = pointer.active ? dx / distance * 2 : 0;
     ey = pointer.active ? dy / distance * 2 : 0;
   }
-  ellipse(c, -7 + ex, -3 + ey, 2.5, 4, "#3d5136", null);
-  ellipse(c, 7 + ex, -3 + ey, 2.5, 4, "#3d5136", null);
-  c.beginPath();
-  c.arc(ex, 3 + ey, 7, 0.15 * Math.PI, 0.85 * Math.PI);
-  c.strokeStyle = "#5c603a";
-  c.lineWidth = 2;
-  c.stroke();
-  ellipse(c, -13, 4, 3, 1.7, "#eab36c88", null);
-  ellipse(c, 13, 4, 3, 1.7, "#eab36c88", null);
+  drawFlowerBody(c, { lookX: ex, lookY: ey, player: p });
   c.restore();
-  c.restore();
-  if (p.name) {
-    c.font = '600 11px "Microsoft YaHei", sans-serif';
-    c.textAlign = "center";
-    c.fillStyle = "#2f503b";
-    c.fillText(p.name, 0, -radius - 23);
-    if (!self) {
-      c.fillStyle = "#49654540";
-      c.fillRect(-radius + 2, radius + 12, (radius - 2) * 2, 4);
-      c.fillStyle = "#d2e3a0";
-      c.fillRect(-radius + 2, radius + 12, (radius - 2) * 2 * clamp(p.hp / p.maxHp, 0, 1), 4);
+  const status = PLAYER_STATUS,
+    barX = -status.width / 2,
+    barY = radius + status.offsetY,
+    border = status.borderWidth,
+    health = healthTrails.sample("player:" + p.id, p.hp, p.maxHp, frameTime, prefs.motion);
+  drawStatusBar(c, { x: barX, y: barY, w: status.width, h: status.height }, { ...health, borderWidth: border });
+  if (!self) {
+    const highestRarity = Number.isInteger(p.highestRarity) ? p.highestRarity
+      : (p.petals || []).reduce((highest, petal) =>
+        Math.max(highest, Number.isInteger(petal?.rarity) ? petal.rarity : 0), 0);
+    const labelY = barY + status.height + status.labelGap,
+      level = `lv${p.level ?? 1}`;
+    c.textBaseline = "alphabetic";
+    c.font = gameFont(status.levelFontSize);
+    const nameWidth = Math.max(0, status.width - c.measureText(level).width - border * 2);
+    c.textAlign = "right";
+    c.fillStyle = rarityColor(highestRarity);
+    paintText(c, level, barX + status.width, labelY, status.levelFontSize);
+    if (p.name && nameWidth > 0) {
+      c.font = gameFont(status.nameFontSize);
+      c.textAlign = "left";
+      c.fillStyle = status.textColor;
+      paintText(c, p.name, barX, labelY, status.nameFontSize, nameWidth);
     }
   }
   c.restore();
@@ -1158,8 +1179,10 @@ function mob(c, m, t, death = null) {
       c.filter = "blur(" + MOB_DEATH.blur * p + "px)";
     }
   } else for (const circle of mobCircles(m))
-    ellipse(c, circle.x - m.x + 2, circle.y - m.y + circle.radius * 0.45,
-      circle.radius * 0.94, circle.radius * 0.5, "#294b3526", null);
+    ellipse(c, circle.x - m.x + MOB_ART.shadowOffsetX,
+      circle.y - m.y + circle.radius * MOB_ART.shadowOffsetYFactor,
+      circle.radius * MOB_ART.shadowRxFactor, circle.radius * MOB_ART.shadowRyFactor,
+      MOB_ART.shadowColor, null);
   c.save();
   if (m.segments?.length) {
     const flash = death ? death.flash * (1 - death.progress) : effects.flashStrength("mob", m.id, undefined, frameTime);
@@ -1171,7 +1194,7 @@ function mob(c, m, t, death = null) {
       c.scale(circle.radius / 24, circle.radius / 24);
       effects.drawFlashed(c, index === 0 ? "mob:centipede:head" : "mob:centipede:body",
         body => drawMobModel(body, { ...m, partIndex: index, partCount: m.segments.length }, t, def), flash,
-        { x: -50, y: -50, width: 100, height: 100 });
+        MOB_ART.flashBounds);
       c.restore();
     }
   } else {
@@ -1184,26 +1207,27 @@ function mob(c, m, t, death = null) {
     `mob:${m.type}`,
     (body) => drawMobModel(body, m, t, def),
     death ? death.flash * (1 - death.progress) : effects.flashStrength("mob", m.id, undefined, frameTime),
-    { x: -50, y: -50, width: 100, height: 100 },
+    MOB_ART.flashBounds,
   );
   }
   c.restore();
   if (death) { c.restore(); return; }
-  if (m.hp < m.maxHp || def.boss) {
-    c.fillStyle = "#34513a44";
-    c.fillRect(-r, r + 13, r * 2, 4);
-    c.fillStyle = RARITIES[m.rarity || 0]?.color || "#a5cc85";
-    c.fillRect(-r, r + 13, r * 2 * clamp(m.hp / m.maxHp, 0, 1), 4);
-  }
+  const status = MOB_STATUS,
+    barWidth = Math.max(status.width, r * 2 * status.radiusWidthScale), barX = -barWidth / 2, barY = r + status.offsetY,
+    health = healthTrails.sample("mob:" + m.id, m.hp, m.maxHp, frameTime, prefs.motion);
+  drawStatusBar(c, { x: barX, y: barY, w: barWidth, h: status.height }, { ...health, borderWidth: status.borderWidth });
   if (!showMobLabel(m)) { c.restore(); return; }
-  c.font = `${def.boss ? "600 12" : "10"}px "Microsoft YaHei",sans-serif`;
-  c.textAlign = "center";
-  c.fillStyle = "#294a38";
-  c.fillText(
-    `${def.zh}${m.rarity ? " · " + RARITIES[m.rarity]?.zh : ""}`,
-    0,
-    -r - 12,
-  );
+  const labelY = barY + status.height + status.labelGap,
+    level = RARITIES[m.rarity ?? 0]?.zh || RARITIES[0].zh;
+  c.textBaseline = "alphabetic";
+  c.font = gameFont(status.levelFontSize);
+  const nameWidth = Math.max(0, barWidth - c.measureText(level).width - status.borderWidth * 2);
+  c.textAlign = "right"; c.fillStyle = rarityColor(m.rarity);
+  paintText(c, level, barX + barWidth, labelY, status.levelFontSize);
+  if (nameWidth > 0) {
+    c.font = gameFont(status.nameFontSize); c.textAlign = "left"; c.fillStyle = status.textColor;
+    paintText(c, def.zh, barX, labelY, status.nameFontSize, nameWidth);
+  }
   c.restore();
 }
 const rand = (n) => {
@@ -1211,7 +1235,7 @@ const rand = (n) => {
   return v - Math.floor(v);
 };
 function terrain(t) {
-  ctx.fillStyle = "#a9c28c";
+  ctx.fillStyle = SCENE_ART.base;
   ctx.fillRect(0, 0, width, height);
   const left = camera.x - width / 2,
     top = camera.y - height / 2;
@@ -1221,9 +1245,9 @@ function terrain(t) {
   }
   ctx.save();
   ctx.translate(-left, -top);
-  ctx.strokeStyle = "#476e4820";
-  ctx.lineWidth = 1;
-  const grid = 80;
+  ctx.strokeStyle = SCENE_ART.gridColor;
+  ctx.lineWidth = SCENE_ART.gridWidth;
+  const grid = SCENE_ART.gridSize;
   ctx.beginPath();
   for (let x = Math.floor(left / grid) * grid; x < left + width; x += grid) {
     ctx.moveTo(x, top);
@@ -1234,15 +1258,15 @@ function terrain(t) {
     ctx.lineTo(left + width, y);
   }
   ctx.stroke();
-  for (let gx = Math.floor(left / 100) - 1; gx < (left + width) / 100 + 1; gx++)
+  for (let gx = Math.floor(left / SCENE_ART.detailCell) - 1; gx < (left + width) / SCENE_ART.detailCell + 1; gx++)
     for (
-      let gy = Math.floor(top / 100) - 1;
-      gy < (top + height) / 100 + 1;
+      let gy = Math.floor(top / SCENE_ART.detailCell) - 1;
+      gy < (top + height) / SCENE_ART.detailCell + 1;
       gy++
     ) {
-      const seed = gx * 19.37 + gy * 73.31,
-        x = gx * 100 + rand(seed) * 90,
-        y = gy * 100 + rand(seed + 1) * 90,
+      const seed = gx * SCENE_ART.detailSeedX + gy * SCENE_ART.detailSeedY,
+        x = gx * SCENE_ART.detailCell + rand(seed) * SCENE_ART.detailOffset,
+        y = gy * SCENE_ART.detailCell + rand(seed + 1) * SCENE_ART.detailOffset,
         biome =
           world.biomes.find((b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) ||
           world.biomes[0];
@@ -1250,10 +1274,10 @@ function terrain(t) {
       ctx.translate(x, y);
       const n = rand(seed + 2);
       if (drawExpandedBiomeDetail(ctx, biome, 0, 0, n)) { ctx.restore(); continue; }
-      if (n < 0.48) {
-        const sway = prefs.motion ? 0 : Math.sin(t + seed) * 2;
-        ctx.strokeStyle = biome.dark + "88";
-        ctx.lineWidth = 1.4;
+      if (n < SCENE_ART.grassThreshold) {
+        const sway = prefs.motion ? 0 : Math.sin(t + seed) * SCENE_ART.detailSway;
+        ctx.strokeStyle = biome.dark + SCENE_ART.grassAlpha;
+        ctx.lineWidth = SCENE_ART.grassWidth;
         for (let i = 0; i < 3; i++) {
           ctx.beginPath();
           ctx.moveTo(i * 4 - 4, 4);
@@ -1265,19 +1289,19 @@ function terrain(t) {
           );
           ctx.stroke();
         }
-      } else if (n < 0.64) {
+      } else if (n < SCENE_ART.rockThreshold) {
         ellipse(
           ctx,
           0,
           1,
           5 + rand(seed) * 5,
           3 + rand(seed + 3) * 3,
-          biome.dark + "55",
+          biome.dark + SCENE_ART.rockAlpha,
           null,
         );
-        ellipse(ctx, -1, -1, 3, 1, "#ffffff27", null);
-      } else if (n < 0.84) {
-        ctx.strokeStyle = biome.dark + "99";
+        ellipse(ctx, -1, -1, 3, 1, SCENE_ART.rockHighlight, null);
+      } else if (n < SCENE_ART.flowerThreshold) {
+        ctx.strokeStyle = biome.dark + SCENE_ART.flowerAlpha;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(0, 4);
@@ -1291,19 +1315,19 @@ function terrain(t) {
             Math.sin(a) * 3 - 4,
             2.3,
             2.3,
-            n < 0.74 ? "#f3ebbf" : "#e7c2bf",
+            n < SCENE_ART.flowerPaleThreshold ? SCENE_ART.flowerPale : SCENE_ART.flowerPink,
             null,
           );
         }
-        ellipse(ctx, 0, -4, 1.8, 1.8, "#e6ce78", null);
-      } else if (n > 0.96) {
-        ellipse(ctx, 0, 0, 13, 7, biome.dark + "33", null);
-        ellipse(ctx, -5, -3, 7, 6, biome.dark + "33", null);
+        ellipse(ctx, 0, -4, 1.8, 1.8, SCENE_ART.flowerCenter, null);
+      } else if (n > SCENE_ART.bushThreshold) {
+        ellipse(ctx, 0, 0, 13, 7, biome.dark + SCENE_ART.bushAlpha, null);
+        ellipse(ctx, -5, -3, 7, 6, biome.dark + SCENE_ART.bushAlpha, null);
       }
       ctx.restore();
     }
-  ctx.strokeStyle = "#58734b99";
-  ctx.lineWidth = 5;
+  ctx.strokeStyle = SCENE_ART.borderColor;
+  ctx.lineWidth = SCENE_ART.borderWidth;
   ctx.strokeRect(0, 0, world.width, world.height);
   ctx.restore();
 }
@@ -1378,42 +1402,43 @@ function demo(t) {
 function drawMini() {
   if (!joined || !snapshot) return;
   const c = mini,
-    w = 184,
-    h = 184;
+    art = MINIMAP_ART.dom,
+    w = art.size,
+    h = art.size;
   c.clearRect(0, 0, w, h);
   c.save();
   c.beginPath();
-  c.rect(1, 1, 182, 182);
+  c.rect(art.clipInset, art.clipInset, art.clipSize, art.clipSize);
   c.clip();
-  c.fillStyle = "#cbd5ac";
+  c.fillStyle = UI_PALETTE.mapBackground;
   c.fillRect(0, 0, w, h);
-  const scale = Math.min(160 / world.width, 160 / world.height),
-    ox = 92 - (world.width * scale) / 2,
-    oy = 92 - (world.height * scale) / 2;
+  const scale = Math.min(art.scaleArea / world.width, art.scaleArea / world.height),
+    ox = art.center - (world.width * scale) / 2,
+    oy = art.center - (world.height * scale) / 2;
   for (const b of world.biomes) {
     c.fillStyle = b.color;
     c.fillRect(ox + b.x * scale, oy + b.y * scale, b.w * scale, b.h * scale);
   }
-  c.strokeStyle = "#355b3c22";
-  c.lineWidth = 0.5;
-  for (let i = 0; i < 184; i += 23) {
+  c.strokeStyle = UI_PALETTE.mapBorder;
+  c.lineWidth = art.borderWidth;
+  for (let i = 0; i < art.size; i += art.gridStep) {
     line(
       c,
       [
         [i, 0],
-        [i, 184],
+        [i, art.size],
       ],
-      "#4c6e4520",
-      0.5,
+      UI_PALETTE.mapGrid,
+      art.gridWidth,
     );
     line(
       c,
       [
         [0, i],
-        [184, i],
+        [art.size, i],
       ],
-      "#4c6e4520",
-      0.5,
+      UI_PALETTE.mapGrid,
+      art.gridWidth,
     );
   }
   for (const m of snapshot.mobs)
@@ -1421,9 +1446,9 @@ function drawMini() {
       c,
       ox + m.x * scale,
       oy + m.y * scale,
-      MOBS[m.type]?.boss ? 3.5 : 1.6,
-      MOBS[m.type]?.boss ? 3.5 : 1.6,
-      MOBS[m.type]?.boss ? "#b86657" : "#7b6c4a66",
+      MOBS[m.type]?.boss ? art.bossRadius : art.mobRadius,
+      MOBS[m.type]?.boss ? art.bossRadius : art.mobRadius,
+      MOBS[m.type]?.boss ? UI_PALETTE.mapBoss : UI_PALETTE.mapMob,
       null,
     );
   for (const p of snapshot.players) {
@@ -1434,17 +1459,17 @@ function drawMini() {
       c,
       x,
       y,
-      p.id === myId ? 4.5 : 2.7,
-      p.id === myId ? 4.5 : 2.7,
-      p.id === myId ? "#fff9dc" : "#fcf5cf",
-      "#4b7254",
-      1,
+      p.id === myId ? art.selfRadius : art.playerRadius,
+      p.id === myId ? art.selfRadius : art.playerRadius,
+      p.id === myId ? UI_PALETTE.mapPlayer : UI_PALETTE.mapOther,
+      UI_PALETTE.mapStroke,
+      art.strokeWidth,
     );
     if (p.id === myId) {
       c.beginPath();
-      c.arc(x, y, 7.5, 0, TAU);
-      c.strokeStyle = "#fffbe890";
-      c.lineWidth = 1;
+      c.arc(x, y, art.selfRingRadius, 0, TAU);
+      c.strokeStyle = UI_PALETTE.mapSelfRing;
+      c.lineWidth = art.selfRingWidth;
       c.stroke();
     }
   }
@@ -1455,8 +1480,7 @@ function hud() {
   const p = renderedPlayer;
   $("healthFill").style.width = `${clamp((p.hp / p.maxHp) * 100, 0, 100)}%`;
   $("healthText").textContent = `${Math.ceil(p.hp)} / ${Math.round(p.maxHp)}`;
-  $("healthFill").style.background =
-    p.hp / p.maxHp < 0.3 ? "#da8b71" : "#82ab6b";
+  $("healthFill").style.background = STATUS_BAR_STYLE.healthColor;
   $("onlineText").textContent = `● ${snapshot?.online ?? 1} 在线`;
   $("latency").textContent = `${latency || "—"} ms`;
   $("coords").textContent = `${Math.round(p.x)}, ${Math.round(p.y)}`;
@@ -1464,11 +1488,11 @@ function hud() {
   $("biomeLabel").textContent = b?.name || "花园";
 }
 function frame(now) {
-  const dt = Math.min(0.05, (now - (frameTime || now)) / 1000);
+  const dt = Math.min(CLIENT_TIMING.maxFrameDt, (now - (frameTime || now)) / 1000);
   frameTime = now;
   sceneTime += dt;
   frameCount++;
-  fps = lerp(fps, 1 / (dt || 1 / 60), 0.04);
+  fps = lerp(fps, 1 / (dt || 1 / CLIENT_TIMING.fallbackFps), CLIENT_TIMING.fpsSmoothing);
   const t = prefs.motion ? 0 : sceneTime;
   let players = [],
     mobs = [],
@@ -1500,13 +1524,13 @@ function frame(now) {
     }
     renderedPlayer = players.find((p) => p.id === myId) || renderedPlayer;
     if (renderedPlayer) {
-      const k = 1 - Math.exp(-dt * 6);
+      const k = 1 - Math.exp(-dt * CLIENT_TIMING.cameraFollowRate);
       camera.x = lerp(camera.x, renderedPlayer.x, k);
       camera.y = lerp(camera.y, renderedPlayer.y, k);
     }
   } else {
-    camera.x = 720 + Math.sin(t * 0.065) * 30;
-    camera.y = 2100 + Math.cos(t * 0.075) * 24;
+    camera.x = CLIENT_TIMING.demoCamera.x + Math.sin(t * CLIENT_TIMING.demoCamera.speedX) * CLIENT_TIMING.demoCamera.swayX;
+    camera.y = CLIENT_TIMING.demoCamera.y + Math.cos(t * CLIENT_TIMING.demoCamera.speedY) * CLIENT_TIMING.demoCamera.swayY;
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   terrain(t);
@@ -1518,8 +1542,9 @@ function frame(now) {
       const pose = effects.dropPose(d, effects.worldNow(now), prefs);
       ctx.save();
       ctx.translate(pose.x, pose.y);
-      const color = RARITIES[d.rarity]?.color || "#e3d98c";
-      ellipse(ctx, 0, 4, 16, 10, color + "33", null);
+      const color = rarityColor(d.rarity);
+      ellipse(ctx, 0, PARTICLES.pickupGlowY, PARTICLES.pickupRarityGlow,
+        PARTICLES.pickupRarityGlowRy, color + PARTICLES.pickupGlowAlpha, null);
       ctx.rotate(pose.angle);
       ctx.scale(pose.scale, pose.scale);
       effects.drawCard(ctx, `${d.type}:${d.rarity ?? 0}`, color,
@@ -1533,7 +1558,7 @@ function frame(now) {
       ctx.translate(flight.x, flight.y);
       ctx.rotate(flight.angle);
       ctx.scale(flight.scale, flight.scale);
-      effects.drawCard(ctx, `${flight.type}:${flight.rarity ?? 0}`, RARITIES[flight.rarity]?.color || RARITIES[0].color,
+      effects.drawCard(ctx, `${flight.type}:${flight.rarity ?? 0}`, rarityColor(flight.rarity),
         body => drawPetal(body, flight.type, flight.rarity, 0));
       ctx.restore();
     }
@@ -1545,7 +1570,7 @@ function frame(now) {
     for (const { kind, e, death } of entities) {
       const bodyReach = e.segments?.reduce((reach, circle) => Math.max(reach,
         Math.hypot(circle.x - e.x, circle.y - e.y) + circle.radius * 2), 0) || 0;
-      const margin = Math.max(kind === "mob-death" ? Math.max(180, e.radius * 2.5) : 180,
+      const margin = Math.max(kind === "mob-death" ? Math.max(CLIENT_TIMING.cullMargin, e.radius * CLIENT_TIMING.cullRadiusFactor) : CLIENT_TIMING.cullMargin,
         bodyReach * (kind === "mob-death" ? MOB_DEATH.scale : 1));
       if (
         Math.abs(e.x - camera.x) > width / 2 + margin ||
@@ -1566,9 +1591,9 @@ function frame(now) {
     }
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.vx *= 1 - dt * 2;
-    p.vy *= 1 - dt * 2;
-    ctx.globalAlpha = Math.min(1, p.life * 2);
+    p.vx *= 1 - dt * PARTICLES.drag;
+    p.vy *= 1 - dt * PARTICLES.drag;
+    ctx.globalAlpha = Math.min(1, p.life * PARTICLES.fade);
     ellipse(ctx, p.x, p.y, p.r * p.life, p.r * p.life, p.color, null);
   }
   ctx.globalAlpha = 1;
@@ -1587,22 +1612,19 @@ function frame(now) {
     const scale = 1 + (DAMAGE_TEXT.fadeScale - 1) * fade;
     const fontSize = clamp(DAMAGE_TEXT.fontMin + DAMAGE_TEXT.fontGain * Math.log2(1 + f.value), DAMAGE_TEXT.fontMin, DAMAGE_TEXT.fontMax);
     ctx.globalAlpha = 1 - fade;
-    ctx.font = '700 ' + (fontSize * scale) + 'px "Segoe UI",sans-serif';
+    ctx.font = gameFont(fontSize * scale);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.strokeStyle = "#000000";
-    ctx.lineWidth = 2.5 * scale;
-    ctx.strokeText(f.text, x, y);
     ctx.fillStyle = f.color;
-    ctx.fillText(f.text, x, y);
+    paintText(ctx, f.text, x, y, fontSize * scale);
   }
   ctx.globalAlpha = 1;
   ctx.restore();
-  if (now - lastHud > 120) {
+  if (now - lastHud > CLIENT_TIMING.hudRefreshMs) {
     hud();
     lastHud = now;
   }
-  if (now - lastMini > 200) {
+  if (now - lastMini > CLIENT_TIMING.minimapRefreshMs) {
     drawMini();
     lastMini = now;
   }
@@ -1624,6 +1646,20 @@ ui = new CanvasUI({
     snapshot,
     id: myId,
     player: renderedPlayer || snapshot?.players.find((p) => p.id === myId),
+    // Same eye/mouth offset the world flower uses for self; HUD avatar copies it.
+    hudLook: (() => {
+      const p = renderedPlayer || snapshot?.players.find((candidate) => candidate.id === myId);
+      if (!p) return null;
+      let ex = 0, ey = 0;
+      if (pointer.active) {
+        const dx = pointer.x - (p.x - camera.x + width / 2),
+          dy = pointer.y - (p.y - camera.y + height / 2),
+          distance = Math.max(FLOWER_RADIUS, Math.hypot(dx, dy));
+        ex = (dx / distance) * 2;
+        ey = (dy / distance) * 2;
+      }
+      return { x: ex, y: ey };
+    })(),
     dead:
       !!snapshot?.players.find((p) => p.id === myId) &&
       !snapshot.players.find((p) => p.id === myId).alive,
@@ -1640,6 +1676,7 @@ ui = new CanvasUI({
   actions: {
     click: (id) => $(id)?.click(),
     craft: requestCraft,
+    unlockTalent,
     togglePanel,
     toggleInventoryLayout,
     stageCraft: stageCraftMaterial,

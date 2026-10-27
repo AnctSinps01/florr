@@ -11,6 +11,7 @@ import {
   xpForLevel,
   slotsForLevel,
 } from "../shared/catalog.js";
+import { normalizeTalents, talentState, talentUnlockError } from "../shared/talents.js";
 
 import { advancePetal, projectPetalOutside } from "../shared/petal-physics.js";
 import { TICK_SECONDS, DROP_FLIGHT_SECONDS } from "../shared/simulation.js";
@@ -91,6 +92,7 @@ export class GameWorld {
     this.onProfile(player);
   }
   addPlayer(id, profile) {
+    profile.talents = normalizeTalents(profile.talents, profile.level);
     profile.loadout = Array.from(
       { length: slotsForLevel(profile.level) },
       (_, i) => profile.loadout?.[i] || null,
@@ -162,15 +164,23 @@ export class GameWorld {
     this.refreshStats(p);
   }
   refreshStats(p) {
+    const baseHp = 100 + (p.profile.level - 1) * 12;
     p.maxHp =
-      100 +
-      (p.profile.level - 1) * 12 +
+      baseHp * (1 + talentState(p.profile).healthBonus) +
       p.petals.reduce(
         (sum, item) =>
           sum + (item ? petalStats(item.type, item.rarity).bonusHp : 0),
         0,
       );
     p.hp = Math.min(p.hp, p.maxHp);
+  }
+  unlockTalent(p, msg) {
+    if (!p.alive) return "复活后可以解锁天赋";
+    const error = talentUnlockError(p.profile, msg?.node);
+    if (error) return error;
+    p.profile.talents = [...talentState(p.profile).unlocked, msg.node];
+    this.refreshStats(p);
+    this.profile(p);
   }
   input(p, msg) {
     if (!Number.isFinite(msg.x) || !Number.isFinite(msg.y)) return false;
@@ -324,39 +334,6 @@ export class GameWorld {
     this.emit({ type: "craft", success: successes > 0, petal, rarity: rarity + 1,
       all, attempts, successes, failures: attempts - successes, consumed }, p.id);
   }
-  claimQuest(p) {
-    const q = p.profile.quest;
-    if (q.kills < q.target) return "任务尚未完成";
-    const rarity = Math.min(4, Math.floor(q.completed / 3));
-    const reward = q.reward;
-    const types = [
-      "basic",
-      "light",
-      "rose",
-      "rock",
-      "leaf",
-      "stinger",
-      "cactus",
-      "iris",
-    ];
-    for (let i = 0; i < reward; i++) {
-      const type = types[Math.floor(this.random() * types.length)];
-      const key = keyOf(type, rarity);
-      p.profile.inventory[key] = (p.profile.inventory[key] || 0) + 1;
-    }
-    q.completed++;
-    q.kills = 0;
-    q.target = 5 + Math.min(25, q.completed * 3);
-    q.reward = 3 + Math.min(7, q.completed);
-    this.profile(p);
-    this.emit(
-      {
-        type: "notice",
-        text: `任务完成，获得 ${reward} 个${RARITIES[rarity].zh}花瓣！`,
-      },
-      p.id,
-    );
-  }
   respawn(p) {
     if (p.alive) return;
     p.x = WORLD.spawn.x;
@@ -456,10 +433,6 @@ export class GameWorld {
     if (killer && !contributors.includes(killer)) contributors.push(killer);
     for (const p of contributors) {
       p.profile.kills++;
-      p.profile.quest.kills = Math.min(
-        p.profile.quest.target,
-        p.profile.quest.kills + 1,
-      );
       this.addXp(p, Math.round(MOBS[m.type].xp * RARITIES[m.rarity].scale));
     }
     const count = !MOBS[m.type].drops.length ? 0 : MOBS[m.type].boss ? 8 : 1 + (this.random() < 0.3 ? 1 : 0);
@@ -820,6 +793,8 @@ export class GameWorld {
           hp: round(p.hp),
           maxHp: round(p.maxHp),
           level: p.profile.level,
+          highestRarity: Math.max(0, ...[...p.profile.loadout, ...p.profile.reserve]
+            .filter(Boolean).map((item) => item.rarity)),
           angle: Math.round(p.angle * 10000) / 10000,
           stance: p.stance,
           alive: p.alive,

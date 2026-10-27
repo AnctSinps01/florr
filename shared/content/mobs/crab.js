@@ -1,14 +1,45 @@
-import {
-  TAU,
-  INK,
-  BORDER,
-  shape,
-  oval,
-  line,
-  polygon,
-  eyes,
-  antennae,
-} from "../drawing.js";
+import { oval } from "../drawing.js";
+import { limb } from "./_minimal.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 2.2,
+  fallback: "#da8668",
+  bodyRx: 15,
+  bodyRy: 23,
+  legs: Object.freeze({
+    color: "#55604a",
+    width: 2.4,
+    count: 4,
+    rootX: 3,
+    rootSpacing: 3,
+    rootY: 10,
+    rootYSpacing: 3.5,
+    kneeX: 8,
+    kneeY: 18,
+    kneeYSpacing: 2.5,
+    footX: 17,
+    footY: 27,
+    footYSpacing: 2,
+    stride: 4,
+    kneeSwing: 0.5,
+    wave: Math.PI,
+    speed: 10,
+  }),
+  clawX: -21,
+  clawY: 16,
+  clawRx: 5.5,
+  clawRy: 5,
+  clawEdge: 1.8,
+  clawArmWidth: 4,
+  clawFingerWidth: 2.6,
+  gaitBase: 0.2,
+  gaitSpeed: 32,
+  gaitSpan: 0.8,
+  phaseX: 0.023,
+  phaseY: 0.017,
+});
 
 export const order = 12;
 export const definition = {
@@ -30,109 +61,84 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      type = "crab",
-      col = def?.color;
-    time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+      t = Number.isFinite(time) ? time : 0,
+      phase = (entity.x || 0) * ART.phaseX + (entity.y || 0) * ART.phaseY,
+      col = def?.color || ART.fallback,
+      speed = Math.hypot(entity.vx || 0, entity.vy || 0),
+      gait =
+        t === 0
+          ? 0
+          : ART.gaitBase + Math.min(1, speed / ART.gaitSpeed) * ART.gaitSpan;
 
-    // Four paired legs attach along the broad Y sides and sweep backward toward +X.
-    const velocity = Math.hypot(m.vx || 0, m.vy || 0);
-    const gaitStrength =
-      time === 0 ? 0 : 0.18 + Math.min(1, velocity / 32) * 0.82;
-    for (const s of [-1, 1]) {
-      for (let i = 0; i < 4; i++) {
-        const rootX = 5 - i * 3,
-          rootY = s * (9 + i * 4);
-        const gaitPhase =
-          time * 10 + phase + i * Math.PI + (s < 0 ? Math.PI : 0);
-        const stride = Math.sin(gaitPhase) * 5 * gaitStrength;
-        const lift = Math.max(0, Math.cos(gaitPhase)) * 4 * gaitStrength;
-        const kneeX = rootX + 9 + stride * 0.6;
-        const kneeY = s * (19 + i * 2 - lift * 0.35);
-        const footX = rootX + 18 + stride;
-        const footY = s * (29 + i * 1.5 - lift);
-        line(
+    // Four paired legs stay on the broad Y sides and sweep backward toward +X.
+    for (const side of [-1, 1])
+      for (let i = 0; i < ART.legs.count; i++) {
+        const rootX = ART.legs.rootX - i * ART.legs.rootSpacing,
+          rootY = side * (ART.legs.rootY + i * ART.legs.rootYSpacing),
+          step =
+            t * ART.legs.speed +
+            phase +
+            i * ART.legs.wave +
+            (side < 0 ? Math.PI : 0),
+          stride = Math.sin(step) * ART.legs.stride * gait;
+        limb(
           c,
           [
             [rootX, rootY],
-            [kneeX, kneeY],
-            [footX, footY],
+            [
+              rootX + ART.legs.kneeX + stride * ART.legs.kneeSwing,
+              side * (ART.legs.kneeY + i * ART.legs.kneeYSpacing),
+            ],
+            [
+              rootX + ART.legs.footX + stride,
+              side * (ART.legs.footY + i * ART.legs.footYSpacing),
+            ],
           ],
-          "#8d644e",
-          3,
-        );
-        line(
-          c,
-          [
-            [rootX, rootY],
-            [kneeX, kneeY],
-            [footX, footY],
-          ],
-          col || "#cc8a6c",
-          1.8,
+          ART.legs.color,
+          ART.legs.width,
         );
       }
-      // Front claws remain on the -X face and mirror across the body.
-      line(
+
+    oval(c, 0, 0, ART.bodyRx, ART.bodyRy, col, ART.ink, ART.edge);
+
+    for (const side of [-1, 1]) {
+      limb(
         c,
         [
-          [-10, s * 10],
-          [-20, s * 16],
-          [-29, s * 15],
+          [-8, side * 11],
+          [-17, side * 15],
         ],
-        INK,
-        7,
+        ART.ink,
+        ART.clawArmWidth,
       );
-      line(
+      oval(
+        c,
+        ART.clawX,
+        side * ART.clawY,
+        ART.clawRx,
+        ART.clawRy,
+        col,
+        ART.ink,
+        ART.clawEdge,
+      );
+      limb(
         c,
         [
-          [-10, s * 10],
-          [-20, s * 16],
-          [-29, s * 15],
+          [-25, side * 14],
+          [-31, side * 12],
         ],
-        col || "#cc8a6c",
-        4.7,
+        ART.ink,
+        ART.clawFingerWidth,
       );
-      shape(
-        c,
-        (p) => {
-          p.moveTo(-27, s * 17);
-          p.bezierCurveTo(-37, s * 25, -44, s * 18, -40, s * 10);
-          p.lineTo(-34, s * 15);
-          p.lineTo(-31, s * 9);
-          p.quadraticCurveTo(-25, s * 11, -27, s * 17);
-          p.closePath();
-        },
-        col || "#d99373",
-        INK,
-        1.8,
-      );
-    }
-    oval(c, 0, 0, 17, 24, col || "#d99373", INK, 2.3);
-    shape(
-      c,
-      (p) => {
-        p.moveTo(-11, -13);
-        p.quadraticCurveTo(-4, -19, 3, -16);
-      },
-      null,
-      "#edb396",
-      2,
-    );
-    for (const s of [-1, 1]) {
-      line(
+      limb(
         c,
         [
-          [-9, s * 7],
-          [-14, s * 9],
+          [-25, side * 18],
+          [-31, side * 20],
         ],
-        INK,
-        2.2,
+        ART.ink,
+        ART.clawFingerWidth,
       );
-      oval(c, -15, s * 9, 3.1, 3.1, "#eee3bb", INK, 1.2);
-      oval(c, -15.8, s * 9, 1.3, 1.6, INK, null);
     }
   } finally {
     ctx.restore();

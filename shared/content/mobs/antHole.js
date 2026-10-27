@@ -1,14 +1,22 @@
-import {
-  TAU,
-  INK,
-  BORDER,
-  shape,
-  oval,
-  line,
-  polygon,
-  eyes,
-  antennae,
-} from "../drawing.js";
+import { oval } from "../drawing.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 2.2,
+  mound: "#b69a64",
+  moundRx: 23,
+  moundRy: 19,
+  moundY: 2,
+  hole: "#3f3a2b",
+  holeEdge: "#7c6747",
+  holeWidth: 1.4,
+  holes: Object.freeze([
+    [-9, -4, 7, 5],
+    [8, 7, 6, 4.5],
+    [-3, 13, 4.5, 3.2],
+  ]),
+});
 
 export const order = 18;
 export const definition = {
@@ -30,64 +38,11 @@ export const spawns = {};
 export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
-    const c = ctx,
-      m = entity,
-      type = "antHole",
-      col = def?.color;
-    time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const c = ctx;
 
-    oval(c, 0, 1, 28, 24, col || "#b69a64", "#796c47", 2);
-    shape(
-      c,
-      (p) => {
-        p.moveTo(-21, 9);
-        p.quadraticCurveTo(-13, -24, 12, -15);
-      },
-      null,
-      "#d3bb83",
-      2.5,
-    );
-    for (const [x, y, rx, ry] of [
-      [-9, -5, 9, 6],
-      [11, 7, 7, 5],
-      [-10, 14, 4, 3],
-      [10, -13, 4, 3],
-    ]) {
-      oval(c, x, y, rx + 2, ry + 2, "#c4aa72", "#8f7a50", 1);
-      oval(c, x, y, rx, ry, "#554e35", "#7c6947", 1.3);
-      oval(c, x + 1, y + 1, rx * 0.7, ry * 0.65, "#3e422f", null);
-    }
-    for (const [x, y] of [
-      [-21, 1],
-      [-4, -18],
-      [21, -4],
-      [0, 18],
-      [19, 15],
-      [-21, 13],
-    ])
-      oval(c, x, y, 1.8, 1.3, "#86794e", null);
-    line(
-      c,
-      [
-        [-24, 18],
-        [-29, 22],
-        [-34, 21],
-      ],
-      "#a28a58",
-      2,
-    );
-    line(
-      c,
-      [
-        [22, -16],
-        [29, -20],
-        [33, -17],
-      ],
-      "#a28a58",
-      2,
-    );
+    oval(c, 0, ART.moundY, ART.moundRx, ART.moundRy, ART.mound, ART.ink, ART.edge);
+    for (const [x, y, rx, ry] of ART.holes)
+      oval(c, x, y, rx, ry, ART.hole, ART.holeEdge, ART.holeWidth);
   } finally {
     ctx.restore();
   }

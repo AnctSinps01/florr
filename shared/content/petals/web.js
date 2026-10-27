@@ -10,6 +10,21 @@ import {
   antennae,
 } from "../drawing.js";
 
+const ART = Object.freeze({
+  spokeCount: 6,
+  webRadius: 11,
+  spokeColor: "#64745a",
+  spokeStroke: 1.5,
+  ringRadii: [4, 8],
+  ringBulge: 0.68,
+  ringColor: "#e3e5ce",
+  ringStroke: 1.3,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  bobSpeed: 8,
+  bobAmplitude: 2.4,
+});
+
 export const order = 19;
 export const definition = {
   name: "Web",
@@ -32,40 +47,40 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       type = "web",
       col = def?.color;
     time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
+      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
-    for (let i = 0; i < 6; i++) {
-      const a = (i * TAU) / 6;
+    for (let i = 0; i < ART.spokeCount; i++) {
+      const a = (i * TAU) / ART.spokeCount;
       line(
         c,
         [
           [0, 0],
-          [Math.cos(a) * 11, Math.sin(a) * 11],
+          [Math.cos(a) * ART.webRadius, Math.sin(a) * ART.webRadius],
         ],
-        BORDER,
-        1.5,
+        ART.spokeColor,
+        ART.spokeStroke,
       );
     }
-    for (const r of [4, 8])
+    for (const r of ART.ringRadii)
       shape(
         c,
         (p) => {
           p.moveTo(r, 0);
-          for (let i = 0; i < 6; i++) {
-            const a = (i * TAU) / 6,
-              b = ((i + 1) * TAU) / 6;
+          for (let i = 0; i < ART.spokeCount; i++) {
+            const a = (i * TAU) / ART.spokeCount,
+              b = ((i + 1) * TAU) / ART.spokeCount;
             p.quadraticCurveTo(
-              Math.cos((a + b) / 2) * r * 0.68,
-              Math.sin((a + b) / 2) * r * 0.68,
+              Math.cos((a + b) / 2) * r * ART.ringBulge,
+              Math.sin((a + b) / 2) * r * ART.ringBulge,
               Math.cos(b) * r,
               Math.sin(b) * r,
             );
           }
         },
         null,
-        col || "#e3e5ce",
-        1.3,
+        col || ART.ringColor,
+        ART.ringStroke,
       );
   } finally {
     ctx.restore();

@@ -93,7 +93,9 @@
           class="glass rail-btn"
         >
           ▦ <span>花瓣背包</span><kbd>Z</kbd></button
-        ><button id="mouseBtn" class="glass rail-btn">
+        ><button id="talentsBtn" class="glass rail-btn" aria-label="天赋">
+          ✧ <span>天赋</span><kbd>X</kbd>
+        </button><button id="mouseBtn" class="glass rail-btn">
           ⌖ <span id="mouseLabel">鼠标跟随 · 关</span><kbd>M</kbd>
         </button>
       </div>
@@ -135,17 +137,12 @@
           <div id="craftResult" role="status"></div>
         </div>
       </aside>
+      <aside id="talentWindow" class="panel glass hidden" aria-label="天赋">
+        <button id="closeTalents" class="icon-close" aria-label="关闭天赋">×</button>
+        <h2>天赋</h2>
+        <p id="talentInfo">每级获得 2 点天赋点</p>
+      </aside>
       <aside class="right-rail">
-        <section class="quest-card glass">
-          <div class="eyebrow">A SMALL CHALLENGE</div>
-          <h3>花园巡游</h3>
-          <p>击败花园里的小生物</p>
-          <div class="quest-progress"><i id="questFill"></i></div>
-          <div class="quest-bottom">
-            <span id="questText">0 / 10</span
-            ><button id="claimQuestBtn" disabled>领取奖励</button>
-          </div>
-        </section>
         <section class="drops-card glass">
           <h3>最近拾取 <span>✧</span></h3>
           <div id="recentDrops" class="drop-list">

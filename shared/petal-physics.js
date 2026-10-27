@@ -1,18 +1,8 @@
 // Shared geometry keeps interpolated rendering outside the same solid circles
 // that the authoritative simulation uses. Damping belongs to the spring only;
 // contacts remove inward normal velocity and preserve tangent velocity.
-export const PETAL_MOTION = Object.freeze({
-  stiffness: 300,
-  damping: 8,
-  maxSpeed: 1200,
-  skin: 0.015,
-  iterations: 10,
-});
-
-export const PETAL_ATTRACTION = Object.freeze({
-  radiusMultiplier: 4.5,
-  weight: 56,
-});
+import { PETAL_ATTRACTION, PETAL_MOTION } from "./config/petals.js";
+export { PETAL_ATTRACTION, PETAL_MOTION } from "./config/petals.js";
 
 function attractionGap(radius, settings) {
   const explicit = Number(settings?.range);

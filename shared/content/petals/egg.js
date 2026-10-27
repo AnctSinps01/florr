@@ -1,5 +1,16 @@
 import { TAU, ellipse, legacyLine as line } from "../drawing.js";
 
+const ART = Object.freeze({
+  borderColor: "#64745a",
+  strokeWidth: 1.6,
+  bodyRx: 8,
+  bodyRy: 11,
+  bodyStroke: 1.4,
+  highlight: "#faf2dc",
+  highlightRx: 2,
+  highlightRy: 3,
+});
+
 export const order = 7;
 export const definition = {
   name: "Egg",
@@ -20,11 +31,11 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       p = def,
       type = "egg",
       col = p.color,
-      border = "#64745a";
-    c.lineWidth = 1.6;
+      border = ART.borderColor;
+    c.lineWidth = ART.strokeWidth;
 
-    ellipse(c, 0, 0, 8, 11, col, border, 1.4);
-    ellipse(c, -2, -3, 2, 3, "#faf2dc", null);
+    ellipse(c, 0, 0, ART.bodyRx, ART.bodyRy, col, border, ART.bodyStroke);
+    ellipse(c, -2, -3, ART.highlightRx, ART.highlightRy, ART.highlight, null);
   } finally {
     ctx.restore();
   }

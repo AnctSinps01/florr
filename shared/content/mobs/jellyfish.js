@@ -1,14 +1,21 @@
-import {
-  TAU,
-  INK,
-  BORDER,
-  shape,
-  oval,
-  line,
-  polygon,
-  eyes,
-  antennae,
-} from "../drawing.js";
+import { shape } from "../drawing.js";
+import { limb } from "./_minimal.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  bell: "#cbbcead6",
+  accent: "#8a76b0",
+  bellEdge: 2,
+  tentacleWidth: 1.8,
+  tentacleCount: 4,
+  tentacleTop: -14,
+  tentacleGap: 9.3,
+  swayAmp: 3,
+  swaySpeed: 2.5,
+  tentacleSway: Object.freeze({ shoulder: 0.4, middle: 1, tip: 0.5 }),
+  phaseX: 0.023,
+  phaseY: 0.017,
+});
 
 export const order = 14;
 export const definition = {
@@ -30,61 +37,40 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      type = "jellyfish",
-      col = def?.color;
-    time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+      t = Number.isFinite(time) ? time : 0,
+      phase = (entity.x || 0) * ART.phaseX + (entity.y || 0) * ART.phaseY;
 
-    for (let i = 0; i < 7; i++) {
-      const y = -18 + i * 6,
-        sway = Math.sin(time * 3 + phase + i) * 3;
-      shape(
+    for (let i = 0; i < ART.tentacleCount; i++) {
+      const y = ART.tentacleTop + i * ART.tentacleGap,
+        sway = Math.sin(t * ART.swaySpeed + phase + i) * ART.swayAmp;
+      limb(
         c,
-        (p) => {
-          p.moveTo(3, y);
-          p.bezierCurveTo(
-            16,
-            y - 5 + sway,
-            22,
-            y + 6 + sway,
-            40 - (i % 3) * 4,
-            y + sway,
-          );
-        },
-        null,
-        i % 2 ? "#bfb5ce" : "#8ea9b4",
-        i % 2 ? 2.6 : 1.7,
+        [
+          [2, y],
+          [10, y + sway * ART.tentacleSway.shoulder],
+          [19, y + sway * ART.tentacleSway.middle],
+          [26, y + sway * ART.tentacleSway.tip],
+        ],
+        ART.accent,
+        ART.tentacleWidth,
       );
     }
+
     shape(
       c,
       (p) => {
-        p.moveTo(5, -23);
-        p.bezierCurveTo(-30, -25, -30, 25, 5, 23);
-        for (let i = 0; i < 5; i++) {
-          const y = 23 - i * 9.2;
-          p.quadraticCurveTo(11, y - 4.6, 5, y - 9.2);
-        }
+        p.moveTo(2, -20);
+        p.bezierCurveTo(-25, -20, -25, 20, 2, 20);
+        p.quadraticCurveTo(8, 14, 3, 10);
+        p.quadraticCurveTo(9, 5, 4, 0);
+        p.quadraticCurveTo(9, -5, 3, -10);
+        p.quadraticCurveTo(8, -15, 2, -20);
         p.closePath();
       },
-      col || "#b7d5dc",
-      "#65898d",
-      1.8,
+      ART.bell,
+      ART.accent,
+      ART.bellEdge,
     );
-    shape(
-      c,
-      (p) => {
-        p.moveTo(-8, -15);
-        p.bezierCurveTo(-22, -10, -22, 9, -9, 15);
-      },
-      null,
-      "#e4f1e7a0",
-      2.4,
-    );
-    oval(c, -5, -7, 3.5, 2.5, "#d4bfdb", null);
-    oval(c, -5, 7, 3.5, 2.5, "#d4bfdb", null);
   } finally {
     ctx.restore();
   }

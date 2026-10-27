@@ -1,4 +1,59 @@
-import { TAU, ellipse, legacyLine as line } from "../drawing.js";
+import { oval, polygon } from "../drawing.js";
+import { simpleAntennae, walkingLegs } from "./_minimal.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 2.2,
+  fallback: "#b87c54",
+  wing: "#f7efd9b0",
+  wingEdge: "#c9b58b",
+  wingWidth: 1.2,
+  wingX: 6,
+  wingY: 15,
+  wingRx: 20,
+  wingRy: 9,
+  wingAngle: -0.35,
+  legRoots: Object.freeze([-4, 4, 12]),
+  legs: Object.freeze({
+    color: "#55604a",
+    width: 2.4,
+    rootY: 8,
+    kneeY: 18,
+    footY: 25,
+    stride: 2.8,
+    kneeOffset: -4,
+    footOffset: 2,
+    kneeWave: 0.3,
+    wave: 1.9,
+    speed: 9,
+  }),
+  rearX: 16,
+  rearRx: 20,
+  rearRy: 14,
+  thoraxRx: 9,
+  thoraxRy: 8,
+  headX: -17,
+  headRadius: 11,
+  crownFill: "#f0ce6b",
+  crownEdge: "#a87a35",
+  crownWidth: 1.2,
+  antenna: Object.freeze({
+    color: "#55604a",
+    width: 1.6,
+    bend: 0.55,
+    rise1: 4,
+    rise2: 7,
+  }),
+  antennaX: -22,
+  antennaSpread: 6,
+  antennaLength: 12,
+  swayAmp: 1.5,
+  swaySpeed: 8,
+  antennaSwayScale: 0.25,
+  phaseX: 0.023,
+  phaseY: 0.017,
+});
 
 export const order = 8;
 export const definition = {
@@ -21,57 +76,53 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      t = time,
-      dark = "#3e4938",
-      walk = Math.sin(t * 9 + (m.x || 0)) * 3;
+      t = Number.isFinite(time) ? time : 0,
+      phase = (entity.x || 0) * ART.phaseX + (entity.y || 0) * ART.phaseY,
+      sway = Math.sin(t * ART.swaySpeed + phase) * ART.swayAmp,
+      col = def?.color || ART.fallback;
 
-    const queen = m.type === "queen";
-    for (let side of [-1, 1])
-      for (let i = 0; i < 3; i++) {
-        const x = -12 + i * 12;
-        line(
-          c,
-          [
-            [x, side * 6],
-            [x + walk - 4, side * 17],
-            [x + walk + 5, side * 24],
-          ],
-          dark,
-          2,
-        );
-      }
-
-    ellipse(c, 3, -13, 19, 9, "#f9efd58a", "#c9b58b", 1);
-    ellipse(c, 3, 13, 19, 9, "#f9efd58a", "#c9b58b", 1);
-
-    ellipse(c, 15, 0, 22, 15, def.color, dark, 2);
-    ellipse(c, -5, 0, 9, 8, def.color, dark, 2);
-    ellipse(c, -19, 0, 11, 11, def.color, dark, 2);
-    for (const side of [-1, 1]) {
-      line(
+    for (const side of [-1, 1])
+      oval(
         c,
-        [
-          [-23, side * 6],
-          [-31, side * 12],
-          [-34, side * 8],
-        ],
-        dark,
-        1.7,
+        ART.wingX,
+        side * ART.wingY,
+        ART.wingRx,
+        ART.wingRy,
+        ART.wing,
+        ART.wingEdge,
+        ART.wingWidth,
+        side * ART.wingAngle,
       );
-      ellipse(c, -24, side * 4, 1.7, 1.7, "#fff0cc", null);
-    }
 
-    c.fillStyle = "#f0ce6b";
-    c.beginPath();
-    c.moveTo(-26, -9);
-    c.lineTo(-29, -19);
-    c.lineTo(-22, -16);
-    c.lineTo(-19, -23);
-    c.lineTo(-15, -16);
-    c.lineTo(-9, -20);
-    c.lineTo(-12, -9);
-    c.fill();
+    walkingLegs(c, t, phase, ART.legRoots, ART.legs);
+
+    oval(c, ART.rearX, 0, ART.rearRx, ART.rearRy, col, ART.ink, ART.edge);
+    oval(c, 0, 0, ART.thoraxRx, ART.thoraxRy, col, ART.ink, ART.edge);
+    oval(c, ART.headX, 0, ART.headRadius, ART.headRadius, col, ART.ink, ART.edge);
+
+    polygon(
+      c,
+      [
+        [-24, -8],
+        [-30, -13],
+        [-27, -4],
+        [-32, 0],
+        [-27, 4],
+        [-30, 13],
+        [-24, 8],
+      ],
+      ART.crownFill,
+      ART.crownEdge,
+      ART.crownWidth,
+    );
+    simpleAntennae(
+      c,
+      ART.antennaX,
+      ART.antennaSpread,
+      ART.antennaLength,
+      sway * ART.antennaSwayScale,
+      ART.antenna,
+    );
   } finally {
     ctx.restore();
   }

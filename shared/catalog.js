@@ -1,12 +1,7 @@
-export const RARITIES = [
-  { name: "Common", zh: "普通", color: "#83bd66", scale: 1 },
-  { name: "Unusual", zh: "罕见", color: "#ffe66d", scale: 1.65 },
-  { name: "Rare", zh: "稀有", color: "#659cf0", scale: 2.7 },
-  { name: "Epic", zh: "史诗", color: "#b978e8", scale: 4.4 },
-  { name: "Legendary", zh: "传说", color: "#ed6262", scale: 7.1 },
-  { name: "Mythic", zh: "神话", color: "#64ddd2", scale: 11.5 },
-  { name: "Ultra", zh: "究极", color: "#ff78b3", scale: 18.5 },
-];
+import { RARITIES } from "./config/rarities.js";
+export { RARITIES, RARITY_COLORS, rarityColor } from "./config/rarities.js";
+import { slotsForLevel } from "./config/craft.js";
+export { CRAFT_CHANCE } from "./config/craft.js";
 // Compatibility facade: every content type owns its definition, drawing and hooks.
 import { loadContent } from "./content/registry.js";
 import { resolvePetalStats } from "./content/petal-stats.js";
@@ -113,11 +108,9 @@ for (const biome of WORLD.biomes) {
   if (biome.population > 0 && !biome.mobs.length) throw new Error(`Biome ${biome.id} has no registered natural mobs`);
 }
 
-export const CRAFT_CHANCE = [1, 0.8, 0.6, 0.4, 0.25, 0.15];
 export const keyOf = (type, rarity) => `${type}:${rarity}`;
-export const xpForLevel = (level) => Math.round(60 * level ** 1.45);
-export const slotsForLevel = (level) =>
-  Math.min(10, 5 + Math.floor((level - 1) / 5));
+export { xpForLevel } from "./config/progression.js";
+export { slotsForLevel } from "./config/craft.js";
 export const petalStats = (type, rarity = 0) => resolvePetalStats(
   PETAL_TYPES[type] || PETAL_TYPES.basic, rarity, RARITIES[rarity]?.scale || 1,
 );

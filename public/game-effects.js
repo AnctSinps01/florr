@@ -35,11 +35,12 @@
  *   // effects.flashStrength("mob", mob.id, undefined, now)
  */
 
-export const DROP_DURATION = 0.5;
-export const FLASH_DURATION = 0.16;
-export const FLASH_OPACITY = 0.4;
+import { EFFECTS } from "./ui-config.js";
+
+export const DROP_DURATION = EFFECTS.dropDuration;
+export const FLASH_DURATION = EFFECTS.flashDuration;
+export const FLASH_OPACITY = EFFECTS.flashOpacity;
 const TAU = Math.PI * 2;
-const PENDING_DROP_TTL_MS = 1250;
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const finite = (n) => typeof n === "number" && Number.isFinite(n);
 const localNow = () => globalThis.performance?.now() ?? Date.now();
@@ -53,9 +54,9 @@ export function effectIdentity(kind, id, slot) {
 
 /** Original model colors blended with translucent white; age is seconds. */
 export function flashEnvelope(age) {
-  if (!finite(age) || age < -0.01 || age >= FLASH_DURATION) return 0;
-  if (age <= 0.035) return 1;
-  const p = (age - 0.035) / (FLASH_DURATION - 0.035);
+  if (!finite(age) || age < -EFFECTS.flashAgeTolerance || age >= FLASH_DURATION) return 0;
+  if (age <= EFFECTS.flashRiseSeconds) return 1;
+  const p = (age - EFFECTS.flashRiseSeconds) / (FLASH_DURATION - EFFECTS.flashRiseSeconds);
   return 1 - p * p * (3 - 2 * p);
 }
 
@@ -65,16 +66,16 @@ function dropDuration(drop) {
     : finite(drop.availableAt) && finite(drop.born)
       ? drop.availableAt - drop.born
       : DROP_DURATION;
-  return duration > 0 ? clamp(duration, 0.2, 1.0) : DROP_DURATION;
+  return duration > 0 ? clamp(duration, EFFECTS.dropMinDuration, EFFECTS.dropMaxDuration) : DROP_DURATION;
 }
 
 // Drop and pickup have precomputed motion presets; pickup adds a cached fade curve.
-const DROP_FRAME_COUNT = 256;
+const DROP_FRAME_COUNT = EFFECTS.dropFrameCount;
 const DROP_FRAMES = Array.from({ length: DROP_FRAME_COUNT + 1 }, (_, index) => {
   const progress = index / DROP_FRAME_COUNT, eased = 1 - (1 - progress) ** 3;
   const wave = Math.sin(Math.PI * progress);
-  return { eased, wave, spin: TAU * 2 * eased,
-    scale: 0.8 + 0.2 * eased + 0.05 * wave, alpha: 1 };
+  return { eased, wave, spin: TAU * EFFECTS.dropSpinTurns * eased,
+    scale: EFFECTS.dropScaleBase + EFFECTS.dropScaleGain * eased + EFFECTS.dropScaleWave * wave, alpha: 1 };
 });
 const PICKUP_FRAMES = DROP_FRAMES.map((frame, index) => ({
   ...frame, alpha: 1 - index / DROP_FRAME_COUNT,
@@ -123,7 +124,7 @@ export function dropPose(drop, worldNow, prefs = {}) {
     reduced || !active
       ? 0
       : motion.wave *
-        Math.min(12, Math.hypot(drop.x - fromX, drop.y - fromY) * 0.16);
+        Math.min(EFFECTS.arcMax, Math.hypot(drop.x - fromX, drop.y - fromY) * EFFECTS.arcRatio);
   return {
     x: active ? fromX + (drop.x - fromX) * eased : drop.x,
     y: active ? fromY + (drop.y - fromY) * eased - arc : drop.y,
@@ -144,14 +145,14 @@ export function dropPose(drop, worldNow, prefs = {}) {
 
 /** Draw at a pose-transformed origin; the WHOLE square has the rarity color. */
 export function drawDropCard(ctx, color, drawIcon, options = {}) {
-  const size = options.size ?? 30;
+  const size = options.size ?? EFFECTS.dropCardSize;
   ctx.save();
   try {
     ctx.fillStyle = color;
-    ctx.strokeStyle = options.borderColor ?? "#36544088";
-    ctx.lineWidth = options.lineWidth ?? 2;
+    ctx.strokeStyle = options.borderColor ?? EFFECTS.dropCardBorderColor;
+    ctx.lineWidth = options.lineWidth ?? EFFECTS.dropCardLineWidth;
     ctx.beginPath();
-    ctx.roundRect(-size / 2, -size / 2, size, size, options.radius ?? 7);
+    ctx.roundRect(-size / 2, -size / 2, size, size, options.radius ?? EFFECTS.dropCardRadius);
     ctx.fill();
     ctx.stroke();
     drawIcon?.(ctx);
@@ -176,11 +177,11 @@ export class GameEffects {
   constructor({
     now = localNow,
     canvasFactory = defaultCanvasFactory,
-    maxLayers = 24,
+    maxLayers = EFFECTS.maxLayers,
   } = {}) {
     this.now = now;
     this.canvasFactory = canvasFactory;
-    this.maxLayers = Math.max(1, Math.floor(maxLayers) || 24);
+    this.maxLayers = Math.max(1, Math.floor(maxLayers) || EFFECTS.maxLayers);
     // Scratch buffers are shared by type/size, not by entity or animation frame.
     this.layers = new Map();
     this.cardTextures = new Map();
@@ -364,7 +365,7 @@ export class GameEffects {
   drawCard(ctx, key, color, drawIcon) {
     const cacheKey = JSON.stringify([key, color]);
     let texture = this.cardTextures.get(cacheKey);
-    const size = 38, resolution = 2;
+    const size = EFFECTS.cardTextureSize, resolution = EFFECTS.cardTextureResolution;
     if (!texture) {
       const canvas = this.canvasFactory(size * resolution, size * resolution);
       const body = canvas?.getContext("2d");
@@ -373,7 +374,7 @@ export class GameEffects {
       drawDropCard(body, color, drawIcon);
       texture = { canvas };
       this.cardTextures.set(cacheKey, texture);
-      if (this.cardTextures.size > 192)
+      if (this.cardTextures.size > EFFECTS.cardTextureCacheMax)
         this.cardTextures.delete(this.cardTextures.keys().next().value);
     } else {
       this.cardTextures.delete(cacheKey);
@@ -393,10 +394,10 @@ export class GameEffects {
     for (const [id, flight] of this.pickupFlights)
       if (now - flight.born >= flight.duration * 1000) this.pickupFlights.delete(id);
     for (const [id, pending] of this.pendingDrops)
-      if (now - pending.received >= PENDING_DROP_TTL_MS)
+      if (now - pending.received >= EFFECTS.pendingDropTtlMs)
         this.pendingDrops.delete(id);
     for (const [id, removedAt] of this.removedDrops)
-      if (now - removedAt >= 10000) this.removedDrops.delete(id);
+      if (now - removedAt >= EFFECTS.removedDropTtlMs) this.removedDrops.delete(id);
   }
 
   /** Authoritative drops plus short-lived event previews awaiting a state. */
@@ -437,7 +438,7 @@ export class GameEffects {
         ),
       ),
       1,
-      4,
+      EFFECTS.flashMaxScale,
     );
     const pixelWidth = Math.ceil(width * scale);
     const pixelHeight = Math.ceil(height * scale);
@@ -485,7 +486,7 @@ export class GameEffects {
       body.setTransform(1, 0, 0, 1, 0, 0);
       body.globalCompositeOperation = "source-atop";
       body.globalAlpha = amount * FLASH_OPACITY;
-      body.fillStyle = "#fff";
+      body.fillStyle = EFFECTS.flashWhite;
       body.fillRect(0, 0, pixelWidth, pixelHeight);
     } finally {
       body.restore();

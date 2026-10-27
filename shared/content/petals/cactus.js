@@ -1,5 +1,17 @@
 import { TAU, ellipse, legacyLine as line } from "../drawing.js";
 
+const ART = Object.freeze({
+  borderColor: "#64745a",
+  strokeWidth: 1.6,
+  bodyRx: 8,
+  bodyRy: 10,
+  bodyStroke: 1.5,
+  rib: "#418656",
+  ribStroke: 0.8,
+  spikeCount: 5,
+  spikeStroke: 1.2,
+});
+
 export const order = 6;
 export const definition = {
   name: "Cactus",
@@ -21,10 +33,10 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       p = def,
       type = "cactus",
       col = p.color,
-      border = "#64745a";
-    c.lineWidth = 1.6;
+      border = ART.borderColor;
+    c.lineWidth = ART.strokeWidth;
 
-    ellipse(c, 0, 0, 8, 10, col, border, 1.5);
+    ellipse(c, 0, 0, ART.bodyRx, ART.bodyRy, col, border, ART.bodyStroke);
     for (let i = -1; i <= 1; i++)
       line(
         c,
@@ -32,11 +44,11 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
           [i * 4, -5],
           [i * 4, 5],
         ],
-        "#418656",
-        0.8,
+        ART.rib,
+        ART.ribStroke,
       );
-    for (let i = 0; i < 5; i++) {
-      const a = (i * TAU) / 5;
+    for (let i = 0; i < ART.spikeCount; i++) {
+      const a = (i * TAU) / ART.spikeCount;
       line(
         c,
         [
@@ -44,7 +56,7 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
           [Math.cos(a) * 11, Math.sin(a) * 12],
         ],
         border,
-        1.2,
+        ART.spikeStroke,
       );
     }
   } finally {

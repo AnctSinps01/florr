@@ -1,14 +1,50 @@
-import {
-  TAU,
-  INK,
-  BORDER,
-  shape,
-  oval,
-  line,
-  polygon,
-  eyes,
-  antennae,
-} from "../drawing.js";
+import { TAU, oval, polygon } from "../drawing.js";
+import { simpleAntennae } from "./_minimal.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 2.2,
+  fallback: "#e9b84f",
+  dark: "#4d4430",
+  bodyX: 2,
+  bodyRx: 22,
+  bodyRy: 10,
+  clipRx: 21,
+  clipRy: 9,
+  wingFill: "#f4f1d9b8",
+  wingEdge: "#a7a884",
+  wingWidth: 1.2,
+  wingX: 2,
+  wingY: 12,
+  wingRx: 14,
+  wingRy: 6,
+  wingAngle: 0.45,
+  wingFlapSpeed: 26,
+  wingFlapAmp: 0.09,
+  stripeXs: Object.freeze([1, 10, 19]),
+  stripeWidth: 5,
+  stripeTop: -11,
+  stripeHeight: 22,
+  headX: -18,
+  headRadius: 9,
+  stingerWidth: 1.2,
+  antenna: Object.freeze({
+    color: "#55604a",
+    width: 1.6,
+    bend: 0.55,
+    rise1: 4,
+    rise2: 7,
+  }),
+  antennaX: -22,
+  antennaSpread: 4,
+  antennaLength: 10,
+  antennaSwayScale: 0.25,
+  swayAmp: 1.5,
+  swaySpeed: 8,
+  phaseX: 0.023,
+  phaseY: 0.017,
+});
 
 export const order = 9;
 export const definition = {
@@ -30,72 +66,73 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      type = "hornet",
-      col = def?.color;
-    time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+      t = Number.isFinite(time) ? time : 0,
+      phase = (entity.x || 0) * ART.phaseX + (entity.y || 0) * ART.phaseY,
+      sway = Math.sin(t * ART.swaySpeed + phase) * ART.swayAmp,
+      col = def?.color || ART.fallback;
 
-    for (const s of [-1, 1]) {
-      const flap = Math.sin(time * 26 + phase) * 0.12;
-      oval(c, 0, s * 17, 19, 8, "#f3f4d7b8", "#91a78b", 1.4, s * (0.55 + flap));
-      line(
+    for (const side of [-1, 1]) {
+      const flap = Math.sin(t * ART.wingFlapSpeed + phase) * ART.wingFlapAmp;
+      oval(
         c,
-        [
-          [-7, s * 11],
-          [10, s * 24],
-        ],
-        "#a8bba2",
-        1,
+        ART.wingX,
+        side * ART.wingY,
+        ART.wingRx,
+        ART.wingRy,
+        ART.wingFill,
+        ART.wingEdge,
+        ART.wingWidth,
+        side * (ART.wingAngle + flap),
       );
-      for (let i = 0; i < 3; i++)
-        line(
-          c,
-          [
-            [-10 + i * 9, s * 5],
-            [-6 + i * 9 + walk, s * 18],
-            [-10 + i * 9 + walk, s * 24],
-          ],
-          INK,
-          1.7,
-        );
     }
+
+    oval(c, ART.bodyX, 0, ART.bodyRx, ART.bodyRy, col, ART.ink, ART.edge);
+    c.save();
+    try {
+      c.beginPath();
+      c.ellipse(ART.bodyX, 0, ART.clipRx, ART.clipRy, 0, 0, TAU);
+      c.clip();
+      c.fillStyle = ART.dark;
+      for (const x of ART.stripeXs)
+        c.fillRect(
+          x - ART.stripeWidth / 2,
+          ART.stripeTop,
+          ART.stripeWidth,
+          ART.stripeHeight,
+        );
+    } finally {
+      c.restore();
+    }
+
+    oval(
+      c,
+      ART.headX,
+      0,
+      ART.headRadius,
+      ART.headRadius,
+      ART.dark,
+      ART.ink,
+      ART.edge,
+    );
+    simpleAntennae(
+      c,
+      ART.antennaX,
+      ART.antennaSpread,
+      ART.antennaLength,
+      sway * ART.antennaSwayScale,
+      ART.antenna,
+    );
     polygon(
       c,
       [
-        [30, -3],
-        [39, 0],
-        [30, 3],
+        [23, -2],
+        [33, 0],
+        [23, 2],
       ],
-      "#74643c",
-      INK,
-      1.3,
+      ART.dark,
+      ART.ink,
+      ART.stingerWidth,
     );
-    oval(c, 19, 0, 15, 9, col || "#e7ba4a", INK, 2);
-    for (const x of [13, 22, 29])
-      line(
-        c,
-        [
-          [x, -6],
-          [x + 1, 6],
-        ],
-        "#66563a",
-        3.3,
-      );
-    line(
-      c,
-      [
-        [-2, 0],
-        [7, 0],
-      ],
-      "#65573b",
-      4,
-    );
-    oval(c, -7, 0, 10, 10, "#b18f3f", INK, 2);
-    oval(c, -21, 0, 10, 11, "#d4ad43", INK, 2);
-    eyes(c, -25, 5, 2.6);
-    antennae(c, -25, 7, 12, walk * 0.3);
   } finally {
     ctx.restore();
   }

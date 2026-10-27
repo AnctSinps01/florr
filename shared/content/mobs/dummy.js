@@ -1,4 +1,18 @@
-import { TAU, ellipse, legacyLine as line } from "../drawing.js";
+import { oval } from "../drawing.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 2.2,
+  outerRadius: 24,
+  outer: "#f2e5c4",
+  middleRadius: 16,
+  middle: "#c67c66",
+  middleWidth: 1.6,
+  innerRadius: 8,
+  inner: "#f2e5c4",
+  innerWidth: 1.4,
+});
 
 export const order = 0;
 export const definition = {
@@ -20,34 +34,11 @@ export const spawns = {};
 export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
-    const c = ctx,
-      m = entity,
-      t = time,
-      dark = "#3e4938",
-      walk = Math.sin(t * 9 + (m.x || 0)) * 3;
+    const c = ctx;
 
-    ellipse(c, 0, 0, 24, 24, "#d6bd8c", dark, 2);
-    ellipse(c, 0, 0, 17, 17, "#f2e5c4", "#826d49", 1.5);
-    ellipse(c, 0, 0, 10, 10, "#c67c66", "#826d49", 1.5);
-    ellipse(c, 0, 0, 3, 3, "#f9f0dc", dark, 1);
-    line(
-      c,
-      [
-        [-7, 0],
-        [7, 0],
-      ],
-      "#674d3e",
-      1,
-    );
-    line(
-      c,
-      [
-        [0, -7],
-        [0, 7],
-      ],
-      "#674d3e",
-      1,
-    );
+    oval(c, 0, 0, ART.outerRadius, ART.outerRadius, ART.outer, ART.ink, ART.edge);
+    oval(c, 0, 0, ART.middleRadius, ART.middleRadius, ART.middle, ART.ink, ART.middleWidth);
+    oval(c, 0, 0, ART.innerRadius, ART.innerRadius, ART.inner, ART.ink, ART.innerWidth);
   } finally {
     ctx.restore();
   }

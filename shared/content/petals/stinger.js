@@ -1,5 +1,10 @@
 import { TAU, ellipse, legacyLine as line } from "../drawing.js";
 
+const ART = Object.freeze({
+  borderColor: "#64745a",
+  strokeWidth: 1.6,
+});
+
 export const order = 4;
 export const definition = {
   name: "Stinger",
@@ -20,8 +25,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       p = def,
       type = "stinger",
       col = p.color,
-      border = "#64745a";
-    c.lineWidth = 1.6;
+      border = ART.borderColor;
+    c.lineWidth = ART.strokeWidth;
 
     c.beginPath();
     c.moveTo(0, -11);

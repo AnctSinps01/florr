@@ -1,14 +1,19 @@
-import {
-  TAU,
-  INK,
-  BORDER,
-  shape,
-  oval,
-  line,
-  polygon,
-  eyes,
-  antennae,
-} from "../drawing.js";
+import { oval, shape } from "../drawing.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 2.2,
+  fallback: "#edb18a",
+  armOuter: 24,
+  armInner: 9.5,
+  armWave: 0.4,
+  armWaveSpeed: 2,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  center: "#f8dcc2",
+  centerRadius: 4,
+});
 
 export const order = 13;
 export const definition = {
@@ -30,17 +35,17 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      type = "starfish",
-      col = def?.color;
-    time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+      t = Number.isFinite(time) ? time : 0,
+      phase = (entity.x || 0) * ART.phaseX + (entity.y || 0) * ART.phaseY,
+      col = def?.color || ART.fallback,
+      points = [];
 
-    const points = [];
     for (let i = 0; i < 10; i++) {
       const a = Math.PI + (i * Math.PI) / 5,
-        r = i % 2 ? 10.5 : 28 + Math.sin(time * 2 + i + phase) * 0.5;
+        r =
+          i % 2
+            ? ART.armInner
+            : ART.armOuter + Math.sin(t * ART.armWaveSpeed + phase + i) * ART.armWave;
       points.push([Math.cos(a) * r, Math.sin(a) * r]);
     }
     shape(
@@ -60,16 +65,11 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         }
         p.closePath();
       },
-      col || "#dca078",
-      "#7e7152",
-      2,
+      col,
+      ART.ink,
+      ART.edge,
     );
-    for (let i = 0; i < 5; i++) {
-      const a = Math.PI + (i * TAU) / 5;
-      for (const r of [7, 12, 17])
-        oval(c, Math.cos(a) * r, Math.sin(a) * r, 1.5, 1.5, "#edc59a", null);
-    }
-    oval(c, 0, 0, 3, 3, "#ba8261", null);
+    oval(c, 0, 0, ART.centerRadius, ART.centerRadius, ART.center, null);
   } finally {
     ctx.restore();
   }

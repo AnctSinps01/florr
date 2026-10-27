@@ -1,14 +1,49 @@
-import {
-  TAU,
-  INK,
-  BORDER,
-  shape,
-  oval,
-  line,
-  polygon,
-  eyes,
-  antennae,
-} from "../drawing.js";
+import { oval } from "../drawing.js";
+import { simpleAntennae, walkingLegs } from "./_minimal.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 2.2,
+  fallback: "#7eae6b",
+  bodyX: 10,
+  bodyRx: 14,
+  bodyRy: 8,
+  thoraxX: -1,
+  thoraxRx: 9,
+  thoraxRy: 7,
+  headX: -16,
+  headRadius: 8,
+  legRoots: Object.freeze([-6, 2, 10]),
+  legs: Object.freeze({
+    color: "#55604a",
+    width: 2.4,
+    rootY: 6,
+    kneeY: 15,
+    footY: 23,
+    stride: 2.8,
+    kneeOffset: -4,
+    footOffset: 2,
+    kneeWave: 0.3,
+    wave: 1.9,
+    speed: 9,
+  }),
+  antenna: Object.freeze({
+    color: "#55604a",
+    width: 1.6,
+    bend: 0.55,
+    rise1: 4,
+    rise2: 7,
+  }),
+  antennaX: -21,
+  antennaSpread: 4,
+  antennaLength: 14,
+  antennaSwayScale: 0.25,
+  swayAmp: 1.5,
+  swaySpeed: 8,
+  phaseX: 0.023,
+  phaseY: 0.017,
+});
 
 export const order = 10;
 export const definition = {
@@ -30,91 +65,42 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      type = "mantis",
-      col = def?.color;
-    time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+      t = Number.isFinite(time) ? time : 0,
+      phase = (entity.x || 0) * ART.phaseX + (entity.y || 0) * ART.phaseY,
+      sway = Math.sin(t * ART.swaySpeed + phase) * ART.swayAmp,
+      col = def?.color || ART.fallback;
 
-    for (const s of [-1, 1]) {
-      for (let i = 0; i < 2; i++)
-        line(
-          c,
-          [
-            [5 + i * 12, s * 5],
-            [9 + i * 12 + walk, s * 22],
-            [2 + i * 13 + walk, s * 31],
-          ],
-          "#506e43",
-          2.4,
-        );
-      line(
-        c,
-        [
-          [-11, s * 5],
-          [-17 + walk, s * 23],
-          [-32, s * 28],
-        ],
-        INK,
-        6,
-      );
-      line(
-        c,
-        [
-          [-11, s * 5],
-          [-17 + walk, s * 23],
-          [-32, s * 28],
-        ],
-        col || "#8cb66c",
-        3.6,
-      );
-      polygon(
-        c,
-        [
-          [-32, s * 28],
-          [-36, s * 13],
-          [-26, s * 22],
-        ],
-        "#c5ce8b",
-        INK,
-        1.4,
-      );
-      for (let i = 0; i < 3; i++)
-        line(
-          c,
-          [
-            [-30 + i, s * (17 + i * 3)],
-            [-26 + i, s * (18 + i * 3)],
-          ],
-          INK,
-          1,
-        );
-    }
-    oval(c, 14, 0, 19, 9, col || "#8cb66c", INK, 2);
-    line(
+    walkingLegs(c, t, phase, ART.legRoots, ART.legs);
+
+    oval(c, ART.bodyX, 0, ART.bodyRx, ART.bodyRy, col, ART.ink, ART.edge);
+    oval(
       c,
-      [
-        [2, 0],
-        [29, 0],
-      ],
-      "#5d8955",
-      1.3,
+      ART.thoraxX,
+      0,
+      ART.thoraxRx,
+      ART.thoraxRy,
+      col,
+      ART.ink,
+      ART.edge,
     );
-    oval(c, -9, 0, 13, 5.5, "#a1bf75", INK, 1.8);
-    polygon(
+    oval(
       c,
-      [
-        [-16, -12],
-        [-31, 0],
-        [-16, 12],
-      ],
-      "#a6c37a",
-      INK,
-      2,
+      ART.headX,
+      0,
+      ART.headRadius,
+      ART.headRadius,
+      col,
+      ART.ink,
+      ART.edge,
     );
-    eyes(c, -20, 9, 2.8);
-    antennae(c, -23, 6, 16, walk * 0.2, "#526747");
+    simpleAntennae(
+      c,
+      ART.antennaX,
+      ART.antennaSpread,
+      ART.antennaLength,
+      sway * ART.antennaSwayScale,
+      ART.antenna,
+    );
   } finally {
     ctx.restore();
   }

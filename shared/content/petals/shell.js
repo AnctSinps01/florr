@@ -10,6 +10,22 @@ import {
   antennae,
 } from "../drawing.js";
 
+const ART = Object.freeze({
+  fallbackBody: "#e9c6ac",
+  border: "#64745a",
+  bodyStroke: 1.4,
+  ribColor: "#b4917c",
+  ribStroke: 0.9,
+  hingeColor: "#f1d6b6",
+  hingeRx: 3.5,
+  hingeRy: 2,
+  hingeStroke: 1,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  bobSpeed: 8,
+  bobAmplitude: 2.4,
+});
+
 export const order = 10;
 export const definition = {
   name: "Shell",
@@ -31,8 +47,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       type = "shell",
       col = def?.color;
     time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
+      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
     shape(
       c,
@@ -43,9 +59,9 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         p.bezierCurveTo(13, -6, 12, 3, 3, 9);
         p.closePath();
       },
-      col || "#e9c6ac",
-      BORDER,
-      1.4,
+      col || ART.fallbackBody,
+      ART.border,
+      ART.bodyStroke,
     );
     for (const x of [-7, -3, 2, 7])
       shape(
@@ -55,10 +71,19 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
           p.quadraticCurveTo(x, 0, x, -6);
         },
         null,
-        "#b4917c",
-        0.9,
+        ART.ribColor,
+        ART.ribStroke,
       );
-    oval(c, 0, 8, 3.5, 2, "#f1d6b6", BORDER, 1);
+    oval(
+      c,
+      0,
+      8,
+      ART.hingeRx,
+      ART.hingeRy,
+      ART.hingeColor,
+      ART.border,
+      ART.hingeStroke,
+    );
   } finally {
     ctx.restore();
   }

@@ -10,6 +10,22 @@ import {
   antennae,
 } from "../drawing.js";
 
+const ART = Object.freeze({
+  fallbackBody: "#f1e7c8",
+  border: "#64745a",
+  bodyStroke: 1.5,
+  ridge: "#fff9e5",
+  ridgeStroke: 1.3,
+  spot: "#bba786",
+  spotRx: 2,
+  spotRy: 2.5,
+  spotStroke: 0.8,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  bobSpeed: 8,
+  bobAmplitude: 2.4,
+});
+
 export const order = 13;
 export const definition = {
   name: "Fangs",
@@ -31,8 +47,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       type = "fang",
       col = def?.color;
     time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
+      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
     shape(
       c,
@@ -44,9 +60,9 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         p.quadraticCurveTo(-8, -3, -6, -8);
         p.closePath();
       },
-      col || "#f1e7c8",
-      BORDER,
-      1.5,
+      col || ART.fallbackBody,
+      ART.border,
+      ART.bodyStroke,
     );
     line(
       c,
@@ -55,10 +71,19 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [1, -4],
         [2, -1],
       ],
-      "#fff9e5",
-      1.3,
+      ART.ridge,
+      ART.ridgeStroke,
     );
-    oval(c, -5, -6, 2, 2.5, "#bba786", BORDER, 0.8);
+    oval(
+      c,
+      -5,
+      -6,
+      ART.spotRx,
+      ART.spotRy,
+      ART.spot,
+      ART.border,
+      ART.spotStroke,
+    );
   } finally {
     ctx.restore();
   }

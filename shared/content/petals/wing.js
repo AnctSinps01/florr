@@ -10,6 +10,19 @@ import {
   antennae,
 } from "../drawing.js";
 
+const ART = Object.freeze({
+  fallbackBody: "#e1eddf",
+  border: "#64745a",
+  bodyStroke: 1.3,
+  veinColor: "#91ab96",
+  veinStroke: 1,
+  veinFineStroke: 0.8,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  bobSpeed: 8,
+  bobAmplitude: 2.4,
+});
+
 export const order = 20;
 export const definition = {
   name: "Wing",
@@ -33,8 +46,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       type = "wing",
       col = def?.color;
     time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
+      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
     shape(
       c,
@@ -44,9 +57,9 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         p.bezierCurveTo(13, -8, 9, 0, -7, 8);
         p.closePath();
       },
-      col || "#e1eddf",
-      BORDER,
-      1.3,
+      col || ART.fallbackBody,
+      ART.border,
+      ART.bodyStroke,
     );
     line(
       c,
@@ -55,8 +68,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [0, -1],
         [6, -7],
       ],
-      "#91ab96",
-      1,
+      ART.veinColor,
+      ART.veinStroke,
     );
     line(
       c,
@@ -64,8 +77,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [-2, 1],
         [-4, -5],
       ],
-      "#91ab96",
-      0.8,
+      ART.veinColor,
+      ART.veinFineStroke,
     );
     line(
       c,
@@ -73,8 +86,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [1, -2],
         [7, -2],
       ],
-      "#91ab96",
-      0.8,
+      ART.veinColor,
+      ART.veinFineStroke,
     );
   } finally {
     ctx.restore();

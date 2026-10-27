@@ -1,4 +1,49 @@
-import { TAU, ellipse, legacyLine as line } from "../drawing.js";
+import { oval, polygon } from "../drawing.js";
+import { limb, walkingLegs } from "./_minimal.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 2.2,
+  fallback: "#cf9a54",
+  bodyX: 0,
+  bodyRx: 17,
+  bodyRy: 11,
+  headX: -13,
+  headRadius: 8,
+  tail: Object.freeze([
+    Object.freeze([17, -3, 5]),
+    Object.freeze([22, -10, 4.5]),
+    Object.freeze([23, -18, 4]),
+    Object.freeze([20, -25, 3.5]),
+  ]),
+  tailWidth: 1.8,
+  tipFill: "#7b4f2d",
+  tipWidth: 1.2,
+  clawX: -24,
+  clawY: 13,
+  clawRx: 5,
+  clawRy: 4.5,
+  clawEdge: 1.8,
+  clawArmWidth: 3.5,
+  clawFingerWidth: 2.6,
+  legRoots: Object.freeze([-8, 0, 8, 16]),
+  legs: Object.freeze({
+    color: "#55604a",
+    width: 2.4,
+    rootY: 7,
+    kneeY: 15,
+    footY: 23,
+    stride: 2.8,
+    kneeOffset: -4,
+    footOffset: 2,
+    kneeWave: 0.3,
+    wave: 1.9,
+    speed: 9,
+  }),
+  phaseX: 0.023,
+  phaseY: 0.017,
+});
 
 export const order = 7;
 export const definition = {
@@ -20,61 +65,75 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      t = time,
-      dark = "#3e4938",
-      walk = Math.sin(t * 9 + (m.x || 0)) * 3;
+      t = Number.isFinite(time) ? time : 0,
+      phase = (entity.x || 0) * ART.phaseX + (entity.y || 0) * ART.phaseY,
+      col = def?.color || ART.fallback;
 
-    for (let side of [-1, 1])
-      for (let i = 0; i < 4; i++) {
-        const x = -15 + i * 10;
-        line(
-          c,
-          [
-            [x, side * 8],
-            [x + walk - 8, side * (20 + (i % 2) * 4)],
-            [x + walk + 2, side * 33],
-          ],
-          dark,
-          2.4,
-        );
-      }
-    ellipse(c, 9, 0, 17, 15, def.color, dark, 2);
-    ellipse(c, -12, 0, 12, 11, def.color, dark, 2);
-    for (let y of [-5, 0, 5]) ellipse(c, -20, y, 1.5, 1.5, "#eddbb4", null);
+    walkingLegs(c, t, phase, ART.legRoots, ART.legs);
 
-    line(
+    for (const [x, y, r] of ART.tail)
+      oval(c, x, y, r, r, col, ART.ink, ART.tailWidth);
+    polygon(
       c,
       [
-        [19, 0],
-        [31, -4],
-        [35, -17],
-        [28, -26],
-        [18, -25],
+        [20, -24],
+        [14, -28],
+        [21, -30],
       ],
-      "#a77c47",
-      7,
+      ART.tipFill,
+      ART.ink,
+      ART.tipWidth,
     );
-    ellipse(c, 17, -24, 5, 4, "#514a35", dark, 1);
-    for (let s of [-1, 1]) {
-      line(
+
+    oval(c, ART.bodyX, 0, ART.bodyRx, ART.bodyRy, col, ART.ink, ART.edge);
+    oval(
+      c,
+      ART.headX,
+      0,
+      ART.headRadius,
+      ART.headRadius,
+      col,
+      ART.ink,
+      ART.edge,
+    );
+
+    for (const side of [-1, 1]) {
+      limb(
         c,
         [
-          [-18, s * 6],
-          [-32, s * 14],
+          [-15, side * 7],
+          [-23, side * 12],
         ],
-        "#b88d50",
-        5,
+        ART.ink,
+        ART.clawArmWidth,
       );
-      ellipse(c, -34, s * 17, 7, 5, "#cf9a54", dark, 1.5);
-      line(
+      oval(
+        c,
+        ART.clawX,
+        side * ART.clawY,
+        ART.clawRx,
+        ART.clawRy,
+        col,
+        ART.ink,
+        ART.clawEdge,
+      );
+      limb(
         c,
         [
-          [-34, s * 17],
-          [-42, s * 17],
+          [-27, side * 11],
+          [-33, side * 9],
         ],
-        dark,
-        1.5,
+        ART.ink,
+        ART.clawFingerWidth,
+      );
+      limb(
+        c,
+        [
+          [-27, side * 15],
+          [-33, side * 17],
+        ],
+        ART.ink,
+        ART.clawFingerWidth,
       );
     }
   } finally {

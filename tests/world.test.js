@@ -109,7 +109,7 @@ test("petals take collision damage, break, cannot attack during reload and regen
   );
 });
 
-test("physical kill awards XP and quest credit once; owner pickup increases inventory once", () => {
+test("physical kill awards XP and owner pickup increases inventory once", () => {
   const { world, player, events, saves } = fixture();
   placeFlower(player, 1800, 1500, -1.9 * 0.01);
   const mob = world.spawnMob("cactus", 0, { x: 1868, y: 1500 });
@@ -118,7 +118,6 @@ test("physical kill awards XP and quest credit once; owner pickup increases inve
   assert.equal(world.mobs.has(mob.id), false);
   assert.equal(player.profile.xp, 28);
   assert.equal(player.profile.kills, 1);
-  assert.equal(player.profile.quest.kills, 1);
   assert.equal(world.drops.size, 1);
   assert.equal(events.filter((e) => e.type === "kill").length, 1);
   const drop = [...world.drops.values()][0];
@@ -269,28 +268,6 @@ test("death stops movement and equipment changes; respawn preserves progress wit
   assert.deepEqual(player.input, { x: 0, y: 0 });
   assert.deepEqual(player.profile, before);
   assert.equal(world.snapshot(player).players[0].invulnerable, false);
-});
-
-test("quest requires completion, grants exactly the reward, resets progress and prevents duplicate claims", () => {
-  const { world, player, events, saves } = fixture();
-  const total = () =>
-    Object.values(player.profile.inventory).reduce((a, b) => a + b, 0);
-  const before = total();
-  assert.equal(typeof world.claimQuest(player), "string");
-  assert.equal(total(), before);
-  assert.equal(saves.length, 0);
-  player.profile.quest.kills = 5;
-  assert.equal(world.claimQuest(player), undefined);
-  assert.equal(total(), before + 3);
-  assert.deepEqual(player.profile.quest, {
-    kills: 0,
-    target: 8,
-    reward: 4,
-    completed: 1,
-  });
-  assert.equal(events.at(-1).target, player.id);
-  assert.equal(typeof world.claimQuest(player), "string");
-  assert.equal(total(), before + 3);
 });
 
 test("respawn restores broken petals immediately at full durability", () => {

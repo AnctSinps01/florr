@@ -1,19 +1,13 @@
 import { PETALS, RARITIES, petalStats } from "/shared/catalog.js";
+import { gameFont, paintText } from "./typography.js";
+import { PETAL_TOOLTIP } from "./ui-config.js";
 
-export const PETAL_TOOLTIP_STYLE = Object.freeze({
-  backgroundColor: "#000000",
-  backgroundOpacity: 0.5,
-  gap: 8,
-  textColor: "#ffffff",
-  outlineColor: "#000000",
-  outlineWidth: 2.2,
-});
-const FONT = 'Inter,"Segoe UI","Microsoft YaHei",sans-serif';
+export const PETAL_TOOLTIP_STYLE = PETAL_TOOLTIP;
 const number = (value) => value.toLocaleString("zh-CN", { maximumFractionDigits: 3 });
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 function roundedRect(ctx, width, height) {
-  const radius = 6;
+  const radius = PETAL_TOOLTIP.radius;
   ctx.beginPath();
   ctx.moveTo(radius, 0);
   ctx.arcTo(width, 0, width, height, radius);
@@ -21,21 +15,6 @@ function roundedRect(ctx, width, height) {
   ctx.arcTo(0, height, 0, 0, radius);
   ctx.arcTo(0, 0, width, 0, radius);
   ctx.closePath();
-}
-
-function outlinedText(ctx, text, x, y, color = PETAL_TOOLTIP_STYLE.textColor, maxWidth) {
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = PETAL_TOOLTIP_STYLE.outlineColor;
-  ctx.lineWidth = PETAL_TOOLTIP_STYLE.outlineWidth;
-  ctx.lineJoin = "round";
-  ctx.fillStyle = color;
-  if (maxWidth === undefined) {
-    ctx.strokeText(text, x, y);
-    ctx.fillText(text, x, y);
-  } else {
-    ctx.strokeText(text, x, y, maxWidth);
-    ctx.fillText(text, x, y, maxWidth);
-  }
 }
 
 /** Passive tooltip; only the background uses opacity. */
@@ -62,9 +41,10 @@ export function drawPetalTooltip(ctx, {
   if (stats.speed) rows.push(["移速加成", `+${number(stats.speed)} 单位 / 秒`]);
   if (stats.spin) rows.push(["公转速度加成", `+${number(stats.spin)} 弧度 / 秒`]);
 
-  const panelWidth = 212, padding = 9, lineHeight = 17, headerHeight = 29;
+  const panelWidth = PETAL_TOOLTIP.panelWidth, padding = PETAL_TOOLTIP.padding,
+    lineHeight = PETAL_TOOLTIP.lineHeight, headerHeight = PETAL_TOOLTIP.headerHeight;
   const panelHeight = headerHeight + rows.length * lineHeight + padding;
-  const margin = Math.min(6, width * 0.02, height * 0.02);
+  const margin = Math.min(PETAL_TOOLTIP.marginMax, width * PETAL_TOOLTIP.marginRatio, height * PETAL_TOOLTIP.marginRatio);
   const fit = Math.min(1, (width - margin * 2) / panelWidth, (height - margin * 2) / panelHeight);
   const renderedWidth = panelWidth * fit, renderedHeight = panelHeight * fit;
   let x, y;
@@ -73,10 +53,10 @@ export function drawPetalTooltip(ctx, {
     y = anchor.y - PETAL_TOOLTIP_STYLE.gap - renderedHeight;
     if (y < margin) y = anchor.y + anchor.h + PETAL_TOOLTIP_STYLE.gap;
   } else {
-    x = mouse.x + 13;
-    y = mouse.y + 13;
-    if (x + renderedWidth > width - margin) x = mouse.x - 13 - renderedWidth;
-    if (y + renderedHeight > height - margin) y = mouse.y - 13 - renderedHeight;
+    x = mouse.x + PETAL_TOOLTIP.offset;
+    y = mouse.y + PETAL_TOOLTIP.offset;
+    if (x + renderedWidth > width - margin) x = mouse.x - PETAL_TOOLTIP.offset - renderedWidth;
+    if (y + renderedHeight > height - margin) y = mouse.y - PETAL_TOOLTIP.offset - renderedHeight;
   }
   x = clamp(x, margin, width - margin - renderedWidth);
   y = clamp(y, margin, height - margin - renderedHeight);
@@ -98,24 +78,29 @@ export function drawPetalTooltip(ctx, {
 
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.font = `700 13px ${FONT}`;
+    let titleSize = PETAL_TOOLTIP.titleSize;
+    ctx.font = gameFont(titleSize);
     const name = `${base.zh || base.name} · `,
       quantity = Number.isFinite(count) && count >= 0 ? ` x${count}` : "",
       titleWidth = ctx.measureText(name + rank.zh + quantity).width;
-    if (titleWidth > panelWidth - padding * 2)
-      ctx.font = `700 ${13 * (panelWidth - padding * 2) / titleWidth}px ${FONT}`;
-    outlinedText(ctx, name, padding, 16);
-    outlinedText(ctx, rank.zh, padding + ctx.measureText(name).width, 16, rank.color);
-    if (quantity) outlinedText(ctx, quantity, padding + ctx.measureText(name + rank.zh).width, 16);
+    if (titleWidth > panelWidth - padding * 2) {
+      titleSize *= (panelWidth - padding * 2) / titleWidth;
+      ctx.font = gameFont(titleSize);
+    }
+    ctx.fillStyle = PETAL_TOOLTIP_STYLE.textColor;
+    paintText(ctx, name, padding, PETAL_TOOLTIP.titleY, titleSize);
+    ctx.fillStyle = rank.color;
+    paintText(ctx, rank.zh, padding + ctx.measureText(name).width, PETAL_TOOLTIP.titleY, titleSize);
+    ctx.fillStyle = PETAL_TOOLTIP_STYLE.textColor;
+    if (quantity) paintText(ctx, quantity, padding + ctx.measureText(name + rank.zh).width, PETAL_TOOLTIP.titleY, titleSize);
 
     rows.forEach(([label, value], index) => {
       const rowY = headerHeight + index * lineHeight + lineHeight / 2;
-      ctx.font = `500 11px ${FONT}`;
+      ctx.font = gameFont(PETAL_TOOLTIP.rowFontSize);
       ctx.textAlign = "left";
-      outlinedText(ctx, label, padding, rowY, PETAL_TOOLTIP_STYLE.textColor, 91);
-      ctx.font = `600 11px ${FONT}`;
+      paintText(ctx, label, padding, rowY, PETAL_TOOLTIP.rowFontSize, PETAL_TOOLTIP.labelMaxWidth);
       ctx.textAlign = "right";
-      outlinedText(ctx, value, panelWidth - padding, rowY, PETAL_TOOLTIP_STYLE.textColor, 103);
+      paintText(ctx, value, panelWidth - padding, rowY, PETAL_TOOLTIP.rowFontSize, PETAL_TOOLTIP.valueMaxWidth);
     });
   } finally {
     ctx.restore();

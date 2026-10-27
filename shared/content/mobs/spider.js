@@ -1,4 +1,29 @@
-import { TAU, ellipse, legacyLine as line } from "../drawing.js";
+import { oval } from "../drawing.js";
+import { walkingLegs } from "./_minimal.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 2.2,
+  fallback: "#5d526a",
+  bodyRadius: 21,
+  legRoots: Object.freeze([-12, -4, 4, 12]),
+  legs: Object.freeze({
+    color: "#55604a",
+    width: 2.4,
+    rootY: 7,
+    kneeY: 19,
+    footY: 32,
+    stride: 3,
+    kneeOffset: -4,
+    footOffset: 2,
+    kneeWave: 0.3,
+    wave: 1.9,
+    speed: 9,
+  }),
+  phaseX: 0.023,
+  phaseY: 0.017,
+});
 
 export const order = 5;
 export const definition = {
@@ -20,28 +45,21 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      t = time,
-      dark = "#3e4938",
-      walk = Math.sin(t * 9 + (m.x || 0)) * 3;
+      t = Number.isFinite(time) ? time : 0,
+      phase = (entity.x || 0) * ART.phaseX + (entity.y || 0) * ART.phaseY,
+      col = def?.color || ART.fallback;
 
-    for (let side of [-1, 1])
-      for (let i = 0; i < 4; i++) {
-        const x = -15 + i * 10;
-        line(
-          c,
-          [
-            [x, side * 8],
-            [x + walk - 8, side * (20 + (i % 2) * 4)],
-            [x + walk + 2, side * 33],
-          ],
-          dark,
-          2.4,
-        );
-      }
-    ellipse(c, 9, 0, 17, 15, def.color, dark, 2);
-    ellipse(c, -12, 0, 12, 11, def.color, dark, 2);
-    for (let y of [-5, 0, 5]) ellipse(c, -20, y, 1.5, 1.5, "#eddbb4", null);
+    walkingLegs(c, t, phase, ART.legRoots, ART.legs);
+    oval(
+      c,
+      0,
+      0,
+      ART.bodyRadius,
+      ART.bodyRadius,
+      col,
+      ART.ink,
+      ART.edge,
+    );
   } finally {
     ctx.restore();
   }

@@ -10,6 +10,19 @@ import {
   antennae,
 } from "../drawing.js";
 
+const ART = Object.freeze({
+  fallbackBody: "#dfca8e",
+  border: "#64745a",
+  bodyStroke: 1.4,
+  speck: "#b99e65",
+  highlight: "#f8e6b3",
+  highlightStroke: 1.4,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  bobSpeed: 8,
+  bobAmplitude: 2.4,
+});
+
 export const order = 9;
 export const definition = {
   name: "Sand",
@@ -31,8 +44,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       type = "sand",
       col = def?.color;
     time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
+      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
     polygon(
       c,
@@ -45,9 +58,9 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [4, 9],
         [-4, 9],
       ],
-      col || "#dfca8e",
-      BORDER,
-      1.4,
+      col || ART.fallbackBody,
+      ART.border,
+      ART.bodyStroke,
     );
     for (const [x, y, r] of [
       [-5, 3, 1.5],
@@ -55,7 +68,7 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       [5, 4, 1.4],
       [-1, 6, 1],
     ])
-      oval(c, x, y, r, r, "#b99e65", null);
+      oval(c, x, y, r, r, ART.speck, null);
     line(
       c,
       [
@@ -63,8 +76,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [-2, -4],
         [2, -3],
       ],
-      "#f8e6b3",
-      1.4,
+      ART.highlight,
+      ART.highlightStroke,
     );
   } finally {
     ctx.restore();

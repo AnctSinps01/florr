@@ -12,6 +12,27 @@
 
 [CONTENT_TASK_PROMPT.md](<CONTENT_TASK_PROMPT.md>) 是可复制的批量任务模板。历史研究、地图扩展与验证文档只作背景，不替代当前规范和源码。
 
+## 最新补充：状态条、经验与天赋
+
+- 状态条已缩小：左上血条246×28、经验182×23，主体小条56×8；红色残影通过`damageHeightRatio=0.7`比绿色细且垂直居中。设置、右侧UI和槽内卡名白色填充，黑描边仍共用`GAME_TEXT`，分组填色在`UI_TEXT_FILL`。
+- 右侧奖励/花园巡游已完全移除，前后端不再维护quest或领取入口；最近拾取独立贴到地图下方，存档已有物品不回收。不要从旧文档恢复任务奖励。
+
+- 血条统一覆盖玩家HUD/主体与所有mob，使用 [status-bars.js](<../public/status-bars.js>)：粗黑边和黑空槽，绿当前HP、红延迟受伤残影；HP立即变化，红层停留后追赶。红绿两端都圆头，丝血渐小渐淡，不按稀有度改血色。mob下方左名字、右等级名称且右字使用等级色；仍保留showLabel节段标签规则。
+- 全游戏字体与黑边统一使用 [typography.js](<../public/typography.js>) 和UI配置 `GAME_TEXT`：Segoe UI/700，`outlineRatio` 当前用户手调0.10，线宽按实际字号算；HUD、提示窗、玩家/mob、伤害数字、数量角标和DOM不再维护各自描边。限宽文字按均匀缩后字号算，避免压扁导致黑边比例失真。血条颜色/残影时长在 `STATUS_BAR_STYLE` / `HEALTH_TRAIL`，mob尺寸在 `MOB_STATUS`。
+
+- 左上无背景板的血条/较短经验条均为胶囊形，名字字号较大；经验平时显示lv，悬停显示本级已有/本级所需，数字支持k/m/b。主体下有小血条；本人不显示ID，他人血条下左名字右lv，lv取主副槽最高装备稀有度色。
+- 等级色唯一入口 [rarities.js](<../shared/rarities.js>)；经验曲线入口 [progression.js](<../shared/progression.js>) 的 `XP_CURVE={base:60,ratio:1.1}`，0→1为base，后面逐级乘比例后Math.round。保留角色从Lv1开始，新曲线Lv1→2为66；profile.xp是本级余量，旧档超过门槛按新曲线结转，不降级。
+- X天赋面板：总点数=等级×2，图标数量角标显示剩余，复用库存角标。定义在 [talents.js](<../shared/talents.js>)：root花费1点，后续生命+20%至+100%各2点，先父后子；结果服务端校验并保存到profile.talents。
+- 天赋取最高已解锁的绝对生命比例，不连乘父节点。基础为100+(level−1)×12，乘天赋后再加花瓣额外生命；购买不治疗、不重建花瓣。当前节点与成本只是初版可调数据，不得在UI和服务器各维护一套。
+- [ui-config.js](<../public/ui-config.js>) 新增PLAYER_HUD、PLAYER_STATUS、COUNT_BADGE、TALENT_LAYOUT。协议见 [PROTOCOL.md](<PROTOCOL.md>)，配置见 [UI_CONFIGURATION.md](<UI_CONFIGURATION.md>)。本轮未执行测试或浏览器验证，服务端修改需要用户应用后刷新。
+
+## 配置入口
+
+- 浏览器 UI/场景/实体特效/客户端时序统一在 [`public/ui-config.js`](<../public/ui-config.js>)；新增的 `UI_PALETTE`、`PANEL_ART`、`SCENE_ART`、`PLAYER_ART`、`MOB_ART`、`MINIMAP_ART`、`DAMAGE_TEXT`、`MOB_DEATH`、`PARTICLES`、`EFFECTS`、`PETAL_TOOLTIP`、`CLIENT_TIMING`、`AUDIO` 都在该文件内按注释分区。绘制路径坐标和循环索引仍留在绘制函数中，避免把几何数据变成不可读的配置表。
+- 客户端与服务端共用的玩法/时序值在 [`shared/config/`](<../shared/config/>)：`balance.js`、`simulation.js`、`progression.js`、`talents.js`、`rarities.js`、`petals.js`、`craft.js`。根目录同名的 `shared/balance.js` 等只做兼容 re-export，实际值只维护一份。
+- 每个 mob / petal 的颜色、线宽、尺寸和动画参数放在该类型文件顶部的 `const ART = Object.freeze({...})`，只属于该类型，不进入 UI 配置或共享目录。这样新增类型不会增加公共配置，也不会让所有物种共享一份“外观常量”。
+- 修改 UI/内容绘制后刷新页面；修改共享玩法文件、类型集合或行为后需要用户应用服务端变更。未授权时不运行检查或启停服务。
+
 ## 当前工程准备情况
 
 开发对象是本目录的“花间”，游戏地址为 `http://127.0.0.1:3000`；不是修改参考仓库 `upstream/flowrix`。Node 服务端权威计算移动、生命、碰撞、冷却、装备、合成和掉落；浏览器使用原生 ES 模块与 Canvas。
@@ -82,4 +103,4 @@
 - 新增/删除类型，或修改定义、掉落、生态权重、遭遇、行为、效果等服务端加载内容：由用户应用服务端变更并刷新页面。服务端 ES 模块不会因页面刷新自动重新加载。
 - 未获得本轮明确要求，不运行测试、语法检查、浏览器验证或其他应用检查，不自行启动、停止或重启服务。文档中的示例命令不是执行授权。
 - 独立内容架构较早阶段曾有测试通过记录；随后卡片交互与 UI 配置整理没有执行新一轮测试/浏览器验证，不能把历史通过结果当作当前已验证。
-- 本次交接整理只修改文档与 agent 规范，不改变游戏实现，也不做服务操作。
+- 最初交接整理只修改了文档；最新补充一节所述玩家状态、经验和天赋现已写入实现，但未运行验证或服务操作。

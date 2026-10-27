@@ -10,6 +10,20 @@ import {
   antennae,
 } from "../drawing.js";
 
+const ART = Object.freeze({
+  fallbackBody: "#bc9b71",
+  border: "#64745a",
+  bodyStroke: 1.5,
+  ridge: "#dfc69a",
+  ridgeStroke: 1.3,
+  crease: "#796849",
+  creaseStroke: 1,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  bobSpeed: 8,
+  bobAmplitude: 2.4,
+});
+
 export const order = 12;
 export const definition = {
   name: "Claw",
@@ -31,8 +45,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       type = "claw",
       col = def?.color;
     time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
+      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
     shape(
       c,
@@ -44,9 +58,9 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         p.quadraticCurveTo(-8, -3, -6, -8);
         p.closePath();
       },
-      col || "#bc9b71",
-      BORDER,
-      1.5,
+      col || ART.fallbackBody,
+      ART.border,
+      ART.bodyStroke,
     );
     line(
       c,
@@ -55,8 +69,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [1, -4],
         [2, -1],
       ],
-      "#dfc69a",
-      1.3,
+      ART.ridge,
+      ART.ridgeStroke,
     );
     line(
       c,
@@ -64,8 +78,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [-5, -4],
         [-2, -1],
       ],
-      "#796849",
-      1,
+      ART.crease,
+      ART.creaseStroke,
     );
   } finally {
     ctx.restore();

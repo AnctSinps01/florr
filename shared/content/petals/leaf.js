@@ -1,5 +1,16 @@
 import { TAU, ellipse, legacyLine as line } from "../drawing.js";
 
+const ART = Object.freeze({
+  borderColor: "#64745a",
+  strokeWidth: 1.6,
+  rotation: -0.5,
+  bodyRx: 6,
+  bodyRy: 11,
+  bodyStroke: 1.5,
+  vein: "#609849",
+  veinStroke: 1,
+});
+
 export const order = 5;
 export const definition = {
   name: "Leaf",
@@ -22,19 +33,19 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       p = def,
       type = "leaf",
       col = p.color,
-      border = "#64745a";
-    c.lineWidth = 1.6;
+      border = ART.borderColor;
+    c.lineWidth = ART.strokeWidth;
 
-    c.rotate(-0.5);
-    ellipse(c, 0, 0, 6, 11, col, border, 1.5);
+    c.rotate(ART.rotation);
+    ellipse(c, 0, 0, ART.bodyRx, ART.bodyRy, col, border, ART.bodyStroke);
     line(
       c,
       [
         [0, 8],
         [0, -8],
       ],
-      "#609849",
-      1,
+      ART.vein,
+      ART.veinStroke,
     );
   } finally {
     ctx.restore();

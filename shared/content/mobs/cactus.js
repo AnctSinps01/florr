@@ -1,4 +1,26 @@
-import { TAU, ellipse, legacyLine as line } from "../drawing.js";
+import { oval } from "../drawing.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 2.2,
+  fallback: "#71ac70",
+  arms: Object.freeze([
+    Object.freeze({ x: -13, y: -5, rx: 6.5, ry: 12 }),
+    Object.freeze({ x: 13, y: 5, rx: 6.5, ry: 11 }),
+  ]),
+  trunkX: 0,
+  trunkY: 2,
+  trunkRx: 10,
+  trunkRy: 22,
+  flowerFill: "#f2b3c4",
+  flowerCenterFill: "#f4d76d",
+  flowerX: 0,
+  flowerY: -20,
+  flowerRadius: 4.5,
+  flowerCenterRadius: 1.8,
+  flowerEdge: 1.4,
+});
 
 export const order = 6;
 export const definition = {
@@ -20,34 +42,39 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      t = time,
-      dark = "#3e4938",
-      walk = Math.sin(t * 9 + (m.x || 0)) * 3;
+      col = def?.color || ART.fallback;
 
-    for (let i = 0; i < 9; i++) {
-      const a = (i * TAU) / 9;
-      line(
-        c,
-        [
-          [Math.cos(a) * 19, Math.sin(a) * 19],
-          [Math.cos(a) * 28, Math.sin(a) * 28],
-        ],
-        "#e1d8a4",
-        2,
-      );
-    }
-    ellipse(c, 0, 0, 23, 24, "#70a76f", "#4d7f55", 2.5);
-    for (let x = -12; x <= 12; x += 8) {
-      c.beginPath();
-      c.ellipse(x, 0, 3, 20, 0, 0, TAU);
-      c.strokeStyle = "#558b5e";
-      c.lineWidth = 1.4;
-      c.stroke();
-    }
-    ellipse(c, -3, -16, 4, 4, "#f0cbd0", null);
-    ellipse(c, 4, -17, 4, 4, "#f0cbd0", null);
-    ellipse(c, 0, -21, 4, 4, "#f0cbd0", null);
+    for (const arm of ART.arms)
+      oval(c, arm.x, arm.y, arm.rx, arm.ry, col, ART.ink, ART.edge);
+    oval(
+      c,
+      ART.trunkX,
+      ART.trunkY,
+      ART.trunkRx,
+      ART.trunkRy,
+      col,
+      ART.ink,
+      ART.edge,
+    );
+    oval(
+      c,
+      ART.flowerX,
+      ART.flowerY,
+      ART.flowerRadius,
+      ART.flowerRadius,
+      ART.flowerFill,
+      ART.ink,
+      ART.flowerEdge,
+    );
+    oval(
+      c,
+      ART.flowerX,
+      ART.flowerY,
+      ART.flowerCenterRadius,
+      ART.flowerCenterRadius,
+      ART.flowerCenterFill,
+      null,
+    );
   } finally {
     ctx.restore();
   }

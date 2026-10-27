@@ -1,4 +1,47 @@
-import { TAU, ellipse, legacyLine as line } from "../drawing.js";
+import { oval } from "../drawing.js";
+import { simpleAntennae, walkingLegs } from "./_minimal.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 2.2,
+  fallback: "#9c6b4b",
+  rearX: 13,
+  rearRadius: 11,
+  thoraxX: -1,
+  thoraxRadius: 7,
+  headX: -15,
+  headRadius: 8,
+  legRoots: Object.freeze([-6, 2, 10]),
+  legs: Object.freeze({
+    color: "#55604a",
+    width: 2.4,
+    rootY: 6,
+    kneeY: 14,
+    footY: 21,
+    stride: 2.8,
+    kneeOffset: -4,
+    footOffset: 2,
+    kneeWave: 0.3,
+    wave: 1.9,
+    speed: 9,
+  }),
+  antenna: Object.freeze({
+    color: "#55604a",
+    width: 1.6,
+    bend: 0.55,
+    rise1: 4,
+    rise2: 7,
+  }),
+  antennaX: -20,
+  antennaSpread: 4,
+  antennaLength: 9,
+  antennaSwayScale: 0.25,
+  swayAmp: 1.5,
+  swaySpeed: 8,
+  phaseX: 0.023,
+  phaseY: 0.017,
+});
 
 export const order = 3;
 export const definition = {
@@ -20,43 +63,51 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      t = time,
-      dark = "#3e4938",
-      walk = Math.sin(t * 9 + (m.x || 0)) * 3;
+      t = Number.isFinite(time) ? time : 0,
+      phase = (entity.x || 0) * ART.phaseX + (entity.y || 0) * ART.phaseY,
+      sway = Math.sin(t * ART.swaySpeed + phase) * ART.swayAmp,
+      col = def?.color || ART.fallback;
 
-    const queen = m.type === "queen";
-    for (let side of [-1, 1])
-      for (let i = 0; i < 3; i++) {
-        const x = -12 + i * 12;
-        line(
-          c,
-          [
-            [x, side * 6],
-            [x + walk - 4, side * 17],
-            [x + walk + 5, side * 24],
-          ],
-          dark,
-          2,
-        );
-      }
+    walkingLegs(c, t, phase, ART.legRoots, ART.legs);
 
-    ellipse(c, 15, 0, 14, 11, def.color, dark, 2);
-    ellipse(c, -5, 0, 9, 8, def.color, dark, 2);
-    ellipse(c, -19, 0, 11, 11, def.color, dark, 2);
-    for (const side of [-1, 1]) {
-      line(
-        c,
-        [
-          [-23, side * 6],
-          [-31, side * 12],
-          [-34, side * 8],
-        ],
-        dark,
-        1.7,
-      );
-      ellipse(c, -24, side * 4, 1.7, 1.7, "#fff0cc", null);
-    }
+    oval(
+      c,
+      ART.rearX,
+      0,
+      ART.rearRadius,
+      ART.rearRadius,
+      col,
+      ART.ink,
+      ART.edge,
+    );
+    oval(
+      c,
+      ART.thoraxX,
+      0,
+      ART.thoraxRadius,
+      ART.thoraxRadius,
+      col,
+      ART.ink,
+      ART.edge,
+    );
+    oval(
+      c,
+      ART.headX,
+      0,
+      ART.headRadius,
+      ART.headRadius,
+      col,
+      ART.ink,
+      ART.edge,
+    );
+    simpleAntennae(
+      c,
+      ART.antennaX,
+      ART.antennaSpread,
+      ART.antennaLength,
+      sway * ART.antennaSwayScale,
+      ART.antenna,
+    );
   } finally {
     ctx.restore();
   }

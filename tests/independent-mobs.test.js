@@ -33,7 +33,6 @@ test("each circular segment has independent health, contribution credit and drop
   world.damageMob(target, target.hp, player);
   assert.equal(world.mobs.size, 6);
   assert.equal(player.profile.kills, 1);
-  assert.equal(player.profile.quest.kills, 1);
   assert.equal(events.filter(event => event.type === "kill").length, 1);
   assert.equal(events.find(event => event.type === "kill").id, target.id);
   assert.ok(world.drops.size > 0);

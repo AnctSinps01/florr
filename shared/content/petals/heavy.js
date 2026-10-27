@@ -10,6 +10,19 @@ import {
   antennae,
 } from "../drawing.js";
 
+const ART = Object.freeze({
+  fallbackBody: "#8c9295",
+  border: "#535e55",
+  bodyStroke: 1.8,
+  facet: "#b9beb9",
+  crease: "#656f68",
+  creaseStroke: 1.5,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  bobSpeed: 8,
+  bobAmplitude: 2.4,
+});
+
 export const order = 17;
 export const definition = {
   name: "Heavy",
@@ -31,8 +44,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       type = "heavy",
       col = def?.color;
     time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
+      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
     polygon(
       c,
@@ -45,9 +58,9 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [-3, 10],
         [-10, 5],
       ],
-      col || "#8c9295",
-      "#535e55",
-      1.8,
+      col || ART.fallbackBody,
+      ART.border,
+      ART.bodyStroke,
     );
     polygon(
       c,
@@ -57,7 +70,7 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [4, -6],
         [1, -1],
       ],
-      "#b9beb9",
+      ART.facet,
       null,
     );
     line(
@@ -67,8 +80,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [7, 4],
         [6, 7],
       ],
-      "#656f68",
-      1.5,
+      ART.crease,
+      ART.creaseStroke,
     );
   } finally {
     ctx.restore();

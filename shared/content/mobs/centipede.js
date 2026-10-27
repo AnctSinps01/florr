@@ -1,14 +1,33 @@
-import {
-  TAU,
-  INK,
-  BORDER,
-  shape,
-  oval,
-  line,
-  polygon,
-  eyes,
-  antennae,
-} from "../drawing.js";
+import { oval, polygon } from "../drawing.js";
+import { simpleAntennae } from "./_minimal.js";
+
+// Per-type art config; this file owns every visual value its draw uses.
+const ART = Object.freeze({
+  ink: "#55604a",
+  edge: 1.8,
+  fallback: "#b77b58",
+  bodyRadius: 23.5,
+  headShade: 0.86,
+  headCoreX: -6,
+  headCoreRadius: 12,
+  tailWidth: 1.6,
+  antenna: Object.freeze({
+    color: "#55604a",
+    width: 1.6,
+    bend: 0.55,
+    rise1: 4,
+    rise2: 7,
+  }),
+  antennaX: -18,
+  antennaSpread: 6,
+  antennaLength: 20,
+  antennaSwayScale: 0.4,
+  swayAmp: 2.2,
+  swaySpeed: 9,
+  segmentWave: 0.72,
+  phaseX: 0.023,
+  phaseY: 0.017,
+});
 
 export const order = 11;
 export const definition = {
@@ -37,61 +56,46 @@ export function drawSegment(
   const index = Number.isFinite(segmentIndex) ? segmentIndex : 0;
   const count = Math.max(1, Number.isFinite(segmentCount) ? segmentCount : 1);
   const time = Number.isFinite(t) ? t : 0;
-  const sway = Math.sin(time * 9 + phase + index * 0.72) * 2.2;
-  const col = def?.color || "#b29860";
+  const sway =
+    Math.sin(time * ART.swaySpeed + phase + index * ART.segmentWave) * ART.swayAmp;
+  const col = def?.color || ART.fallback;
   const head = index <= 0;
   const tail = index >= count - 1;
   c.save();
   try {
-    // Legs sweep toward local +X (backward); all endpoints stay inside the flash-safe bounds.
-    for (const s of [-1, 1]) {
-      const pairs = head ? 1 : 2;
-      for (let leg = 0; leg < pairs; leg++) {
-        const rootX = 5 + leg * 5;
-        const rootY = s * (10 + leg * 5);
-        const kneeX = rootX + 8 + sway * (leg ? -0.35 : 0.35);
-        const kneeY = s * (23 + leg * 2);
-        const footX = rootX + 17 + sway * (leg ? 0.25 : -0.2);
-        const footY = s * (31 + leg * 3);
-        line(
-          c,
-          [
-            [rootX, rootY],
-            [kneeX, kneeY],
-            [footX, footY],
-          ],
-          "#806344",
-          1.8,
-        );
-      }
-    }
     oval(
       c,
       0,
       0,
-      24,
-      24,
-      head ? (col ? shadeCentipedeColor(col) : "#9f6e4e") : col,
-      INK,
-      1.8,
+      ART.bodyRadius,
+      ART.bodyRadius,
+      head ? shadeCentipedeColor(col) : col,
+      ART.ink,
+      ART.edge,
     );
-    oval(c, -7, -8, 5.5, 3.2, "#d9c48e88", null, 1, -0.45);
     if (head) {
-      eyes(c, -15, 8, 2.4);
-      antennae(c, -17, 9, 24, sway * 0.45, "#6d5b3e");
+      oval(c, ART.headCoreX, 0, ART.headCoreRadius, ART.headCoreRadius, col, null);
+      simpleAntennae(
+        c,
+        ART.antennaX,
+        ART.antennaSpread,
+        ART.antennaLength,
+        sway * ART.antennaSwayScale,
+        ART.antenna,
+      );
     }
-    if (tail) {
-      for (const s of [-1, 1])
-        line(
-          c,
-          [
-            [19, s * 5],
-            [29, s * (9 + sway * 0.25)],
-          ],
-          "#6d5b3e",
-          1.6,
-        );
-    }
+    if (tail)
+      polygon(
+        c,
+        [
+          [20, -7],
+          [30, 0],
+          [20, 7],
+        ],
+        col,
+        ART.ink,
+        ART.tailWidth,
+      );
     return true;
   } finally {
     c.restore();
@@ -101,35 +105,23 @@ function shadeCentipedeColor(color) {
   // Keep the head a little darker while preserving arbitrary catalog colors.
   if (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)) return color;
   const n = parseInt(color.slice(1), 16);
-  const r = Math.max(0, ((n >> 16) & 255) * 0.86) | 0;
-  const g = Math.max(0, ((n >> 8) & 255) * 0.86) | 0;
-  const b = Math.max(0, (n & 255) * 0.86) | 0;
+  const r = Math.max(0, ((n >> 16) & 255) * ART.headShade) | 0;
+  const g = Math.max(0, ((n >> 8) & 255) * ART.headShade) | 0;
+  const b = Math.max(0, (n & 255) * ART.headShade) | 0;
   return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
 export const showLabel = (entity) => !(entity.chainIndex > 0);
 
 // Caller supplies positioning/rotation; mobs use radius/24, petals their icon size.
 export function draw(ctx, entity = {}, time = 0, def = definition) {
-  ctx.save();
-  try {
-    const c = ctx,
-      m = entity,
-      type = "centipede",
-      col = def?.color;
-    time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
-    return drawSegment(
-      ctx,
-      entity.partIndex ?? entity.chainIndex ?? 0,
-      entity.partCount ?? entity.chainLength ?? 1,
-      time,
-      def,
-      (entity.x || 0) * 0.023 + (entity.y || 0) * 0.017,
-    );
-  } finally {
-    ctx.restore();
-  }
+  return drawSegment(
+    ctx,
+    entity.partIndex ?? entity.chainIndex ?? 0,
+    entity.partCount ?? entity.chainLength ?? 1,
+    time,
+    def,
+    (entity.x || 0) * ART.phaseX + (entity.y || 0) * ART.phaseY,
+  );
 }
 
 // Type-owned gameplay; the world only knows the lifecycle contracts.

@@ -10,6 +10,20 @@ import {
   antennae,
 } from "../drawing.js";
 
+const ART = Object.freeze({
+  fallbackBody: "#e58e82",
+  border: "#64745a",
+  outlineStroke: 4.5,
+  branchStroke: 2.7,
+  baseRx: 5,
+  baseRy: 1.5,
+  baseStroke: 1,
+  phaseX: 0.023,
+  phaseY: 0.017,
+  bobSpeed: 8,
+  bobAmplitude: 2.4,
+});
+
 export const order = 11;
 export const definition = {
   name: "Coral",
@@ -32,8 +46,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       type = "coral",
       col = def?.color;
     time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * 0.023 + (m.y || 0) * 0.017,
-      walk = Math.sin(time * 8 + phase) * 2.4;
+    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
+      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
     const branches = [
       [
@@ -60,9 +74,19 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
         [9, 0],
       ],
     ];
-    for (const b of branches) line(c, b, BORDER, 4.5);
-    for (const b of branches) line(c, b, col || "#e58e82", 2.7);
-    oval(c, 0, 9, 5, 1.5, col || "#e58e82", BORDER, 1);
+    for (const b of branches) line(c, b, ART.border, ART.outlineStroke);
+    for (const b of branches)
+      line(c, b, col || ART.fallbackBody, ART.branchStroke);
+    oval(
+      c,
+      0,
+      9,
+      ART.baseRx,
+      ART.baseRy,
+      col || ART.fallbackBody,
+      ART.border,
+      ART.baseStroke,
+    );
   } finally {
     ctx.restore();
   }
