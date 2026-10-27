@@ -47,6 +47,16 @@ export function validateContent(group, id, module) {
   if (group === "mobs" && def.baseSize !== undefined &&
       (!Number.isFinite(def.baseSize) || def.baseSize <= 0))
     throw new Error(`${where}: definition.baseSize must be positive`);
+  if (group === "mobs" && def.xpTable !== undefined) {
+    if (!Array.isArray(def.xpTable) || !def.xpTable.length ||
+        def.xpTable.some(value => !Number.isFinite(value) || value < 0))
+      throw new Error(`${where}: definition.xpTable must be a nonempty array of nonnegative multipliers`);
+  }
+  if (group === "petals") for (const field of ["speedTable", "spinTable"])
+    if (def[field] !== undefined &&
+        (!Array.isArray(def[field]) || !def[field].length ||
+         def[field].some(value => !Number.isFinite(value) || value < 0)))
+      throw new Error(`${where}: definition.${field} must be a nonempty array of nonnegative multipliers`);
   if (module.behavior !== undefined) {
     if (!module.behavior || typeof module.behavior !== "object") throw new Error(`${where}: behavior must be an object`);
     for (const [hook, fn] of Object.entries(module.behavior)) {

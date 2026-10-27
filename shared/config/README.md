@@ -6,7 +6,7 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| [`balance.js`](balance.js) | 花盘半径、击退、aggro 倍率、怪物基础尺寸/成长表、固定护甲表 |
+| [`balance.js`](balance.js) | 花盘半径、击退、aggro 倍率、怪物基础尺寸/成长表、经验倍率表、固定护甲表 |
 | [`simulation.js`](simulation.js) | tick 率、快照率、快照可见边距、训练假人DPS重置、掉落飞行时长 |
 | [`progression.js`](progression.js) | 经验曲线和升级门槛 |
 | [`talents.js`](talents.js) | 天赋树、点数预算和校验 |

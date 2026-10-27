@@ -21,9 +21,10 @@
 - 全游戏字体与黑边统一使用 [typography.js](<../public/typography.js>) 和UI配置 `GAME_TEXT`：Segoe UI/700，`outlineRatio` 当前用户手调0.10，线宽按实际字号算；HUD、提示窗、玩家/mob、伤害数字、数量角标和DOM不再维护各自描边。限宽文字按均匀缩后字号算，避免压扁导致黑边比例失真。血条颜色/残影时长在 `STATUS_BAR_STYLE` / `HEALTH_TRAIL`，mob尺寸在 `MOB_STATUS`。
 
 - 左上无背景板的血条/较短经验条均为胶囊形，名字字号较大；经验平时显示lv，悬停显示本级已有/本级所需，数字支持k/m/b。主体下有小血条；本人不显示ID，他人血条下左名字右lv，lv取主副槽最高装备稀有度色。
-- 等级色唯一入口 [rarities.js](<../shared/rarities.js>)；经验曲线入口 [progression.js](<../shared/progression.js>) 的 `XP_CURVE={base:60,ratio:1.1}`，0→1为base，后面逐级乘比例后Math.round。保留角色从Lv1开始，新曲线Lv1→2为66；profile.xp是本级余量，旧档超过门槛按新曲线结转，不降级。
-- X天赋面板：总点数=等级×2，图标数量角标显示剩余，复用库存角标。定义在 [talents.js](<../shared/talents.js>)：root花费1点，后续生命+20%至+100%各2点，先父后子；结果服务端校验并保存到profile.talents。
-- 天赋取最高已解锁的绝对生命比例，不连乘父节点。基础为100+(level−1)×12，乘天赋后再加花瓣额外生命；购买不治疗、不重建花瓣。当前节点与成本只是初版可调数据，不得在UI和服务器各维护一套。
+- 等级色唯一入口 [rarities.js](<../shared/rarities.js>)；经验曲线入口 [progression.js](<../shared/progression.js>) 的 `XP_CURVE`：Lv1→2为15，早期每级×1.274、取整到Lv30→31约16745，之后每级×1.1275并取整；等级无上限。profile.xp是本级余量，旧档超过门槛按新曲线结转，不降级。
+- 玩家基础生命/体伤也由 [progression.js](<../shared/progression.js>) 的 `PLAYER_STAT_CURVE` 提供：Lv1 216生命/27体伤，等比到Lv60的11634/1454，Lv60后数值封顶但角色等级无上限。体伤每 `PLAYER_BODY_HIT_INTERVAL`（0.25秒）对接触 mob 结算一次，并受护甲减免。
+- X天赋面板：总点数=等级×2，图标数量角标显示剩余，复用库存角标。定义在 [talents.js](<../shared/talents.js>)：root花费1点，后续生命/转速/冷却/花瓣延伸四条链各3–5个节点、每节点2点，先父后子；结果服务端校验并保存到profile.talents。
+- 天赋同分支只取最高已解锁档位，不连乘。基础生命由 `PLAYER_STAT_CURVE.health` 提供，乘生命天赋后再加花瓣额外生命；转速天赋直接给总公转速度加固定弧度/秒，冷却天赋按 `基础reload × (1 - reloadBonus)` 缩短 petal cooldown（最高 -75%），延伸天赋只给**进攻/延展位**的轨道半径加固定单位，普通位和防御位使用 `PETAL_ORBIT` 中的固定基础值。购买不治疗、不重建花瓣。
 - [ui-config.js](<../public/ui-config.js>) 新增PLAYER_HUD、PLAYER_STATUS、COUNT_BADGE、TALENT_LAYOUT。协议见 [PROTOCOL.md](<PROTOCOL.md>)，配置见 [UI_CONFIGURATION.md](<UI_CONFIGURATION.md>)。本轮未执行测试或浏览器验证，服务端修改需要用户应用后刷新。
 
 ## 配置入口
@@ -81,7 +82,7 @@
 - reload 使用暗底和角速度 `nω`、`(n+1)ω` 两射线之间的本色扇区，`ω=2π/reload时长`。暗色由 RGB 各通道固定减量并截断到0–255产生，alpha 不变。完成后接回耐久显示。
 - 从槽里拖起且未松手，卡仍实时读取来源槽的耐久与 reload；松手后的换位、卸下、归位使用原有去向规则。
 - 背包和合成不保留选中白边。背包点卡优先空主槽、再空副槽，无空位则抬起放回。堆叠无透视偏移，取走高等级最后一张会露出剩余低等级卡。
-- 合成普通暂移5张，12张时网格留7张；Shift 暂移全部。展示位不是持久选中状态，完成后清空，按服务端 `consumed` 精确返余；普通失败5−2返3。等待合成结果时即使关闭面板也先保留材料，结算后返余，避免提前返还已经消耗的卡。
+- 合成普通点击每次向预览暂移5张，重复点同一堆叠继续累加；Shift 暂移全部。展示位不是持久选中状态，点预览位可返还；完成后清空，按服务端 `consumed` 精确返余；普通失败5−2返3。等待合成结果时即使关闭面板也先保留材料，结算后返余，避免提前返还已经消耗的卡。
 - 服务端先发 profile 再发 craft 事件，不能在 profile 到达时提前结束等待或重复扣显示数量。reload 快照含剩余 `cooldown`，不能只靠 ready 开关伪造进度。
 - 参数统一在 UI 配置入口；绘图代码保留旧两常量的兼容 re-export，不另存一份参数。
 
@@ -91,7 +92,7 @@
 
 | 位置 | 交接时数值 |
 | --- | --- |
-| [balance.js](<../shared/balance.js>) | 花盘半径24；受击击退 **6**；aggro 全局倍率1.5；mob 血量/伤害按 `MOB_RARITY_TABLE` 的每阶倍率表取值（普通到超级各一行）；半径 = `baseSize × (该阶size / 普通阶size)`，`baseSize` 默认 `MOB_BASE_SIZE`，mob 私有 `definition.baseSize` 可覆盖最低阶大小、不改变比例；mob 不保存私有 radius；`MOB_ARMOR_TABLE` 提供按阶固定护甲，mob 私有 `definition.armor` 可覆盖；毒伤不吃护甲；`MOB_GROWTH` 仅作超范围兼容 |
+| [balance.js](<../shared/balance.js>) | 花盘半径24；受击击退 **6**；aggro 全局倍率1.5；mob 血量/伤害按 `MOB_RARITY_TABLE` 的每阶表取值（所有 mob 基础 hp/damage 已统一为1，表值即最终值，普通到超级各一行）；半径 = `baseSize × (该阶size / 普通阶size)`，`baseSize` 默认 `MOB_BASE_SIZE`，mob 私有 `definition.baseSize` 可覆盖最低阶大小、不改变比例；mob 不保存私有 radius；`MOB_ARMOR_TABLE` 提供按阶固定护甲，mob 私有 `definition.armor` 可覆盖；毒伤不吃护甲；mob 经验使用 `definition.xp × MOB_XP_TABLE`，mob 私有 `definition.xpTable` 可覆盖；`MOB_GROWTH` 仅作超范围兼容 |
 | [petal-physics.js](<../shared/petal-physics.js>) | 吸附 `radiusMultiplier=4.5`、`weight=56`；其他弹簧和接触参数也按当前源码保留 |
 | [ui-config.js](<../public/ui-config.js>) | `CARD_RELOAD_SPIN_N=3`、`CARD_DARKEN_AMOUNT=42`；有卡边框2.6，空卡边框1.6，内边距派生为1+2.6/2=2.3 |
 

@@ -10,7 +10,7 @@
 
 服务器返回`welcome`，包含`id,token,world,catalogVersion,profile,tickRate:25,snapshotRate:10`。token为48位随机hex，只发送给自己。一个token只允许一个活动玩家，接管时旧连接4001关闭，旧客户端停止自动重连，可手动接管；普通断线指数退避重连。
 
-`profile`字段：`name,level,xp,kills,inventory,loadout,reserve,talents`。`xp` 是当前等级已有经验，升级扣去本级门槛后保留余量，不是累计总经验；门槛使用 [progression.js](<../shared/progression.js>) 的 `XP_CURVE`（0→1基础60，之后逐级×1.1并四舍五入）。`talents` 是已解锁节点ID数组，旧档缺省空数组；存档加载时验证父依赖与等级预算。
+`profile`字段：`name,level,xp,kills,inventory,loadout,reserve,talents`。`xp` 是当前等级已有经验，升级扣去本级门槛后保留余量，不是累计总经验；门槛使用 [progression.js](<../shared/progression.js>) 的 `XP_CURVE`：Lv1→2为15，早期每级×1.274、取整到Lv30→31约16745，之后每级×1.1275取整；等级无上限。`talents` 是已解锁节点ID数组，旧档缺省空数组；存档加载时验证父依赖与等级预算。
 
 - `inventory`键为`basic:0`等类型/稀有度组合，数量包括**主槽和副槽**已经占用的卡。
 - `loadout`为主槽，`reserve`为副槽，均为`{type,rarity}`或null数组，槽数随等级解锁，最多10。
@@ -49,9 +49,9 @@
 
 ## 天赋与玩家状态显示
 
-`unlockTalent` 使用 `{ "type": "unlockTalent", "node": "root" }` 格式。总天赋点为等级×2，剩余=总量−已解锁节点成本。当前 root 花费1点，生命链后续节点各2点，必须先解锁父节点；死亡、未知节点、重复解锁、缺前置或点数不足返回 error，不扣点。成功发送更新后的本人profile，无单独的天赋结果消息。
+`unlockTalent` 使用 `{ "type": "unlockTalent", "node": "root" }` 格式。总天赋点为等级×2，剩余=总量−已解锁节点成本。当前 root 花费1点，生命/转速/冷却/花瓣延伸四条链后续节点各2点，必须先解锁父节点；死亡、未知节点、重复解锁、缺前置或点数不足返回 error，不扣点。成功发送更新后的本人profile，无单独的天赋结果消息。
 
-最大生命=`(100+(level-1)×12)×(1+最高已解锁生命加成)+花瓣额外生命`。节点 +20%/+40% 等相对基础，是替换而非累加或连乘。购买保留当前hp，不额外治疗，不重建花瓣；既有升级回血规则保留。天赋随存档保存。
+最大生命=`PLAYER_STAT_CURVE.health(level)×(1+最高已解锁生命加成)+花瓣额外生命`。基础生命从Lv1的216等比到Lv60的11634，Lv60后封顶；等级本身无上限。体伤每 `PLAYER_BODY_HIT_INTERVAL` 秒对接触 mob 结算一次，并受固定护甲减免。节点 +20%/+40% 等相对基础，是替换而非累加或连乘。购买保留当前hp，不额外治疗，不重建花瓣；既有升级回血规则保留。天赋随存档保存。
 
 左上只绘制血量/经验胶囊，不绘制背景板；经验默认显示lv，悬停显示本级已有/升级所需，数字支持k/m/b。所有花主体下有小血条；本人不显示名字，他人血条下左名字右lv，lv颜色按highestRarity使用共享等级色表。
 
@@ -61,9 +61,9 @@
 
 `PETAL_ATTRACTION.radiusMultiplier`控制围绕预期轨道点的感知圈倍数，`weight`控制力度（0关闭）；显式`range`可覆盖碰撞边界外扩距离。按轨道点到怪物碰撞圆的距离选择最近目标并计算线性衰减，力的方向从实际花瓣指向怪物中心。实际花瓣被拉走不带走感知圈，怪物不受反作用。参数修改需重启。
 
-主体与怪物成长集中在 [shared/balance.js](../shared/balance.js)：`FLOWER_RADIUS`统一花朵绘制及碰撞；怪物血量、伤害按 `MOB_RARITY_TABLE` 的 `hp / damage` 乘基础值。半径 = 最低阶 `baseSize × (该阶size / 普通阶size)`；`baseSize` 默认取 `MOB_BASE_SIZE`，mob 私有 `definition.baseSize` 可覆盖最低阶大小，但不改变各阶比例；mob 不再保存 `radius`。表索引与 `RARITIES` 对齐（普通到超级）。`MOB_GROWTH` 仅用于超出表范围的兼容场景。怪物默认按 `MOB_ARMOR_TABLE` 获得固定点数护甲；怪物 `definition.armor` 可提供私有表覆盖全局表。实际伤害为 `max(0, 来伤 - armor)`，完全挡下时不扣血、不写受伤状态、不发伤害事件；毒伤不受护甲影响。花瓣稀有度成长不受此改动影响。训练假人使用同一碰撞、花瓣损耗和伤害事件，自身无限生命、不移动、无奖励，但接触会正常伤害玩家。
+主体与怪物成长集中在 [shared/balance.js](../shared/balance.js)：`FLOWER_RADIUS`统一花朵绘制及碰撞；怪物血量、伤害按 `MOB_RARITY_TABLE` 的 `hp / damage` 取值；所有 mob 的基础 hp/damage 统一为1，因此表值就是最终值。半径 = 最低阶 `baseSize × (该阶size / 普通阶size)`；`baseSize` 默认取 `MOB_BASE_SIZE`，mob 私有 `definition.baseSize` 可覆盖最低阶大小，但不改变各阶比例；mob 不再保存 `radius`。表索引与 `RARITIES` 对齐（普通到超级）。`MOB_GROWTH` 仅用于超出表范围的兼容场景。怪物默认按 `MOB_ARMOR_TABLE` 获得固定点数护甲；怪物 `definition.armor` 可提供私有表覆盖全局表。实际伤害为 `max(0, 来伤 - armor)`，完全挡下时不扣血、不写受伤状态、不发伤害事件；毒伤不受护甲影响。花瓣稀有度成长不受此改动影响。训练假人使用同一碰撞、花瓣损耗和伤害事件，自身无限生命、不移动、无奖励，但接触会正常伤害玩家。
 
-实体接触只取消相对法线向内速度，保留切向速度，没有接触摩擦或碰撞反弹；感知吸附也不能穿入实体。每对就绪花瓣/怪物每tick最多一次伤害，每对花朵身体/怪物每tick最多一次伤害，不再有0.28/0.65秒接触间隔。毒伤按原每秒数值乘当前dt结算。冷却花瓣不碰撞。生成/重生清空旧动量。
+实体接触只取消相对法线向内速度，保留切向速度，没有接触摩擦或碰撞反弹；感知吸附也不能穿入实体。每对就绪花瓣/怪物每tick最多一次伤害，每对花朵身体/怪物每tick最多一次伤害，不再有0.28/0.65秒接触间隔。毒伤按原每秒数值乘当前dt结算。毒伤不叠加：同一目标只保留最高 `poison` 值；任意毒命中刷新3秒持续时间，只有更高毒伤才更新数值和 `poisonOwner`，较低毒伤不会覆盖强毒。冷却花瓣不碰撞。生成/重生清空旧动量。
 
 ## 快照和事件
 

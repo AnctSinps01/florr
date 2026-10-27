@@ -127,7 +127,7 @@ function addDamageNumber(e) {
 import { mobCircles } from "/shared/mob-bodies.js";
 
 const mobDeaths = new Map(), deadMobIds = new Map(), visibleMobs = new Map(),
-  petalDeaths = new Map(), petalHp = new Map();
+  petalDeaths = new Map(), petalHp = new Map(), deadFlowerAngles = new Map();
 function queueMobDeath(e) {
   const now = performance.now();
   let source = visibleMobs.get(e.id) || snapshot?.mobs.find(m => m.id === e.id);
@@ -252,7 +252,9 @@ function cancelMoves() {
   for (const id of pendingMoves.keys()) finishMove(id, false);
 }
 function moveEquipment(from, to) {
-  if (pendingMoves.size || craftMode || !snapshot?.players.find(p => p.id === myId)?.alive)
+  const clearingSlot = to?.bank === "inventory" && from?.bank !== "inventory";
+  if (pendingMoves.size || (craftMode && !clearingSlot) ||
+      !snapshot?.players.find(p => p.id === myId)?.alive)
     return Promise.resolve(false);
   const requestId = "move-" + Date.now() + "-" + (++moveSequence);
   return new Promise(resolve => {
@@ -399,6 +401,7 @@ function handle(m) {
       mobDeaths.clear();
       petalDeaths.clear();
       petalHp.clear();
+      deadFlowerAngles.clear();
       deadMobIds.clear();
       visibleMobs.clear();
       ui?.cancel();
@@ -601,7 +604,7 @@ function renderProfile() {
   if (!profile) return;
   talentPending = false;
   const talents = talentState(profile), info = $("talentInfo");
-  if (info) info.textContent = `可用天赋点 ${talents.available} / ${talents.total} · 已用 ${talents.spent} · 生命加成 +${Math.round(talents.healthBonus * 100)}%`;
+  if (info) info.textContent = `可用天赋点 ${talents.available} / ${talents.total} · 已用 ${talents.spent} · 生命+${Math.round(talents.healthBonus * 100)}% · 转速+${talents.spinBonus.toFixed(1)} · 冷却-${Math.round(talents.reloadBonus * 100)}% · 延伸+${Math.round(talents.rangeBonus)}`;
   $("playerName").textContent = profile.name;
   $("playerLevel").textContent = `Lv. ${profile.level}`;
   $("xpText").textContent = `${profile.xp} / ${xpForLevel(profile.level)} XP`;
@@ -749,15 +752,15 @@ function stageCraftMaterial(petal, all = false, originRect) {
       !snapshot?.players.find(player => player.id === myId)?.alive) return;
   const available = craftAvailable(petal.type, petal.rarity);
   if (!available) return;
-  const count = all ? available : Math.min(5, available);
   const same = craftMaterial?.type === petal.type && craftMaterial.rarity === petal.rarity;
-  if (same && craftMaterial.count === count && craftMaterial.all === all) return;
   if (!same && craftMaterial) releaseCraftMaterial();
-  const previousCount = same ? craftMaterial.count : 0;
-  const material = { type: petal.type, rarity: petal.rarity, count, all: !!all };
+  const previousCount = same ? craftMaterial.count : 0,
+    nextCount = all ? available : Math.min(available, previousCount + 5);
+  if (same && nextCount === previousCount && craftMaterial.all === !!all) return;
+  const material = { type: petal.type, rarity: petal.rarity, count: nextCount, all: !!all };
   craftMaterial = material;
-  if (count > previousCount) ui?.animateCraftStage?.(material, originRect, count - previousCount);
-  else if (count < previousCount) ui?.animateCraftRelease?.(material, previousCount - count);
+  if (nextCount > previousCount) ui?.animateCraftStage?.(material, originRect, nextCount - previousCount);
+  else if (nextCount < previousCount) ui?.animateCraftRelease?.(material, previousCount - nextCount);
   $("craftResult").textContent = "";
   renderCraft();
 }
@@ -1184,6 +1187,21 @@ function flower(c, p, t, self = false) {
   }
   c.restore();
 }
+function deadFlower(c, p, angle) {
+  const radius = FLOWER_RADIUS, bodyScale = radius / 24;
+  c.save();
+  try {
+    c.translate(p.x, p.y);
+    ellipse(c, PLAYER_ART.shadowX * bodyScale, PLAYER_ART.shadowY * bodyScale + 5,
+      PLAYER_ART.shadowRx * bodyScale * 1.1, PLAYER_ART.shadowRy * bodyScale * 0.8,
+      PLAYER_ART.shadowColor, null);
+    c.rotate(angle);
+    c.scale(bodyScale, bodyScale);
+    drawFlowerBody(c, { dead: true, player: p });
+  } finally {
+    c.restore();
+  }
+}
 function mob(c, m, t, death = null) {
   const def = MOBS[m.type] || MOBS.ladybug,
     r = m.radius || MOB_BASE_RADIUS;
@@ -1532,6 +1550,11 @@ function frame(now) {
     renderedScene = scene;
     players = scene.players;
     updatePetalDeaths(players, now);
+    for (const player of players) {
+      if (player.alive) deadFlowerAngles.delete(player.id);
+      else if (!deadFlowerAngles.has(player.id))
+        deadFlowerAngles.set(player.id, Math.random() * TAU);
+    }
     for (const [id, until] of deadMobIds) if (now >= until && !scene.mobs.some(m => m.id === id)) deadMobIds.delete(id);
     for (const [id, death] of mobDeaths) {
       death.progress = clamp((now - death.born) / MOB_DEATH.duration, 0, 1);
@@ -1598,6 +1621,7 @@ function frame(now) {
       ...[...mobDeaths.values()].map(death => ({ kind: "mob-death", e: death.model, death })),
       ...[...petalDeaths.values()].map(death => ({ kind: "petal-death", e: death })),
       ...players.filter((p) => p.alive).map((p) => ({ kind: "flower", e: p })),
+      ...players.filter((p) => !p.alive).map((p) => ({ kind: "dead-flower", e: p })),
     ].sort((a, b) => a.e.y - b.e.y);
     for (const { kind, e, death } of entities) {
       const bodyReach = e.segments?.reduce((reach, circle) => Math.max(reach,
@@ -1613,6 +1637,7 @@ function frame(now) {
         continue;
       if (kind === "mob-death") mob(ctx, e, death.poseTime, death);
       else if (kind === "petal-death") petalDeath(ctx, e);
+      else if (kind === "dead-flower") deadFlower(ctx, e, deadFlowerAngles.get(e.id) || 0);
       else if (kind === "mob") mob(ctx, e, t);
       else flower(ctx, e, t, e.id === myId);
     }
@@ -1714,6 +1739,7 @@ ui = new CanvasUI({
     togglePanel,
     toggleInventoryLayout,
     stageCraft: stageCraftMaterial,
+    releaseCraft: () => { if (craftMode && !craftPending) releaseCraftMaterial(); },
     freeCount,
     move: moveEquipment,
     swapSlot,

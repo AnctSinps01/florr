@@ -44,10 +44,10 @@ export function cleanName(value) {
 export function validateProfile(raw) {
   const p = freshProfile(cleanName(raw?.name));
   if (!raw || typeof raw !== "object") return p;
-  p.level = Math.max(1, Math.min(100, Math.floor(Number(raw.level) || 1)));
+  p.level = Math.max(1, Math.floor(Number(raw.level) || 1));
   const savedXp = Number(raw.xp);
   p.xp = Number.isFinite(savedXp) ? Math.max(0, Math.floor(savedXp)) : 0;
-  while (p.level < 100 && p.xp >= xpForLevel(p.level)) {
+  while (p.xp >= xpForLevel(p.level)) {
     p.xp -= xpForLevel(p.level);
     p.level++;
   }

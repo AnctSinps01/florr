@@ -1,5 +1,6 @@
 import { PETALS, RARITIES, petalStats } from "/shared/catalog.js";
 import { compactStat } from "/shared/format.js";
+import { talentState } from "/shared/talents.js";
 import { gameFont, paintText } from "./typography.js";
 import { PETAL_TOOLTIP } from "./ui-config.js";
 
@@ -30,10 +31,11 @@ export function drawPetalTooltip(ctx, {
   if (!Number.isInteger(rarity) || !RARITIES[rarity]) return;
   const base = PETALS[petal.type], rank = RARITIES[rarity];
   const stats = petalStats(petal.type, rarity);
+  const reload = stats.reload * (1 - talentState(profile).reloadBonus);
   const rows = [
     ["伤害", compactStat(stats.damage)],
     ["耐久", compactStat(stats.hp)],
-    ["再生时间", `${compactStat(stats.reload)} 秒`],
+    ["再生时间", `${compactStat(reload)} 秒`],
   ];
   if (stats.heal) rows.push(["治疗", `${compactStat(stats.heal)} / 秒`]);
   if (stats.bonusHp) rows.push(["最大生命加成", `+${compactStat(stats.bonusHp)}`]);

@@ -256,7 +256,7 @@ export class CanvasUI {
     return { x: x - size / 2, y: y - size / 2, w: size, h: size };
   }
   blocksMouseFollow() {
-    return ["inventoryPanel", "craftWindow", "settingsModal"].some(shown);
+    return ["inventoryPanel", "craftWindow", "craftPanel", "talentWindow", "settingsModal"].some(shown);
   }
   get blocksWorldPointer() {
     return this.blockPointer || this.pointers.size > 0;
@@ -378,6 +378,8 @@ export class CanvasUI {
       if (
         ["slot", "petal"].includes(r.kind) &&
         !s.craftMode &&
+        !shown("craftWindow") &&
+        !shown("craftPanel") &&
         !s.dead &&
         s.connected &&
         r.petal &&
@@ -481,7 +483,7 @@ export class CanvasUI {
       this.drag = null;
       if (d.active) {
         const target =
-          !cancelled && !s.craftMode && !s.dead && s.connected
+          !cancelled && !s.craftMode && !shown("craftWindow") && !shown("craftPanel") && !s.dead && s.connected
             ? this.nearestSlot(p)
             : null;
         if (target) {
@@ -490,7 +492,7 @@ export class CanvasUI {
               { petal: d.petal, x: d.x, y: d.y });
           else this.returnCard(d.petal, d.x, d.y, d.from);
         } else {
-          if (!cancelled && !s.craftMode && !s.dead && s.connected && d.from.bank !== "inventory") {
+          if (!cancelled && !s.craftMode && !shown("craftWindow") && !shown("craftPanel") && !s.dead && s.connected && d.from.bank !== "inventory") {
             this.move(d.from, { bank: "inventory" }, { petal: d.petal, x: d.x, y: d.y });
             this.returnCard(d.petal, d.x, d.y);
           } else this.returnCard(d.petal, d.x, d.y, d.from);
@@ -525,10 +527,16 @@ export class CanvasUI {
     } else if (r.kind === "craftCell") {
       if (shown("craftWindow") && r.freeCount > 0)
         this.actions.stageCraft?.(r.petal, !!e?.shiftKey, r);
+    } else if (r.kind === "craftPreview") {
+      if (shown("craftWindow")) this.actions.releaseCraft?.();
     } else if (r.kind === "petal") {
       this.equipInventory(r.petal, r);
     } else if (r.kind === "slot") {
-      if (s.craftMode || s.dead || !s.connected) return;
+      if (s.dead || !s.connected) return;
+      if (s.craftMode || shown("craftWindow") || shown("craftPanel")) {
+        if (r.petal) this.move(r.from, { bank: "inventory" });
+        return;
+      }
       if (button === 2 && r.petal) {
         this.move(r.from, { bank: "inventory" });
         this.returnCard(r.petal, r.x + r.w / 2, r.y + r.h / 2);
@@ -548,7 +556,7 @@ export class CanvasUI {
     else if (!["panel", "scrollbar", "touch", "joystick"].includes(r.kind))
       this.actions.click(r.id);
   }
-  box(c, r, fill = CREAM, stroke = LINE, radius = 15, shadow = false) {
+  box(c, r, fill = CREAM, stroke = LINE, radius = 15, shadow = false, lineWidth = 1) {
     c.save();
     if (shadow) {
       c.shadowColor = UI_PALETTE.shadow;
@@ -562,7 +570,7 @@ export class CanvasUI {
     c.shadowColor = "transparent";
     if (stroke) {
       c.strokeStyle = stroke;
-      c.lineWidth = 1;
+      c.lineWidth = lineWidth;
       c.stroke();
     }
     c.restore();
@@ -607,7 +615,9 @@ export class CanvasUI {
           ? UI_PALETTE.secondaryHover
           : UI_PALETTE.secondary),
       options.stroke || (options.primary ? UI_PALETTE.primaryStroke : UI_PALETTE.secondaryStroke),
-      10,
+      options.radius ?? 10,
+      options.shadow ?? false,
+      options.borderWidth ?? 1,
     );
     this.text(
       c,
@@ -1126,7 +1136,8 @@ export class CanvasUI {
     const hp = Number(runtime.hp), maxHp = Number(runtime.maxHp);
     if (Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0)
       state.durability = clamp(hp / maxHp, 0, 1);
-    const reload = Number(petalStats(petal.type, petal.rarity)?.reload),
+    const reload = Number(petalStats(petal.type, petal.rarity)?.reload) *
+        (1 - talentState(s.profile).reloadBonus),
       now = Number.isFinite(this.now) ? this.now : performance.now();
     if (!(reload > 0)) return state;
     this.reloadClocks ||= new Map();
@@ -1189,7 +1200,7 @@ export class CanvasUI {
         }
         this.region(bank === "main" ? `slot-${i}` : `reserve-slot-${i}`, r, {
           kind: "slot", bank, slot: i, from: { bank, slot: i }, petal: hidden ? null : petal,
-          disabled: s.dead || !s.connected || s.craftMode || this.equipQueue.some(a => a.to.bank === bank && a.to.slot === i) });
+          disabled: s.dead || !s.connected || this.equipQueue.some(a => a.to.bank === bank && a.to.slot === i) });
       }
     }
     // Moving cards use the same rectangles for paint and pointer hit testing.
@@ -1391,43 +1402,33 @@ export class CanvasUI {
         area.y + size + PANEL_ART.inventory.emptyHintY, 10, MUTED);
     });
   }
-  craftTransferRect(transfer, now = performance.now()) {
-    const progress = clamp((now - transfer.born) / transfer.duration, 0, 1);
-    const eased = 1 - Math.pow(1 - progress, 3);
-    const liveTarget = transfer.direction === "in" ? this.craftPreviewRect
-      : (shown("craftWindow") ? this.craftTargets?.get(transfer.key)
-        : this.inventoryTargets?.get(transfer.key));
-    const target = liveTarget || transfer.to;
-    const rect = {};
-    for (const field of ["x", "y", "w", "h"])
-      rect[field] = transfer.from[field] + (target[field] - transfer.from[field]) * eased;
-    rect.y -= Math.sin(progress * Math.PI) * CARD_MOTION.craft.lift;
-    return rect;
+  craftTransferTarget(transfer) {
+    return (shown("craftWindow")
+      ? transfer.direction === "in"
+        ? this.craftPreviewRect
+        : this.craftTargets?.get(transfer.key) || this.craftPreviewRect
+      : this.inventoryTargets?.get(transfer.key)) || transfer.to;
   }
   animateCraftStage(material, originRect, quantity = material.count) {
     const now = performance.now(), key = material.type + ":" + material.rarity;
     this.craftTransfers ||= [];
     this.craftTransfers = this.craftTransfers.filter(transfer => transfer.key !== key || transfer.direction !== "out");
-    const source = originRect || this.craftTargets?.get(key) || this.inventoryTargets?.get(key) || this.craftPreviewRect;
-    const target = this.craftPreviewRect || source;
-    if (!source || !target || quantity <= 0) return;
+    const target = this.craftPreviewRect;
+    if (!target || quantity <= 0) return;
     this.craftTransfers.push({ key, petal: { type: material.type, rarity: material.rarity },
-      count: quantity, direction: "in", from: { ...source }, to: { ...target },
+      count: quantity, direction: "in", to: { ...target },
       born: now, duration: this.getState().prefs?.motion ? CARD_MOTION.craft.reducedDuration : CARD_MOTION.craft.duration });
   }
   animateCraftRelease(material, quantity = material.count) {
     const now = performance.now(), key = material.type + ":" + material.rarity;
     this.craftTransfers ||= [];
-    const incoming = this.craftTransfers.find(transfer => transfer.key === key && transfer.direction === "in");
-    const source = incoming ? this.craftTransferRect(incoming, now) : this.craftPreviewRect;
-    // A result can arrive while the card is still moving into the preview.
     this.craftTransfers = this.craftTransfers.filter(transfer => transfer.key !== key || transfer.direction !== "in");
     if (quantity <= 0) return;
     const target = (shown("craftWindow") ? this.craftTargets?.get(key) : this.inventoryTargets?.get(key))
-      || this.craftTargets?.get(key) || source;
-    if (!source || !target) return;
-    this.craftTransfers.push({ key, petal: { type: material.type, rarity: material.rarity }, count: quantity,
-      direction: "out", from: { ...source }, to: { ...target },
+      || this.craftPreviewRect;
+    if (!target) return;
+    this.craftTransfers.push({ key, petal: { type: material.type, rarity: material.rarity },
+      count: quantity, direction: "out", to: { ...target },
       born: now, duration: this.getState().prefs?.motion ? CARD_MOTION.craft.reducedDuration : CARD_MOTION.craft.duration });
   }
   craftReturningCount(type, rarity) {
@@ -1439,8 +1440,22 @@ export class CanvasUI {
     const now = performance.now();
     this.craftTransfers = (this.craftTransfers || []).filter(transfer => now - transfer.born < transfer.duration);
     for (const transfer of this.craftTransfers) {
-      const rect = this.craftTransferRect(transfer, now);
-      this.card(c, transfer.petal, rect, { count: transfer.count, noLabel: true });
+      const target = this.craftTransferTarget(transfer),
+        progress = clamp((now - transfer.born) / transfer.duration, 0, 1),
+        eased = 1 - Math.pow(1 - progress, 3),
+        size = target.w,
+        rotation = s.prefs.motion ? 0 : (1 - eased) * CARD_MOTION.craft.spin;
+      if (!(size > 0) || eased <= 0) continue;
+      c.save();
+      try {
+        c.translate(target.x + size / 2, target.y + size / 2);
+        c.rotate(rotation);
+        c.scale(eased, eased);
+        this.card(c, transfer.petal, { x: -size / 2, y: -size / 2, w: size, h: size },
+          { count: transfer.count, noLabel: true });
+      } finally {
+        c.restore();
+      }
     }
   }
   drawCraft(c, s, w, h) {
@@ -1468,6 +1483,7 @@ export class CanvasUI {
       buttonWidth = 64, buttonHeight = 56, buttonX = x + pw - pad - buttonWidth - 36,
       dataX = x + 90, dataWidth = Math.max(1, buttonX - dataX - 10);
     this.craftPreviewRect = { ...preview };
+    this.region("craftPreview", preview, { kind: "craftPreview" });
     this.craftTargets ||= new Map();
     this.craftTargets.clear();
     const entering = selection ? (this.craftTransfers || []).reduce((sum, transfer) => sum +
@@ -1562,15 +1578,21 @@ export class CanvasUI {
         canBuy = !owned && parentReady && state.available >= node.cost && !s.dead && s.connected && shown("talentWindow");
       this.box(c, r, owned ? UI_PALETTE.nodeOwned : canBuy ? UI_PALETTE.nodeBuyable : UI_PALETTE.nodeLocked,
         owned ? UI_PALETTE.nodeOwnedEdge : UI_PALETTE.nodeLockedEdge, Math.min(10, size / 4));
-      this.text(c, node.parent ? `+${Math.round(node.healthBonus * 100)}%` : "root", r.x + size / 2, r.y + size / 2,
+      this.text(c, node.parent ? (node.short || node.label) : "root", r.x + size / 2, r.y + size / 2,
         Math.max(9, Math.min(15, size * 0.29)), INK, 800, "center", size - 4);
       const labelWidth = maxX > 0 ? Math.max(size, 140 * scale - 4) : size;
       this.text(c, owned ? "已解锁" : `${node.cost} 点`, r.x + size / 2, r.y + size + 14, 9, MUTED, 600, "center", labelWidth);
       this.region("talent-" + node.id, r, { kind: "talent", nodeId: node.id, disabled: !canBuy });
     }
     if (ph > 240) {
-      this.text(c, `基础生命 +${Math.round(state.healthBonus * 100)}%`, x + config.padding, y + ph - 68, 13, INK, 750);
-      this.text(c, "+40% 表示基础 × 1.4，不叠加前级加成", x + config.padding, y + ph - 44,
+      this.text(c, [
+        `生命 +${Math.round(state.healthBonus * 100)}%`,
+        `转速 +${state.spinBonus.toFixed(1)}`,
+        `冷却 -${Math.round(state.reloadBonus * 100)}%`,
+        `延伸 +${Math.round(state.rangeBonus)}`,
+      ].join(" · "), x + config.padding, y + ph - 68, 12, INK, 750,
+        "left", pw - config.padding * 2);
+      this.text(c, "同分支只取最高阶，不叠加前级加成", x + config.padding, y + ph - 44,
         10, MUTED, 500, "left", pw - config.padding * 2);
     }
   }
@@ -1672,13 +1694,15 @@ export class CanvasUI {
       bw = Math.min(death.width, Math.max(1, w - death.inset * 2)),
       bh = Math.min(death.height, Math.max(1, h - death.inset * 2)),
       x = (w - bw) / 2,
-      startY = -bh - death.startOffset,
-      y = startY + ((h - bh) / 2 - startY) * eased,
+      targetY = clamp(h / 2 + death.bodyGap, death.inset, h - bh - death.inset),
+      startY = h + death.startOffset,
+      y = startY + (targetY - startY) * eased,
       pending = $("respawnBtn").disabled;
     this.button(c, "respawnBtn",
       !s.connected ? "正在连接…" : pending ? "正在重生…" : "再次盛开 ↗",
       { x, y, w: bw, h: bh },
-      { primary: true, size: death.font, disabled: pending || !s.connected });
+      { primary: true, size: death.font, disabled: pending || !s.connected,
+        radius: death.radius, borderWidth: death.borderWidth, shadow: true });
   }
   drawConnection(c, w, h) {
     const link = PANEL_ART.connection,

@@ -6,15 +6,46 @@ export const TALENT_NODES = [
     id: `vitality${index + 1}`,
     parent: index === 0 ? "root" : `vitality${index}`,
     label: `生命 +${Math.round(healthBonus * 100)}%`,
+    short: `+${Math.round(healthBonus * 100)}%`,
     cost: 2,
     healthBonus,
     x: (index + 1) * 140,
     y: 0,
   })),
+  ...[0.1, 0.2, 0.3, 0.4].map((spinBonus, index) => ({
+    id: `spin${index + 1}`,
+    parent: index === 0 ? "root" : `spin${index}`,
+    label: `转速 +${spinBonus.toFixed(1)} 弧度/秒`,
+    short: `转+${spinBonus.toFixed(1)}`,
+    cost: 2,
+    spinBonus,
+    x: (index + 1) * 140,
+    y: 80,
+  })),
+  ...[0.25, 0.5, 0.75].map((reloadBonus, index) => ({
+    id: `reload${index + 1}`,
+    parent: index === 0 ? "root" : `reload${index}`,
+    label: `冷却 -${Math.round(reloadBonus * 100)}%`,
+    short: `冷-${Math.round(reloadBonus * 100)}%`,
+    cost: 2,
+    reloadBonus,
+    x: (index + 1) * 140,
+    y: 180,
+  })),
+  ...[60, 120, 160].map((rangeBonus, index) => ({
+    id: `range${index + 1}`,
+    parent: index === 0 ? "root" : `range${index}`,
+    label: `花瓣延伸 +${rangeBonus} 单位`,
+    short: `延+${rangeBonus}`,
+    cost: 2,
+    rangeBonus,
+    x: (index + 1) * 140,
+    y: 280,
+  })),
 ];
 
 const talentPoints = (level) =>
-  (Number.isFinite(level) ? Math.max(0, Math.min(100, Math.floor(level))) : 0) * 2;
+  (Number.isFinite(level) ? Math.max(0, Math.floor(level)) : 0) * 2;
 
 export function normalizeTalents(ids, level) {
   const requested = new Set(Array.isArray(ids) ? ids : []);
@@ -37,13 +68,17 @@ export function talentState(profile) {
   const unlocked = normalizeTalents(profile?.talents, profile?.level);
   const nodes = TALENT_NODES.filter((node) => unlocked.includes(node.id));
   const spent = nodes.reduce((sum, node) => sum + node.cost, 0);
+  const best = (field) => Math.max(0, ...nodes.map((node) => node[field] || 0));
   return {
     total,
     spent,
     available: total - spent,
     unlocked,
-    // Nodes replace the previous base-health bonus instead of stacking it.
-    healthBonus: Math.max(0, ...nodes.map((node) => node.healthBonus)),
+    // Nodes replace the previous tier of the same branch instead of stacking.
+    healthBonus: best("healthBonus"),
+    spinBonus: best("spinBonus"),
+    reloadBonus: best("reloadBonus"),
+    rangeBonus: best("rangeBonus"),
   };
 }
 

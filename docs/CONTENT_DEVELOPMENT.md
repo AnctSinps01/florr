@@ -35,11 +35,13 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 `definition` 不重复写 `id`；注册器从文件名赋予身份。必需的 `name`、`zh`、`color` 是非空字符串。花瓣 `hp`、`reload`、`radius` 必须为有限正数；怪物只要求 `hp` 为有限正数。两类都必须提供有限且非负的 `damage`；速度、治疗和其他定义数值不能为负数或无穷大。
 
-花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。怪物同理：`definition` 只写基础 `hp / damage`，各阶倍率由 `shared/config/balance.js` 的 `MOB_RARITY_TABLE` 统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
+花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
 
 怪物 `definition.drops` 是已注册花瓣 ID 的数组。`spawns` 权重是0至1000的安全整数，0表示不加入该生态的随机池。固定首领和训练对象可以不导出随机权重。不要同时把固定首领放入普通随机池，除非这是明确的设计要求。
 
 怪物默认使用 `MOB_ARMOR_TABLE` 的按阶固定护甲；`definition.armor` 可选，提供后完全覆盖该类型的全局护甲表。护甲是固定点数：实际伤害 = `max(0, 来伤 - armor)`，来伤不超过护甲时不扣血、不触发受伤效果；毒伤不吃护甲。私有表可短于8项，超出部分沿用最后一项。
+
+怪物经验默认是 `definition.xp × MOB_XP_TABLE[稀有度]`；`definition.xpTable` 可选，提供后完全覆盖该类型的全局经验倍率表。私有表可短于8项，超出部分沿用最后一项，最终经验四舍五入。
 
 ## 绘图与碰撞契约
 
@@ -175,7 +177,7 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
 
 这些 hook 是扩展点，不意味着任何效果都已经由引擎实现。已有服务可直接生成和伤害怪物、发送事件；新增弹体等实体类别或网络协议时，再单独设计共享引擎能力。
 
-花瓣作者可以导入 [petal-stats.js](<../shared/content/petal-stats.js>) 的 `resolvePetalStats(module, rarity, scale)`，独立测试属性效果，无需加载整个目录。移动速度与旋转速度同样使用效果计算后的属性。
+花瓣作者可以导入 [petal-stats.js](<../shared/content/petal-stats.js>) 的 `resolvePetalStats(module, rarity, scale)`，独立测试属性效果，无需加载整个目录。稀有度成长中，伤害/耐久/毒伤/治疗按 `scale`，生命加成按 `sqrt(scale)`；移速与转速读取 `PETAL_SPEED_TABLE` / `PETAL_SPIN_TABLE` 的线性倍率（普通×1、超级×8）。单张花瓣可用 `definition.speedTable` / `definition.spinTable` 私有表覆盖对应公共表。
 
 `snapshot` 只返回额外元数据，不得覆盖 `id`、`type`、位置、生命、半径等核心同步字段；非法结果会带类型路径报错。客户端会在异步内容和界面事件全部就绪后开放开始按钮，避免首次操作被初始化竞态吞掉。
 

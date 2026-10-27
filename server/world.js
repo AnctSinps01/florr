@@ -12,11 +12,13 @@ import {
   slotsForLevel,
 } from "../shared/catalog.js";
 import { normalizeTalents, talentState, talentUnlockError } from "../shared/talents.js";
+import { playerStatsForLevel } from "../shared/progression.js";
 
 import { advancePetal, projectPetalOutside } from "../shared/petal-physics.js";
+import { PETAL_ORBIT } from "../shared/config/petals.js";
 import { TICK_SECONDS, DROP_FLIGHT_SECONDS, SNAPSHOT_VIEW_MARGIN,
   TRAINING_DPS_RESET_SECONDS, TRAINING_DPS_MIN_SECONDS } from "../shared/simulation.js";
-import { FLOWER_RADIUS, PLAYER_HIT_KNOCKBACK_DISTANCE, MOB_AGGRO_MULTIPLIER, mobStats } from "../shared/balance.js";
+import { FLOWER_RADIUS, PLAYER_HIT_KNOCKBACK_DISTANCE, MOB_AGGRO_MULTIPLIER, PLAYER_BODY_HIT_INTERVAL, mobStats, mobXp } from "../shared/balance.js";
 
 import { mobCircles, resolveMobCrowds } from "../shared/mob-bodies.js";
 
@@ -130,6 +132,8 @@ export class GameWorld {
   }
   rebuildPetals(p, initial = false) {
     const old = p.petals;
+    const talents = talentState(p.profile),
+      reloadScale = 1 - talents.reloadBonus;
     const orbitCount = Math.max(1, p.profile.loadout.filter(Boolean).length);
     let orbitIndex = 0;
     p.petals = p.profile.loadout.map((item, i) => {
@@ -146,7 +150,9 @@ export class GameWorld {
         return existing;
       const angle = p.angle + (TAU * rank) / orbitCount;
       const orbit =
-        p.stance === "attack" ? 112 : p.stance === "defend" ? 42 : 68;
+        (p.stance === "attack"
+          ? PETAL_ORBIT.attack + talents.rangeBonus
+          : p.stance === "defend" ? PETAL_ORBIT.defend : PETAL_ORBIT.normal);
       return {
         ...item,
         slot: i,
@@ -154,7 +160,7 @@ export class GameWorld {
         hp: initial ? stats.hp : 0,
         maxHp: stats.hp,
         ready: initial,
-        cooldown: initial ? 0 : stats.reload,
+        cooldown: initial ? 0 : stats.reload * reloadScale,
         x: p.x + Math.cos(angle) * orbit,
         y: p.y + Math.sin(angle) * orbit,
         vx: 0,
@@ -165,9 +171,10 @@ export class GameWorld {
     this.refreshStats(p);
   }
   refreshStats(p) {
-    const baseHp = 100 + (p.profile.level - 1) * 12;
+    const growth = playerStatsForLevel(p.profile.level);
+    p.bodyDamage = growth.bodyDamage;
     p.maxHp =
-      baseHp * (1 + talentState(p.profile).healthBonus) +
+      growth.health * (1 + talentState(p.profile).healthBonus) +
       p.petals.reduce(
         (sum, item) =>
           sum + (item ? petalStats(item.type, item.rarity).bonusHp : 0),
@@ -413,7 +420,6 @@ export class GameWorld {
   addXp(p, xp) {
     p.profile.xp += xp;
     while (
-      p.profile.level < 100 &&
       p.profile.xp >= xpForLevel(p.profile.level)
     ) {
       p.profile.xp -= xpForLevel(p.profile.level);
@@ -438,7 +444,7 @@ export class GameWorld {
     if (killer && !contributors.includes(killer)) contributors.push(killer);
     for (const p of contributors) {
       p.profile.kills++;
-      this.addXp(p, Math.round(MOBS[m.type].xp * RARITIES[m.rarity].scale));
+      this.addXp(p, mobXp(m.type, m.rarity));
     }
     const count = !MOBS[m.type].drops.length ? 0 : MOBS[m.type].boss ? 8 : 1 + (this.random() < 0.3 ? 1 : 0);
     for (let i = 0; i < count; i++) {
@@ -560,9 +566,11 @@ export class GameWorld {
             damage: round(mobDamage * 0.65),
           });
           if (stats.poison && this.mobs.has(id)) {
-            mob.poison = stats.poison;
+            if (stats.poison > mob.poison) {
+              mob.poison = stats.poison;
+              mob.poisonOwner = p.id;
+            }
             mob.poisonUntil = this.time + 3;
-            mob.poisonOwner = p.id;
           }
           PETAL_TYPES[petal.type]?.effects?.onHit?.({
             ...this.contentContext(mob), petal, stats, owner: p,
@@ -570,7 +578,7 @@ export class GameWorld {
           if (petal.hp <= 0) {
             petal.hp = 0;
             petal.ready = false;
-            petal.cooldown = stats.reload;
+            petal.cooldown = stats.reload * (1 - talentState(p.profile).reloadBonus);
             petal.vx = petal.vy = 0;
             break;
           }
@@ -581,8 +589,14 @@ export class GameWorld {
   resolveBodyContacts(living) {
     for (const m of this.mobs.values()) {
       for (const p of living) {
+        if (!p.alive) continue;
         for (const circle of mobCircles(m)) {
-          if (!p.alive || dist2(circle, p) >= (circle.radius + FLOWER_RADIUS) ** 2) continue;
+          if (dist2(circle, p) >= (circle.radius + FLOWER_RADIUS) ** 2) continue;
+          if (this.time - p.lastBodyHit >= PLAYER_BODY_HIT_INTERVAL) {
+            p.lastBodyHit = this.time;
+            this.damageMob(m, p.bodyDamage || 0, p, "body");
+            if (!this.mobs.has(m.id)) break;
+          }
           const angle = Math.atan2(p.y - circle.y, p.x - circle.x);
           const overlap = circle.radius + FLOWER_RADIUS - Math.sqrt(dist2(circle, p));
           p.x = clamp(p.x + Math.cos(angle) * overlap * 0.7,
@@ -603,6 +617,9 @@ export class GameWorld {
           if (p.hp <= 0) {
             p.hp = 0; p.alive = false; p.deathTime = this.time;
             p.input = { x: 0, y: 0 };
+            p.vx = p.vy = 0;
+            p.previousX = p.x;
+            p.previousY = p.y;
             this.emit({ type: "death", id: p.id });
           }
         }
@@ -620,8 +637,9 @@ export class GameWorld {
         p.input = { x: 0, y: 0 };
         p.stance = "neutral";
       }
-      const equippedStats = p.petals.map(item => item ? petalStats(item.type, item.rarity) : null);
-      const speed = 165 + equippedStats.reduce((sum, stats) => sum + (stats?.speed || 0), 0);
+      const equippedStats = p.petals.map(item => item ? petalStats(item.type, item.rarity) : null),
+        talents = talentState(p.profile),
+        speed = 165 + equippedStats.reduce((sum, stats) => sum + (stats?.speed || 0), 0);
       p.x = clamp(
         p.x + p.input.x * speed * dt,
         FLOWER_RADIUS,
@@ -632,10 +650,14 @@ export class GameWorld {
         FLOWER_RADIUS,
         WORLD.height - FLOWER_RADIUS,
       );
-      const spin = 1.9 + equippedStats.reduce((sum, stats) => sum + (stats?.spin || 0), 0);
+      const spin = 1.9 +
+        equippedStats.reduce((sum, stats) => sum + (stats?.spin || 0), 0) +
+        talents.spinBonus;
       p.angle = (p.angle + spin * dt) % TAU;
       const radius =
-        p.stance === "attack" ? 112 : p.stance === "defend" ? 42 : 68;
+        p.stance === "attack"
+          ? PETAL_ORBIT.attack + talents.rangeBonus
+          : p.stance === "defend" ? PETAL_ORBIT.defend : PETAL_ORBIT.normal;
       let healing = 1;
       const orbitCount = Math.max(1, p.petals.filter(Boolean).length);
       let orbitIndex = 0;
@@ -774,6 +796,7 @@ export class GameWorld {
     this.simulatePetals(living, dt);
     this.resolveBodyContacts(living);
     for (const p of living) {
+      if (!p.alive) { p.vx = p.vy = 0; continue; }
       p.vx = dt > 0 ? (p.x - p.previousX) / dt : 0;
       p.vy = dt > 0 ? (p.y - p.previousY) / dt : 0;
     }
@@ -818,8 +841,8 @@ export class GameWorld {
           name: p.name,
           x: round(p.x),
           y: round(p.y),
-          vx: Math.round((p.vx || 0) * 100) / 100,
-          vy: Math.round((p.vy || 0) * 100) / 100,
+          vx: p.alive ? Math.round((p.vx || 0) * 100) / 100 : 0,
+          vy: p.alive ? Math.round((p.vy || 0) * 100) / 100 : 0,
           hp: round(p.hp),
           maxHp: round(p.maxHp),
           level: p.profile.level,

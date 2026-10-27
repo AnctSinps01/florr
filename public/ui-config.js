@@ -63,7 +63,7 @@ export const MOB_STATUS = Object.freeze({
   borderWidth: 1.0, textColor: "#fffdf2", dpsColor: "#fffdf2",
 });
 export const TALENT_LAYOUT = Object.freeze({
-  width: 560, height: 380, rootX: 54, rootY: 138,
+  width: 620, height: 440, rootX: 54, rootY: 138,
   nodeSize: 64, padding: 22, linkWidth: 3,
 });
 // 卡片库存和天赋点数共用同一套右上角倾斜角标。
@@ -97,7 +97,7 @@ export const CARD_MOTION = Object.freeze({
     startSize: 48, fallbackTargetSize: 40,
   }),
   bounce: Object.freeze({ duration: 180, reducedDuration: 100, lift: 14, reducedLift: 0, scale: 0.08 }),
-  craft: Object.freeze({ duration: 300, reducedDuration: 100, lift: 20 }),
+  craft: Object.freeze({ duration: 300, reducedDuration: 100, lift: 20, spin: Math.PI * 2 }),
   drag: Object.freeze({ opacity: 0.95 }),
 });
 export const SLOT_SWAP_MOTION = Object.freeze({
@@ -218,7 +218,10 @@ export const PANEL_ART = Object.freeze({
     labelFontRatio: 0.17, labelInset: 7, indexInset: 3, indexSize: 15, indexFont: 10,
     indexRadius: 5, emptyPlusMax: 25, emptyPlusRatio: 0.5,
   }),
-  death: Object.freeze({ width: 180, height: 52, inset: 12, startOffset: 12, font: 15 }),
+  death: Object.freeze({
+    width: 184, height: 62, inset: 12, startOffset: 20, font: 16,
+    bodyGap: 70, radius: 14, borderWidth: 4,
+  }),
   connection: Object.freeze({
     width: 490, inset: 24, height: 48, topShort: 5, top: 12, textInset: 13,
     textY: 24, textFont: 11, textWidthInset: 109,
@@ -269,6 +272,7 @@ export const PLAYER_ART = Object.freeze({
   invulnerableRadius: 13, invulnerablePulse: 2, invulnerableSpeed: 4,
   rarityGlowRadius: 15, rarityGlowAlpha: "38", rarityGlowMin: 2,
   bodyFill: "#f6d75f", bodyStroke: "#8c8b46", bodyWidth: 2.8,
+  deadEyeCross: 3,
   bodyHighlight: "#ffe995", bodyHighlightX: -8, bodyHighlightY: -7,
   bodyHighlightRx: 8, bodyHighlightRy: 4,
   eyeColor: "#3d5136", eyeRx: 2.5, eyeRy: 4,
