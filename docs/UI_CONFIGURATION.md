@@ -1,0 +1,148 @@
+# UI 配置说明
+
+浏览器端 Canvas UI 的源码配置入口是 [`../public/ui-config.js`](../public/ui-config.js)。修改该文件后刷新浏览器页面，新的配置才会在页面中生效；它不是运行时设置面板，也不是服务端配置。服务端玩法规则、战斗数值和其他游戏数值不属于本文档。
+
+## 调参入口和单位
+
+UI 调参时只编辑 `ui-config.js` 中的导出配置。`CARD_RELOAD_SPIN_N` 和 `CARD_DARKEN_AMOUNT` 是卡片效果的唯一独立调参入口：
+
+- `CARD_RELOAD_SPIN_N = 3`：reload 扇区两条边界射线的共享旋转参数 `n`。
+- `CARD_DARKEN_AMOUNT = 42`：暗色底对每个 RGB 通道固定减去的数值；数值越大越暗，透明度通道保持不变。
+
+`CanvasUI` 保留这两个旧常量的兼容 re-export，旧代码可以继续导入它们；调参应编辑 [`../public/ui-config.js`](../public/ui-config.js)，不要编辑兼容导出位置。
+
+配置中的常用单位如下：
+
+| 写法 | 单位或含义 |
+| --- | --- |
+| `duration`、`reducedDuration`、`profile.duration` | 毫秒（ms） |
+| 字段名带 `Ms` | 毫秒（ms） |
+| `length`、尺寸、间距、边框宽度、偏移量 | CSS 像素（px） |
+| `pixelRatio`、缩放/倍率字段 | 按字段定义取值；例如 `pixelRatio` 是像素密度倍率，`reserveScale` 是副槽尺寸比例 |
+| 透明度、归一化位置和归一化阈值 | 通常为 `0–1` |
+| `angle` | 弧度（rad） |
+| `fallbackFps` | 帧/秒（fps） |
+| 颜色字段 | CSS 颜色字符串 |
+
+配置注释中的 `prefs.motion = true` 表示使用减少动态效果的参数，例如 `reducedDuration`、`reducedLift`，或直接跳过部分平滑过渡。它不表示开启更多动画。
+
+## 卡片效果
+
+### Reload 旋转和暗色底
+
+槽位卡片 reload 时使用暗色底，并在当前 reload 进度上绘制本色扇区。设当前花瓣的 reload 时长为 `T`，则：
+
+- `ω = 2π / T`；这里的 `T` 来自当前花瓣，配置不替换服务端或花瓣的 reload 数值。
+- 两条射线的角速度分别为 `nω` 和 `(n+1)ω`，其中 `n` 就是 `CARD_RELOAD_SPIN_N`，默认值为 `3`。
+- `CARD_DARKEN_AMOUNT` 默认值为 `42`。暗色底将每个 RGB 通道减去 42，并限制在 `0–255`；存在 alpha 通道时沿用原 alpha。
+- reload 完成后接回实时耐久显示；刚重生通常为满耐久，随后仍按 `hp/maxHp` 变化，不能因 `ready=true` 一直强制满色。
+
+这两个字段是这套卡片效果的唯一调参入口。不要通过改动花瓣 reload 时长来替代旋转参数调节。
+
+### `CARD_STYLE`
+
+`CARD_STYLE` 控制卡片几何、边框、图标和卡片状态颜色。默认值为：
+
+- `borderWidth: 2.6`、`emptyBorderWidth: 1.6`：有稀有度卡片与空卡片的边框线宽，单位 px。
+- `borderInset: 1`：边框路径相对卡片外框的基础内缩，单位 px。
+- `borderBrightness: 0.62`：稀有度边框颜色相对原色的亮度比例。
+- `backgroundRadius: { min: 7, ratio: 0.16 }`：卡片背景圆角的最小值和相对卡片宽度的比例，单位分别为 px 与比例。
+- `clipRadius: { min: 5, ratio: 0.14 }`：耐久/reload 填充裁剪圆角的最小值和比例。
+- `borderRadius: { min: 6, ratio: 0.15 }`：边框圆角的最小值和比例。
+- `fadedOpacity: 0.32`：淡出卡片的不透明度比例。
+- `largeCardWidth: 62`：大卡片判定宽度，单位 px。
+- `iconReferenceSize: 37`、`smallIconReferenceSize: 35`：图标绘制参考尺寸，单位 px。
+- `iconCenterY: { noLabel: 0.5, large: 0.4, small: 0.48 }`：无标签、大卡片、小卡片的图标垂直中心比例。
+- `colors.emptyFill`、`invalidShade`、`invalidRarityBorder`、`emptyBorder`：空卡片、无效状态和空卡片边框颜色。
+
+边框线以路径为中心向两侧展开，因此耐久填色和内部内容的真实边界使用派生值 `CARD_INNER_INSET`，而不是另设一个需要同步的常量：
+
+```text
+CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
+                 = 1 + 2.6 / 2
+                 = 2.3 px
+```
+
+调边框内侧位置时修改 `CARD_STYLE.borderInset` 或 `CARD_STYLE.borderWidth`；`CARD_INNER_INSET` 会随之推导。空卡片使用 `emptyBorderWidth` 绘制边框，但不应把派生内缩值单独当作调参入口。
+
+### `CARD_MOTION`
+
+`CARD_MOTION` 按卡片动作分组。所有 `duration` 和 `reducedDuration` 均为毫秒，`lift`、`reducedLift`、`startSize`、`fallbackTargetSize` 为 CSS px，`opacity` 为比例，`scale` 按回弹缩放增量解释。
+
+| 动作 | 默认字段 |
+| --- | --- |
+| `equip`：背包卡飞入槽位 | `duration: 280`、`reducedDuration: 120`、`lift: 18`、`reducedLift: 0` |
+| `return`：卡片返回背包或原位 | `duration: 310`、`reducedDuration: 130`、`lift: 14`、`reducedLift: 0`、`startSize: 48`、`fallbackTargetSize: 40` |
+| `bounce`：没有可用槽位时的回弹 | `duration: 180`、`reducedDuration: 100`、`lift: 14`、`reducedLift: 0`、`scale: 0.08` |
+| `craft`：合成材料/结果的飞行动画 | `duration: 300`、`reducedDuration: 100`、`lift: 20` |
+| `drag`：拖拽中的卡片 | `opacity: 0.95` |
+
+`lift` 表示飞行轨迹抬升量；在减少动态效果模式下优先使用对应的 `reducedLift`。`startSize` 和 `fallbackTargetSize` 是回程动画的起始/无目标回退尺寸。`bounce.scale` 是回弹缩放增量，默认 `0.08` 表示在基础尺寸上增加 8%，对应最终倍率 `1.08`；`opacity` 是拖拽卡片的不透明度。
+
+## 布局和输入
+
+### `SLOT_LAYOUT`
+
+`SLOT_LAYOUT` 控制主槽、副槽和拖拽目标的底部布局：
+
+- `desktopSize: 56`、`mobileSize: 52`、`shortSize: 43`：桌面、窄屏、矮窗口的主槽尺寸，单位 px。
+- `desktopGap: 7`、`mobileGap: 5`：槽间距，单位 px。
+- `widthInset: 34`：计算可用槽位宽度时从视口宽度扣除的水平内缩，单位 px。
+- `reserveScale: 0.76`：副槽相对主槽的尺寸比例。
+- `bankGap: 12`、`stackedBottomGap: 12`、`bottomInset: 14`、`topPadding: 10`：槽组、堆叠布局及边缘的间距/内缩，单位 px。
+- `target`：拖拽目标高亮，默认 `padding: 3 px`、`borderWidth: 3 px`、`radius: 12 px`、`color: "#fffbe6"`。
+
+相关断点在 `UI_BREAKPOINTS` 中：`mobileWidth: 700 px` 和 `shortHeight: 560 px`。窗口宽度低于前者使用移动布局，窗口高度低于后者使用矮窗口布局。
+
+### `UI_INPUT`
+
+`UI_INPUT` 控制指针、拖拽吸附和触摸滚动判定：
+
+- `dragThreshold: 6 px`：指针移动超过该距离才从点击转为拖拽。
+- `slotSnapMinDistance: 18 px`：拖拽卡片吸附到槽位的最小距离阈值。
+- `slotSnapWidthRatio: 0.4`：相对槽宽的吸附距离比例。
+- `touchScroll.distance: 6 px`：触摸滚动开始所需的移动距离。
+- `touchScroll.verticalRatio: 1.2`：垂直移动相对水平移动的最小比例。
+- `touchScroll.windowMs: 180 ms`：触摸被识别为短时滚动手势的时间窗口。
+
+槽位吸附会使用固定最小距离与槽宽比例中的较大者，避免不同尺寸槽位的判定不一致。
+
+## UI 动画和帧平滑
+
+### `UI_MOTION`
+
+`UI_MOTION` 只控制 UI 的滚动、面板、拖拽跟随和 reload 显示平滑，不改变世界模拟步长。带 `Ms` 的字段及以下时间字段均为毫秒：
+
+- `scrollTimeMs: 75`：普通滚动平滑时间。
+- `panelTimeMs: 65`、`reducedPanelTimeMs: 25`：面板开合平滑时间。
+- `dragFollowTimeMs: 55`、`reducedDragFollowTimeMs: 25`：拖拽卡片跟随目标的平滑时间。
+- `scrollSnapDistance: 0.1`：滚动吸附剩余距离阈值，按滚动距离使用。
+- `panelSnapEpsilon: 0.002`：面板动画完成时的归一化误差阈值。
+- `maxFrameDtMs: 50`：UI 平滑计算采用的最大单帧间隔，单位 ms；不会改变世界模拟步长。
+- `fallbackFps: 60`：首次绘制等无可靠帧间隔时采用的参考帧率，单位 fps。
+- `reloadSyncThresholdMs: 75`：reload 网络采样与本地平滑重新校准的同步阈值，单位 ms。
+- `reloadIncreaseThresholdMs: 10`：检测 reload 剩余时间增加并触发重新校准的阈值，单位 ms。
+
+动画配置中通用的 `profile.duration` 也按毫秒解释。角度字段若由其他 UI 动画 profile 提供，则按弧度解释；不要把毫秒时间或弧度值当作 CSS px 使用。
+
+另外，`SLOT_SWAP_MOTION` 控制主/副槽交换：默认 `duration: 230 ms`、`reducedDuration: 100 ms`、`bend: 12 px`、`repeatGuardMs: 650 ms`、`acknowledgementGuardMs: 1500 ms`。`DEATH_BUTTON_MOTION` 控制死亡界面按钮过渡：默认 `duration: 360 ms`、`reducedDuration: 0 ms`。
+
+## 图标缓存
+
+`CARD_ICON_CACHE` 控制卡片图案的离屏位图缓存：
+
+- `logicalSize: 40`：图案缓存的逻辑尺寸，单位 px。
+- `pixelRatio: 2`：缓存像素密度比例。
+- `maxEntries: 192`：最多保留的缓存项数，必须为整数。
+
+缓存物理尺寸由 `logicalSize × pixelRatio` 推导，默认是 `40 × 2 = 80 × 80` 像素。它只影响图案缓存的清晰度和内存占用，不改变卡片在 UI 中的 CSS 尺寸、槽位尺寸或布局。`logicalSize`、`pixelRatio` 和 `maxEntries` 都应为正数（`maxEntries` 还应为整数）。
+
+## 其他配置组
+
+这些组也位于同一个源码入口，字段值按 `ui-config.js` 的默认值使用：
+
+- `UI_COLORS`：通用文字和线条颜色，默认 `ink: "#244b3d"`、`muted: "#71836a"`、`cream: "#fffdf2"`、`line: "#d6dfc8"`。
+- `PANEL_LAYOUT`：面板卡片尺寸、间距和面板尺寸。默认 `cardSize: 44 px`、`gap: 5 px`、`padding: 6 px`、`margin: 12 px`、`inventoryWidth: 260 px`、`inventoryHeight: 360 px`、`inventoryColumns: 5`、`craftWidth: 386 px`、`craftHeight: 520 px`、`craftControlsHeight: 176 px`、`craftPreviewSize: 64 px`。
+- `PANEL_THEMES`：`inventory`、`craft`、`settings` 各自的 `fill`、`edge`、`well` 颜色。
+
+修改后只需刷新浏览器以加载源码配置。不要把本文档或 `ui-config.js` 当作服务端玩法配置入口。

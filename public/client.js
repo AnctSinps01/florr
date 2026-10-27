@@ -13,6 +13,7 @@ import { FLOWER_RADIUS } from "/shared/balance.js";
 import { drawExpandedBiomeDetail } from "/expanded-content-art.js";
 import { drawPetalModel, drawMobModel, showMobLabel } from "/content-renderer.js";
 import { CanvasUI } from "/canvas-ui.js";
+import { UI_BREAKPOINTS } from "/ui-config.js";
 import { SnapshotBuffer } from "/snapshot-buffer.js";
 import { GameEffects, drawDropCard } from "/game-effects.js";
 
@@ -1634,7 +1635,7 @@ ui = new CanvasUI({
     touch,
     coarse:
       matchMedia("(pointer: coarse)").matches ||
-      (width < 700 && navigator.maxTouchPoints > 0),
+      (width < UI_BREAKPOINTS.mobileWidth && navigator.maxTouchPoints > 0),
   }),
   actions: {
     click: (id) => $(id)?.click(),

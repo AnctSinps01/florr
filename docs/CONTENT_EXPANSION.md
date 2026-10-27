@@ -1,10 +1,12 @@
 # 地图与物种扩展
 
+> 本文件是历史扩展记录，地图、物种、数值和实现位置均可能随当前源码演进。历史记录只作背景；接口以当前开发文档和源码为准，数值以修改前源码及本轮用户明确要求为准。开始新的花瓣或 mob 内容任务前，请先阅读 [根目录 AGENTS.md](../AGENTS.md)、[项目交接](PROJECT_HANDOFF.md)、[内容开发契约](CONTENT_DEVELOPMENT.md) 和 [内容目录规范](../shared/content/AGENTS.md)；涉及 UI 时再阅读 [UI 配置说明](UI_CONFIGURATION.md)。
+
 本次只扩展地图、怪物和花瓣内容，沿用现有移动、装备、合成、受伤、等级缩放与掉落系统。新增数值与掉落是本项目基于现有机制的适配设计，不是原作官方数值表。
 
 ## 地图布局
 
-世界从 **6400 × 4200** 扩为 **6400 × 8400**。原有花园、沙漠、暮色森林的矩形边界与配色保留；出生点仍为 `(620, 2100)`，出生保护圈继续禁用。
+世界从 **6400 × 4200** 扩为 **6400 × 8400**。原有花园、沙漠、暮色森林的矩形边界与配色保留；出生点仍为 `(620, 2100)`，当前出生保护参数为 `safeRadius=0`，出生与复活的 `invulnerableUntil=0`。
 
 | 区域 | 左上角 | 尺寸 | 基础稀有度索引 | 普通怪目标数 |
 | --- | --- | --- | --- | --- |
@@ -61,13 +63,15 @@
 
 ## 内容配置位置
 
-- [catalog.js](<E:/Codes/web/florr/shared/catalog.js>)：花瓣与怪物参数、掉落、区域矩形，以及各区域的 `mobs`、`rarityBase`、`population`。
-- [world.js](<E:/Codes/web/florr/server/world.js>)：区域随机点、刷怪与补充、两个固定首领。
-- [expanded-content-art.js](<E:/Codes/web/florr/public/expanded-content-art.js>)：新增12种花瓣、10种怪物与3片生态的独立Canvas绘图。
-- [client.js](<E:/Codes/web/florr/public/client.js>)：新增绘图接入和二维区域判断。
-- [canvas-ui.js](<E:/Codes/web/florr/public/canvas-ui.js>)：现有地图区域名称的二维位置判断。
+- [shared/content/petals/<id>.js](../shared/content/petals/)：每种花瓣独立声明类型定义、绘图、生态权重及可选行为；新增花瓣在这里维护。
+- [shared/content/mobs/<id>.js](../shared/content/mobs/)：每种 mob 独立声明类型定义、绘图、生态权重及可选行为；新增 mob 在这里维护。蜈蚣仍按共享的圆形节段几何和当前多节生物契约实现。
+- [shared/catalog.js](../shared/catalog.js)：保留地图、稀有度和聚合导出等公共汇总用途，不是花瓣或 mob 类型的维护入口。
+- [server/world.js](../server/world.js)：负责世界循环、区域随机点、刷怪与补充、固定首领等引擎协调；不要把新增类型写成中央类型判断链。
+- [public/expanded-content-art.js](../public/expanded-content-art.js)：保留生态地面装饰及相关环境艺术；新增花瓣或 mob 的类型绘图归属各自的 `shared/content/<kind>/<id>.js` 模块。
+- [public/client.js](../public/client.js)：通用客户端内容接入与渲染协调；[public/canvas-ui.js](../public/canvas-ui.js) 负责地图区域名称等通用界面逻辑，不作为类型注册表。
+- [shared/](../shared/)：需要新增共享引擎能力时先协调公共接口，再由独立类型模块调用。
 
-现有操作与UI样式，以及花半径、怪物成长、花瓣物理、受伤击退等手调参数沿用原值。
+新增类型不得照本历史清单修改中央 `catalog.js`、`world.js` 或公共绘图文件来登记；类型模块由系统自动发现，也不要为新增种类在公共客户端或世界循环加入类型判断链。
 
 ## 公开参考
 

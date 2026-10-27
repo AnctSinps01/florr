@@ -1,13 +1,15 @@
 # 独立内容开发
 
+开始批量任务前先读[根规范](<../AGENTS.md>)、[内容目录规范](<../shared/content/AGENTS.md>)与[项目交接](<PROJECT_HANDOFF.md>)。可复用任务模板见 [CONTENT_TASK_PROMPT.md](<CONTENT_TASK_PROMPT.md>)。本页约定模块接口和示例；数值示例不是覆盖当前手调值的默认表。
+
 花瓣和怪物以单类型模块开发。新增普通内容只增加自己的类型文件，不需要编辑中央类型清单、绘图分发分支或客户端主循环。
 
 ## 文件归属与自动发现
 
 - 花瓣：`shared/content/petals/<id>.js`。
 - 怪物：`shared/content/mobs/<id>.js`。
-- 低层 Canvas 图形辅助：[drawing.js](<E:/Codes/web/florr/shared/content/drawing.js>)。
-- 发现、验证和顺序：[registry.js](<E:/Codes/web/florr/shared/content/registry.js>)。
+- 低层 Canvas 图形辅助：[drawing.js](<../shared/content/drawing.js>)。
+- 发现、验证和顺序：[registry.js](<../shared/content/registry.js>)。
 
 文件名就是持久类型 ID，必须匹配 `^[a-z][A-Za-z0-9_-]*$`。保持所有已有 ID 不变：背包存档、装备、掉落和网络快照用这些 ID 关联。辅助文件用 `_` 开头，发现器会忽略它；不要把无关可执行代码放入类型目录。
 
@@ -48,7 +50,7 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 所有实际碰撞体都是圆形。腿、触角、爪和阴影不是额外碰撞箱，不能通过图案轮廓改变碰撞。蜈蚣每节是独立圆形实体，使用恒定节距和圆形碰撞共同约束。
 
-模块可以导入低层 [drawing.js](<E:/Codes/web/florr/shared/content/drawing.js>)，不能导入 [catalog.js](<E:/Codes/web/florr/shared/catalog.js>) 或注册器来读取其他类型。这会产生“目录加载类型、类型反过来加载目录”的循环。跨类型效果通过引擎传入的上下文接口取得，不要在模块顶层读取全局目录。
+模块可以导入低层 [drawing.js](<../shared/content/drawing.js>)，不能导入 [catalog.js](<../shared/catalog.js>) 或注册器来读取其他类型。这会产生“目录加载类型、类型反过来加载目录”的循环。跨类型效果通过引擎传入的上下文接口取得，不要在模块顶层读取全局目录。
 
 ## 新增普通花瓣示例
 
@@ -161,7 +163,7 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
 
 这些 hook 是扩展点，不意味着任何效果都已经由引擎实现。已有服务可直接生成和伤害怪物、发送事件；新增弹体等实体类别或网络协议时，再单独设计共享引擎能力。
 
-花瓣作者可以导入 [petal-stats.js](<E:/Codes/web/florr/shared/content/petal-stats.js>) 的 `resolvePetalStats(module, rarity, scale)`，独立测试属性效果，无需加载整个目录。移动速度与旋转速度同样使用效果计算后的属性。
+花瓣作者可以导入 [petal-stats.js](<../shared/content/petal-stats.js>) 的 `resolvePetalStats(module, rarity, scale)`，独立测试属性效果，无需加载整个目录。移动速度与旋转速度同样使用效果计算后的属性。
 
 `snapshot` 只返回额外元数据，不得覆盖 `id`、`type`、位置、生命、半径等核心同步字段；非法结果会带类型路径报错。客户端会在异步内容和界面事件全部就绪后开放开始按钮，避免首次操作被初始化竞态吞掉。
 
@@ -203,7 +205,9 @@ export const encounters = [
 
 ## 针对性验证
 
-[content-modules.test.js](<E:/Codes/web/florr/tests/content-modules.test.js>) 覆盖：
+以下仅说明可用的验证入口，不构成执行授权。任何测试、语法检查、浏览器验证或其他应用检查，以及服务启停，均须遵守根规范和用户本轮明确授权；历史通过记录不能代替当前验证。
+
+[content-modules.test.js](<../tests/content-modules.test.js>) 覆盖：
 
 - 新类型文件自动发现与无需修改中央列表的加载。
 - 稳定顺序、重复 ID、非法定义、错误权重和未知掉落引用。
@@ -216,4 +220,4 @@ export const encounters = [
 node --test tests/content-modules.test.js
 ```
 
-测试中临时类型位于专用临时目录，结束后清理；不修改运行中的游戏类型，也不启动服务器。它验证模块契约，不能代替实际画面、多人并发、生态数量或复杂链碰撞的验证。是否执行其他检查仍遵循用户本轮授权。
+测试中临时类型位于专用临时目录，结束后清理；不修改运行中的游戏类型，也不启动服务器。它验证模块契约，不能代替实际画面、多人并发、生态数量或复杂链碰撞的验证。本文列出的这项测试和任何其他检查，都仅在用户本轮明确授权时执行。
