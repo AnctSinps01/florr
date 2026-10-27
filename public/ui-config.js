@@ -31,7 +31,7 @@ export const GAME_TEXT = Object.freeze({
 });
 export const STATUS_BAR_STYLE = Object.freeze({
   emptyColor: "#000000", borderColor: "#000000",
-  healthColor: "#30ed48", damageColor: "#ff3b3b", xpColor: "#fffd75",
+  healthColor: "#7eff5a", damageColor: "#ff3b3b", xpColor: "#fffd75",
   lowFillOpacityPower: 0.7, damageHeightRatio: 0.9, defaultBorderWidth: 3,
 });
 export const UI_TEXT_FILL = Object.freeze({
@@ -53,12 +53,14 @@ export const PLAYER_HUD = Object.freeze({
   textColor: "#fffdf2",
 });
 export const PLAYER_STATUS = Object.freeze({
-  width: 56, height: 8, offsetY: 12, labelGap: 13, nameFontSize: 11, levelFontSize: 10,
-  borderWidth: 1.75, textColor: "#fffdf2",
+  width: 64, height: 8, offsetY: 12, labelGap: 13, nameFontSize: 11, levelFontSize: 10,
+  borderWidth: 1.25, textColor: "#fffdf2",
 });
 export const MOB_STATUS = Object.freeze({
-  width: 44, height: 8, radiusWidthScale: 0.55, offsetY: 12, labelGap: 13, nameFontSize: 11, levelFontSize: 10,
-  borderWidth: 1.75, textColor: "#fffdf2",
+  maxWidth: 140, minWidth: 60, height: 7, radiusWidthScale: 0.5,
+  offsetY: 16, offsetYScale: 0.09, labelGap: 4, levelGap: 9, dpsGap: 11,
+  nameFontSize: 11, levelFontSize: 10, dpsFontSize: 10,
+  borderWidth: 1.0, textColor: "#fffdf2", dpsColor: "#fffdf2",
 });
 export const TALENT_LAYOUT = Object.freeze({
   width: 560, height: 380, rootX: 54, rootY: 138,
@@ -67,7 +69,7 @@ export const TALENT_LAYOUT = Object.freeze({
 // 卡片库存和天赋点数共用同一套右上角倾斜角标。
 export const COUNT_BADGE = Object.freeze({
   rightInset: 3, talentRightInset: -6, topOffset: 7, angle: 0.22,
-  minFontSize: 10, maxFontSize: 14, fontRatio: 0.29, color: "#ffd396",
+  minFontSize: 10, maxFontSize: 14, fontRatio: 0.29, color: "#ffffff",
 });
 
 export const CARD_STYLE = Object.freeze({
@@ -300,7 +302,7 @@ export const DAMAGE_TEXT = Object.freeze({
   speedMin: 190, speedMax: 310, angleDegrees: 35, gravity: 480,
   fadeScale: 1.3, physical: "#df504a", poison: "#a665d8",
 });
-export const MOB_DEATH = Object.freeze({ duration: 240, scale: 1.45, blur: 1.2 });
+export const MOB_DEATH = Object.freeze({ duration: 240, scale: 1.45 });
 
 // 粒子和掉落物/拾取卡。粒子上限用于限制低端设备上的绘制量。
 export const PARTICLES = Object.freeze({

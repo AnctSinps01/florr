@@ -126,7 +126,8 @@ function addDamageNumber(e) {
 }
 import { mobCircles } from "/shared/mob-bodies.js";
 
-const mobDeaths = new Map(), deadMobIds = new Map(), visibleMobs = new Map();
+const mobDeaths = new Map(), deadMobIds = new Map(), visibleMobs = new Map(),
+  petalDeaths = new Map(), petalHp = new Map();
 function queueMobDeath(e) {
   const now = performance.now();
   let source = visibleMobs.get(e.id) || snapshot?.mobs.find(m => m.id === e.id);
@@ -154,10 +155,56 @@ function queueMobDeath(e) {
     flash: effects.flashStrength("mob", id, undefined, now) });
   deadMobIds.set(id, now + 2000);
 }
+function updatePetalDeaths(players, now) {
+  const seen = new Set();
+  for (const player of players) {
+    for (let slot = 0; slot < (player.petals || []).length; slot++) {
+      const petal = player.petals[slot];
+      if (!petal) continue;
+      const key = `${player.id}:${slot}`, hp = Number(petal.hp) || 0,
+        previous = petalHp.get(key);
+      seen.add(key);
+      if (previous !== undefined && previous > 0 && hp <= 0) {
+        petalDeaths.set(key, {
+          petal: { ...petal }, x: petal.x, y: petal.y,
+          radius: petalStats(petal.type, petal.rarity).radius,
+          born: now, progress: 0,
+          poseTime: prefs.motion ? 0 : sceneTime,
+        });
+      }
+      if (hp > 0) {
+        petalHp.set(key, hp);
+        petalDeaths.delete(key);
+      } else petalHp.set(key, 0);
+    }
+  }
+  for (const key of petalHp.keys()) if (!seen.has(key)) petalHp.delete(key);
+  for (const key of petalDeaths.keys()) if (!seen.has(key)) petalDeaths.delete(key);
+  for (const [key, death] of petalDeaths) {
+    death.progress = clamp((now - death.born) / MOB_DEATH.duration, 0, 1);
+    if (death.progress >= 1) petalDeaths.delete(key);
+  }
+}
+function petalDeath(c, death) {
+  const progress = clamp(death.progress, 0, 1);
+  c.save();
+  try {
+    c.translate(death.x, death.y);
+    c.globalAlpha *= 1 - progress;
+    if (!prefs.motion) {
+      const scale = 1 + (MOB_DEATH.scale - 1) * (1 - (1 - progress) ** 2);
+      c.scale(scale, scale);
+      // 花瓣死亡只做透明/放大；避免在主画布上叠加 blur 造成整帧滤镜开销。
+    }
+    drawPetal(c, death.petal.type, death.petal.rarity,
+      death.poseTime * PLAYER_ART.petalSpinFactor);
+  } finally {
+    c.restore();
+  }
+}
 function visible(el, show) {
   $(el).classList.toggle("hidden", !show);
-}
-function toast(text) {
+}function toast(text) {
   const el = document.createElement("div");
   el.className = "toast";
   el.textContent = text;
@@ -213,6 +260,17 @@ function moveEquipment(from, to) {
     pendingMoves.set(requestId, { resolve, timer });
     if (!send({ type: "movePetal", from, to, requestId })) finishMove(requestId, false);
   });
+}
+function swapSlot(slot) {
+  if (!Number.isInteger(slot) || slot < 0 ||
+      slot >= slotsForLevel(profile?.level || 1) ||
+      pendingMoves.size ||
+      !snapshot?.players.find(p => p.id === myId)?.alive)
+    return false;
+  ui?.cancel(false, false);
+  if (!send({ type: "swap", slot })) return false;
+  ui?.animateSwap?.(slot);
+  return true;
 }
 function toggleInventoryLayout() {
   inventoryExpanded = !inventoryExpanded;
@@ -339,6 +397,8 @@ function handle(m) {
       damageBuckets.clear();
       floaters.length = 0;
       mobDeaths.clear();
+      petalDeaths.clear();
+      petalHp.clear();
       deadMobIds.clear();
       visibleMobs.clear();
       ui?.cancel();
@@ -847,13 +907,7 @@ window.addEventListener("keydown", (e) => {
   if (numberKey) {
     e.preventDefault();
     const slot = numberKey[1] === "0" ? 9 : Number(numberKey[1]) - 1;
-    if (
-      slot < slotsForLevel(profile?.level || 1) &&
-      snapshot?.players.find((p) => p.id === myId)?.alive
-    ) {
-      ui?.cancel(false, false);
-      if (!pendingMoves.size && send({ type: "swap", slot })) ui?.animateSwap?.(slot);
-    }
+    swapSlot(slot);
     return;
   }
   if (e.code === "KeyZ") togglePanel("inventory");
@@ -1074,7 +1128,7 @@ function flower(c, p, t, self = false) {
       petal.slot ?? slot,
       frameTime,
     );
-    if ((petal.ready === false || petal.hp <= 0) && flash <= 0) continue;
+    if ((petal.ready === false || petal.hp <= 0)) continue;
     c.save();
     c.translate(petal.x - p.x, petal.y - p.y);
     if ((petal.rarity || 0) > PLAYER_ART.rarityGlowMin) {
@@ -1141,7 +1195,6 @@ function mob(c, m, t, death = null) {
     if (!prefs.motion) {
       const scale = 1 + (MOB_DEATH.scale - 1) * (1 - (1 - p) ** 2);
       c.scale(scale, scale);
-      c.filter = "blur(" + MOB_DEATH.blur * p + "px)";
     }
   } else for (const circle of mobCircles(m))
     ellipse(c, circle.x - m.x + MOB_ART.shadowOffsetX,
@@ -1178,20 +1231,32 @@ function mob(c, m, t, death = null) {
   c.restore();
   if (death) { c.restore(); return; }
   const status = MOB_STATUS,
-    barWidth = Math.max(status.width, r * 2 * status.radiusWidthScale), barX = -barWidth / 2, barY = r + status.offsetY,
+    barWidth = Math.min(status.maxWidth,
+      Math.max(status.minWidth, r * 2 * status.radiusWidthScale)),
+    barX = -barWidth / 2,
+    barY = r + status.offsetY + r * status.offsetYScale,
     health = healthTrails.sample("mob:" + m.id, m.hp, m.maxHp, frameTime, prefs.motion);
   drawStatusBar(c, { x: barX, y: barY, w: barWidth, h: status.height }, { ...health, borderWidth: status.borderWidth });
   if (!showMobLabel(m)) { c.restore(); return; }
-  const labelY = barY + status.height + status.labelGap,
-    level = RARITIES[m.rarity ?? 0]?.zh || RARITIES[0].zh;
+  const nameY = barY - status.labelGap,
+    levelY = barY + status.height + status.levelGap,
+    level = RARITIES[m.rarity ?? 0]?.zh || RARITIES[0].zh,
+    dpsText = MOBS[m.type]?.training && Number.isFinite(m.dps)
+      ? `DPS ${compactStat(m.dps)}` : "";
   c.textBaseline = "alphabetic";
   c.font = gameFont(status.levelFontSize);
-  const nameWidth = Math.max(0, barWidth - c.measureText(level).width - status.borderWidth * 2);
-  c.textAlign = "right"; c.fillStyle = rarityColor(m.rarity);
-  paintText(c, level, barX + barWidth, labelY, status.levelFontSize);
+  const nameWidth = Math.max(0, barWidth - status.borderWidth * 2);
+  c.textAlign = "center"; c.fillStyle = rarityColor(m.rarity);
+  paintText(c, level, barX + barWidth / 2, levelY, status.levelFontSize);
   if (nameWidth > 0) {
     c.font = gameFont(status.nameFontSize); c.textAlign = "left"; c.fillStyle = status.textColor;
-    paintText(c, def.zh, barX, labelY, status.nameFontSize, nameWidth);
+    paintText(c, def.zh, barX, nameY, status.nameFontSize, nameWidth);
+  }
+  if (dpsText) {
+    c.font = gameFont(status.dpsFontSize);
+    c.textAlign = "center"; c.fillStyle = status.dpsColor;
+    paintText(c, dpsText, barX + barWidth / 2, levelY + status.dpsGap,
+      status.dpsFontSize);
   }
   c.restore();
 }
@@ -1466,6 +1531,7 @@ function frame(now) {
     const scene = timeline.sample(now);
     renderedScene = scene;
     players = scene.players;
+    updatePetalDeaths(players, now);
     for (const [id, until] of deadMobIds) if (now >= until && !scene.mobs.some(m => m.id === id)) deadMobIds.delete(id);
     for (const [id, death] of mobDeaths) {
       death.progress = clamp((now - death.born) / MOB_DEATH.duration, 0, 1);
@@ -1530,6 +1596,7 @@ function frame(now) {
     const entities = [
       ...mobs.map((m) => ({ kind: "mob", e: m })),
       ...[...mobDeaths.values()].map(death => ({ kind: "mob-death", e: death.model, death })),
+      ...[...petalDeaths.values()].map(death => ({ kind: "petal-death", e: death })),
       ...players.filter((p) => p.alive).map((p) => ({ kind: "flower", e: p })),
     ].sort((a, b) => a.e.y - b.e.y);
     for (const { kind, e, death } of entities) {
@@ -1545,6 +1612,7 @@ function frame(now) {
       )
         continue;
       if (kind === "mob-death") mob(ctx, e, death.poseTime, death);
+      else if (kind === "petal-death") petalDeath(ctx, e);
       else if (kind === "mob") mob(ctx, e, t);
       else flower(ctx, e, t, e.id === myId);
     }
@@ -1648,6 +1716,7 @@ ui = new CanvasUI({
     stageCraft: stageCraftMaterial,
     freeCount,
     move: moveEquipment,
+    swapSlot,
     openInventory: () => { if ($("inventoryPanel").classList.contains("hidden") || craftMode) togglePanel("inventory"); },
     openChat,
     closeChat,

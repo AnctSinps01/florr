@@ -14,7 +14,8 @@ import {
 import { normalizeTalents, talentState, talentUnlockError } from "../shared/talents.js";
 
 import { advancePetal, projectPetalOutside } from "../shared/petal-physics.js";
-import { TICK_SECONDS, DROP_FLIGHT_SECONDS, SNAPSHOT_VIEW_MARGIN } from "../shared/simulation.js";
+import { TICK_SECONDS, DROP_FLIGHT_SECONDS, SNAPSHOT_VIEW_MARGIN,
+  TRAINING_DPS_RESET_SECONDS, TRAINING_DPS_MIN_SECONDS } from "../shared/simulation.js";
 import { FLOWER_RADIUS, PLAYER_HIT_KNOCKBACK_DISTANCE, MOB_AGGRO_MULTIPLIER, mobStats } from "../shared/balance.js";
 
 import { mobCircles, resolveMobCrowds } from "../shared/mob-bodies.js";
@@ -391,6 +392,7 @@ export class GameWorld {
       poisonOwner: null,
       contributors: new Map(),
       lastHit: new Map(),
+      trainingDps: MOBS[type].training ? new Map() : null,
       hurtAt: -1,
     };
     const bodies = MOB_TYPES[type].behavior?.initialize?.(this.contentContext(m)) || [m];
@@ -489,6 +491,7 @@ export class GameWorld {
       armor = training ? 0 : mobStats(m.type, m.rarity).armor,
       dealt = Math.max(0, damage - armor);
     if (!training && dealt <= 0) return;
+    if (training) this.recordTrainingDamage(m, p, dealt);
     m.hp = training ? m.maxHp : m.hp - dealt;
     m.hurtAt = this.time;
     if (p && !training) m.contributors.set(p.id, this.time);
@@ -502,6 +505,26 @@ export class GameWorld {
       cause: kind,
     });
     if (m.hp <= 0) this.killMob(m, p);
+  }
+  recordTrainingDamage(m, p, damage) {
+    if (!m.trainingDps || !p || !(damage > 0)) return;
+    const now = this.time, state = m.trainingDps.get(p.id);
+    if (!state || now - state.last > TRAINING_DPS_RESET_SECONDS)
+      m.trainingDps.set(p.id, { damage, start: now, last: now });
+    else {
+      state.damage += damage;
+      state.last = now;
+    }
+  }
+  trainingDpsFor(m, playerId) {
+    const state = m.trainingDps?.get(playerId);
+    if (!state) return null;
+    if (this.time - state.last > TRAINING_DPS_RESET_SECONDS) {
+      m.trainingDps.delete(playerId);
+      return null;
+    }
+    const elapsed = Math.max(TRAINING_DPS_MIN_SECONDS, this.time - state.start);
+    return Math.round((state.damage / elapsed) * 10) / 10;
   }
   simulatePetals(living, dt) {
     for (const p of living) {
@@ -715,6 +738,7 @@ export class GameWorld {
       }
       if (m.poisonUntil > this.time && m.poison > 0) {
         const damage = m.poison * dt;
+        if (base.training) this.recordTrainingDamage(m, this.players.get(m.poisonOwner), damage);
         m.hp = base.training ? m.maxHp : m.hp - damage;
         m.hurtAt = this.time;
         this.emit({
@@ -837,6 +861,7 @@ export class GameWorld {
         radius: round(m.radius),
         angle: Math.round(m.angle * 10000) / 10000,
         hurtAt: m.hurtAt,
+        ...(MOBS[m.type].training ? { dps: this.trainingDpsFor(m, viewer?.id) } : {}),
         ...mobSnapshot(m, this),
       })),
       drops: [...this.drops.values()]

@@ -532,7 +532,7 @@ export class CanvasUI {
       if (button === 2 && r.petal) {
         this.move(r.from, { bank: "inventory" });
         this.returnCard(r.petal, r.x + r.w / 2, r.y + r.h / 2);
-      } else this.actions.openInventory();
+      } else this.actions.swapSlot?.(r.from?.slot);
     } else if (r.panelName && this.actions.togglePanel) this.actions.togglePanel(r.panelName);
     else if (r.id === "inventoryLayout") {
       this.setScroll("inventory", 0);

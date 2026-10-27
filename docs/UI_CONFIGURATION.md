@@ -150,8 +150,8 @@ CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
 - `STATUS_BAR_STYLE`：全部血条统一黑色空槽/边框、鲜绿当前生命、鲜红延迟受伤残影；经验条为鲜黄。血条不再按稀有度染色，也不在低血时把绿色切成红色。默认绿 `#30ed48`、红 `#ff3b3b`、经验黄 `#ffd52a`。`damageHeightRatio=0.7` 表示红色残影厚度为绿色的70%，在内部垂直居中，长度仍按残影生命量计算。
 - [status-bars.js](<../public/status-bars.js>)：左上HUD、本人/他人主体和mob共用绘制与受伤残影状态。绿色立即跟随权威HP，红色记录刚失去的部分，先停留再追赶。`HEALTH_TRAIL.holdMs=240` 控制停留，`chaseMs=360` 控制追赶；减少动态效果使用单独时长。最大生命变化/新实体初始化不伪造受伤，状态按实体ID区分，重连清理。
 - 红绿填充各自两端半圆，不使用矩形裁切制造直角右端；宽度低于内部高度时逐渐缩成小圆，并按 `STATUS_BAR_STYLE.lowFillOpacityPower` 淡出，0时不画填充。
-- `PLAYER_HUD.healthBorderWidth` / `PLAYER_HUD.xpBorderWidth`：左上血条、经验条的黑边线宽可分别调整；`PLAYER_HUD.healthBorderColor` / `xpBorderColor` 可分别改黑边颜色。`PLAYER_STATUS.borderWidth=1.75`、`MOB_STATUS.borderWidth=1.75`：主体下小条黑边。内部尺寸从外尺寸减去两侧边框推导，小条默认56×8；mob大体型宽度另由`radiusWidthScale=0.8`控制。
-- mob统一显示同款血条，下方左名字、右稀有度名称（普通/罕见等），仅等级文字使用等级色。既有 `showLabel` 仍控制是否绘制标签，例如蜈蚣身体不重复标名字；每节血条仍独立。
+- `PLAYER_HUD.healthBorderWidth` / `PLAYER_HUD.xpBorderWidth`：左上血条、经验条的黑边线宽可分别调整；`PLAYER_HUD.healthBorderColor` / `xpBorderColor` 可分别改黑边颜色。`PLAYER_STATUS.borderWidth`、`MOB_STATUS.borderWidth`：主体下小条黑边。内部尺寸从外尺寸减去两侧边框推导；玩家小条固定宽度。mob血条宽度为 `clamp(radius × 2 × radiusWidthScale, minWidth, maxWidth)`，当前 60–140；垂直距离为 `offsetY + radius × offsetYScale`，大型 mob 会自动留出更多空间。名字写在上方 `labelGap`，等级写在下方 `levelGap`；训练假人的个人 DPS 再下一行 `dpsGap`，使用 `dpsFontSize`/`dpsColor`。
+- mob统一显示同款血条，名字在**血条上方**左对齐，稀有度名称在**血条下方居中**，仅等级文字使用等级色。既有 `showLabel` 仍控制是否绘制标签，例如蜈蚣身体不重复标名字；每节血条仍独立。
 - `GAME_TEXT` 是整个游戏的唯一字体/描边入口：`family` 默认 Segoe UI + 中文回退，`weight=700`；`outlineRatio`（当前用户手调0.10）表示Canvas描边线宽=实际字号×比例，纯黑描边。调整比例可一起改变界面、伤害数字、玩家/mob标签、卡片角标、提示窗和DOM文字，不再为HUD/提示窗/角标单独调黑边。
 - [typography.js](<../public/typography.js>) 的 `gameFont` / `paintText` 共用字形和描边。限宽时均匀缩小实际字号，再按缩后字号计算描边；不单独压扁字体。DOM用同一配置设置CSS变量，并用半个Canvas线宽对应可见外缘。各处字号层级保留。
 
@@ -162,7 +162,7 @@ CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
 ## 玩家状态、等级色与天赋
 
 - `PLAYER_HUD`：左上两条无背景板胶囊的宽高、间距、名字/经验字号和边框厚度，配色引用 `STATUS_BAR_STYLE`、文字引用 `GAME_TEXT`。`avatarRadius`/`avatarGap` 控制血条左侧花花主体的半径及其与血条的距离；血条不是从圆头像右侧另起一个胶囊，而是用 `healthBorderColor` 从 HUD 左端画成一整块长板，左端压在花花主体下方，绿色血量填充长板右侧，因此视觉上是从花朵向右伸出的同一块板。头像复用 `drawFlowerBody`，眼睛和嘴会像世界主体一样随鼠标方向转动；世界主体与头像传入同一份玩家快照，今后新增的中毒等主体状态层也应写在该函数内，两处会同时生效。玩家 ID 居中显示在血条内，不再显示 HP 数值。血条与经验条尺寸、移动端宽度和当前用户手调值以 `ui-config.js` 为准；`healthBorderWidth`/`xpBorderWidth` 与对应 `*BorderColor` 分别控制两条胶囊的黑边。名字使用玩家显示名称（ID），没有冒号。经验平时为 `lvN`，鼠标悬停为本级 `current/need`，数字共用 [format.js](<../shared/format.js>) 的 `compactNumber`，按 k/m/b 缩写，不显示累计总经验。
-- `PLAYER_STATUS`：花主体下的小血条宽高、距离、配色和文字字号。自己只显示小血条；别人血条下方左对齐显示名字、右对齐显示 `lvN`，等级文字按该玩家主副槽最高装备稀有度染色。
+- `PLAYER_STATUS`：花主体下的小血条宽高、距离、配色和文字字号。`width` 是固定宽度，不是按玩家体型缩放的最大值；玩家花盘尺寸统一，所以不做比例变化。自己只显示小血条；别人血条下方左对齐显示名字、右对齐显示 `lvN`，等级文字按该玩家主副槽最高装备稀有度染色。
 - 等级/稀有度色唯一来源是 [rarities.js](<../shared/rarities.js>) 的 `RARITY_COLORS`，`RARITIES` 和 `rarityColor(index)` 都引用它；[catalog.js](<../shared/catalog.js>) 保留兼容导出。卡片、等级文字等不另写一张颜色表。
 - `COUNT_BADGE`：库存卡和天赋图标共用右上倾斜 `xN` 的字号、偏移和倾角；`talentRightInset` 单独把天赋角标向右压到图标角上，字体与描边仍使用 `GAME_TEXT`；天赋显示剩余可花点数（含0），总预算是当前等级×2。
 - `TALENT_LAYOUT`：天赋面板尺寸、root 固定位置、节点大小和连线宽度；配色采用 `PANEL_THEMES.talents`。X 打开/关闭天赋。
