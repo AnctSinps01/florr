@@ -717,7 +717,7 @@ function renderInventory() {
 function renderCraft() {
   if (!craftMaterial) {
     $("craftPreview").textContent = "选择材料";
-    $("craftInfo").textContent = "点击移入 5 枚，Shift 点击移入全部同类同等级材料。";
+    $("craftInfo").textContent = "堆叠数量达到5后可移入；每次普通点击+5，Shift 点击移入全部同类同等级材料。";
     $("craftBtn").disabled = true;
     $("craftBtn").textContent = craftPending ? "正在合成…" : "合成";
     return;
@@ -757,11 +757,13 @@ function stageCraftMaterial(petal, all = false, originRect) {
   if (!craftMode || craftPending || pendingMoves.size || !PETALS[petal?.type] || !RARITIES[petal.rarity] ||
       !snapshot?.players.find(player => player.id === myId)?.alive) return;
   const available = craftAvailable(petal.type, petal.rarity);
-  if (!available) return;
+  if (available < 5) return;
   const same = craftMaterial?.type === petal.type && craftMaterial.rarity === petal.rarity;
   if (!same && craftMaterial) releaseCraftMaterial();
   const previousCount = same ? craftMaterial.count : 0,
-    nextCount = all ? available : Math.min(available, previousCount + 5);
+    nextCount = all
+      ? available
+      : previousCount + 5 <= available ? previousCount + 5 : previousCount;
   if (same && nextCount === previousCount && craftMaterial.all === !!all) return;
   const material = { type: petal.type, rarity: petal.rarity, count: nextCount, all: !!all };
   craftMaterial = material;

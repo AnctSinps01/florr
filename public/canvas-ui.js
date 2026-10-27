@@ -744,8 +744,8 @@ export class CanvasUI {
         c.restore();
       }
     } else this.box(c, r, fill, null, cardRadius);
-    c.strokeStyle = rarity ? RARITY_BORDERS[petal.rarity] : CARD_STYLE.colors.emptyBorder;
-    c.lineWidth = rarity ? CARD_STYLE.borderWidth : CARD_STYLE.emptyBorderWidth;
+    c.strokeStyle = options.border || (rarity ? RARITY_BORDERS[petal.rarity] : CARD_STYLE.colors.emptyBorder);
+    c.lineWidth = options.borderWidth ?? (rarity ? CARD_STYLE.borderWidth : CARD_STYLE.emptyBorderWidth);
     c.beginPath();
     c.roundRect(r.x + CARD_STYLE.borderInset, r.y + CARD_STYLE.borderInset,
       r.w - CARD_STYLE.borderInset * 2, r.h - CARD_STYLE.borderInset * 2,
@@ -1532,7 +1532,9 @@ export class CanvasUI {
           this.craftTargets.set(key, { ...cr, clip: area });
           if (cy + size < area.y || cy > area.y + area.h) continue;
           this.card(c, n > 0 ? petal : null, cr, { count: n, noLabel: true, empty: true,
-            fill: n === 0 ? UI_PALETTE.previewIdle : ready ? RARITIES[rarity].color : UI_PALETTE.previewReady });
+            fill: n === 0 ? UI_PALETTE.previewIdle : ready ? RARITIES[rarity].color : UI_PALETTE.previewReady,
+            border: n > 0 && !ready ? CARD_STYLE.colors.emptyBorder : undefined,
+            borderWidth: n > 0 && !ready ? CARD_STYLE.emptyBorderWidth : undefined });
           this.region("craft-cell-" + type + "-" + rarity, cr, { kind: "craftCell", petal,
             freeCount: n, clip: area, disabled: n === 0 || s.craftPending || s.dead || !s.connected || !shown("craftWindow") });
         }
