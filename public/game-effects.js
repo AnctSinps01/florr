@@ -45,11 +45,11 @@ const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const finite = (n) => typeof n === "number" && Number.isFinite(n);
 const localNow = () => globalThis.performance?.now() ?? Date.now();
 
-/** A petal's identity is owner + slot, never type or world position. */
+/** A petal's identity is owner + ring key, never type or world position. */
 export function effectIdentity(kind, id, slot) {
   if (!["mob", "petal", "player"].includes(kind) || id == null) return null;
-  if (kind === "petal" && (!Number.isInteger(slot) || slot < 0)) return null;
-  return JSON.stringify(kind === "petal" ? [kind, id, slot] : [kind, id]);
+  if (kind === "petal" && !((typeof slot === "string" && slot.length > 0) || (Number.isInteger(slot) && slot >= 0))) return null;
+  return JSON.stringify(kind === "petal" ? [kind, id, String(slot)] : [kind, id]);
 }
 
 /** Original model colors blended with translucent white; age is seconds. */
@@ -223,7 +223,7 @@ export class GameEffects {
     const key = effectIdentity(
       event.kind,
       event.kind === "petal" ? event.owner : event.id,
-      event.slot,
+      event.unitKey ?? event.slot,
     );
     if (!key) return false;
     const record = this.flashes.get(key) ?? {
@@ -256,12 +256,12 @@ export class GameEffects {
       this.rememberHurt("mob", mob.id, undefined, mob.hurtAt);
     for (const player of snapshot.players ?? []) {
       this.rememberHurt("player", player.id, undefined, player.hurtAt);
-      for (const [slot, petal] of (player.petals ?? []).entries()) {
+      for (const [slot, petal] of (player.ring ?? []).entries()) {
         if (petal)
           this.rememberHurt(
             "petal",
             player.id,
-            petal.slot ?? slot,
+            petal.key ?? String(petal.slot ?? slot),
             petal.hurtAt,
           );
       }
@@ -419,7 +419,8 @@ export class GameEffects {
    * strokes/legs, exclude shadows/labels/bars. Only this scratch canvas receives
    * source-atop, so terrain/world pixels can never get the white overlay.
    */
-  drawFlashed(ctx, key, drawFn, amount, bounds) {
+  drawFlashed(ctx, key, drawFn, amount, bounds, entityIdentity = null) {
+    this.lastDraw = { modelKey: key, entityIdentity, amount };
     amount = finite(amount) ? clamp(amount, 0, 1) : 0;
     if (!amount) {
       drawFn(ctx);
@@ -458,6 +459,7 @@ export class GameEffects {
       this.layers.set(layerKey, layer);
     }
     const body = layer.context;
+    const oldIdentity = body.canvas.__florrFlashIdentity, oldModel = body.canvas.__florrFlashModel;
     body.save();
     try {
       body.setTransform(1, 0, 0, 1, 0, 0);
@@ -485,10 +487,15 @@ export class GameEffects {
       body.globalCompositeOperation = "source-atop";
       body.globalAlpha = amount * FLASH_OPACITY;
       body.fillStyle = EFFECTS.flashWhite;
+      body.canvas.__florrFlashIdentity = entityIdentity;
+      body.canvas.__florrFlashModel = key;
       body.fillRect(0, 0, pixelWidth, pixelHeight);
     } finally {
+      body.canvas.__florrFlashIdentity = oldIdentity;
+      body.canvas.__florrFlashModel = oldModel;
       body.restore();
     }
+    layer.canvas.__florrEffect = { modelKey: key, entityIdentity, amount };
     ctx.drawImage(
       layer.canvas,
       0,

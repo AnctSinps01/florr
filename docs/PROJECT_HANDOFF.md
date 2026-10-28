@@ -14,6 +14,16 @@
 
 ## 最新补充：状态条、经验与天赋
 
+- 2026-10-28 体检第一至第四部分修复见 [修复记录](<CODE_HEALTH_FIXES_2026-10-28.md>)；[原报告](<CODE_HEALTH_REVIEW_2026-10-28.md>) 保留历史证据，不再代表当前未修清单。训练假人伤害和敌对性是用户明确要求，旧 B03/B04 判断已撤销。
+- 蚁穴 antHole 与 queen 是普通自然小怪，已删除 boss 与固定 encounters，不再原位定点重生或显示首领红点；当前数值、类型 ID 与画法保留。训练假人仍不死、不动，但伤害花盘、花瓣和友方，并被友方正常索敌。
+- 普通花瓣与每枚 pop 蛋共用 active unit 身份、运动和圆形战斗；蛋有真实 HP/伤害，击碎只回充该枚，不孵化；正常活到计时结束才生成友方。ring 是唯一位置/速度/受伤与死亡模型源，槽位只保留卡面元数据，蛋槽卡继续按充能数量离散显示。
+- 新共享层为 [equipment.js](<../shared/equipment.js>)、[空间索引](<../shared/spatial-index.js>)、[数值契约](<../shared/content/stat-contract.js>)、[命令协议](<../shared/protocol.js>) 与 [UI state](<../public/ui-state.js>)。balance 配置已无目录依赖，按类型查询只留上层适配。协议详情与兼容/去重窗口见 [PROTOCOL.md](<PROTOCOL.md>)；未知结果仅同步资料，不自动重发消耗命令。
+- 字体通过同源外部 bootstrap 初始化，保留 CSP 和当前手调；两个地图入口与主体共用 renderedScene。新增和迁移了回归源码，本轮未执行测试、浏览器/应用检查或服务操作。
+
+- 2026-10-28 普通文字审阅：关闭按钮、空槽加号、主副槽标签及首屏旧绿灰文字已收敛到普通文字色；姓名输入placeholder显式使用共享色。`paintText`第7参显式传填色，省略时默认`UI_COLORS.ink`，不继承之前绘图留下的`fillStyle`；等级/伤害/聊天语义色与用户指定颜色必须显式保留，禁止全局强制刷白。首屏独立初始化typography，不等待游戏内容目录。字体/描边/字号/布局和用户手调以当前源码为准。此项完成了源码入口梳理，未做浏览器或测试验证。
+
+- 2026-10-28 环上运动修复：多充能花瓣的条目此前在服务端快照中把vx/vy写死为0，客户端也绕过普通槽位的位置回写。现在所有`ring`条目共用 [snapshot-buffer.js](<../public/snapshot-buffer.js>) 的位置采样/新生过渡与 [client.js](<../public/client.js>) 的圆形防穿透投影，移除了按`item.ring`跳过位置处理的分叉；槽位`petals`保留装备/冷却元数据。快照发布实际charge速度，旧零速但位移样本使用通用线性兼容。新条目从所属玩家采样起点进入共用过渡，不引用未来条目的先进位置；已消失条目不从历史复活。没有新增egg类型ID分支或独立动画参数，充能/孵化/数值未改。未执行测试或浏览器验证；真实速度同步属于服务端变更，需用户应用后刷新。
+
 - 状态条已缩小：左上血条246×28、经验182×23，主体小条56×8；红色残影通过`damageHeightRatio=0.7`比绿色细且垂直居中。设置、右侧UI和槽内卡名白色填充，黑描边仍共用`GAME_TEXT`，分组填色在`UI_TEXT_FILL`。
 - 右侧奖励/花园巡游已完全移除，前后端不再维护quest或领取入口；最近拾取面板也已移除，不要恢复，存档已有物品不回收。
 
@@ -48,7 +58,7 @@
 | 低层绘图辅助 | [drawing.js](<../shared/content/drawing.js>) |
 | 花瓣效果属性计算 | [petal-stats.js](<../shared/content/petal-stats.js>) |
 | 聚合目录、地图、稀有度和合成规则 | [catalog.js](<../shared/catalog.js>) |
-| 花盘半径、击退、mob 成长与 aggro 全局倍率 | [balance.js](<../shared/balance.js>) |
+| 花盘半径、击退、mob 成长与按体型半径的索敌倍率 | [balance.js](<../shared/balance.js>) |
 | 花瓣弹簧、感知与单向吸附 | [petal-physics.js](<../shared/petal-physics.js>) |
 | 共享圆形几何与碰撞 | [mob-bodies.js](<../shared/mob-bodies.js>) |
 | 卡片、槽位、布局、输入与动画通用配置 | [ui-config.js](<../public/ui-config.js>) |
@@ -70,8 +80,9 @@
 - 蜈蚣按每个圆形节段独立处理生命、伤害、命中、死亡与掉落；恒定连接距离为相邻半径之和，所有节段仍参与圆形碰撞。只有逻辑头 aggro，其余节沿前节保持距离。`partIndex` / `partCount` 保持出生图案，断链只改变 `chainIndex` 等行为身份。
 - 螃蟹的身体前后较窄、横向较宽；前钳在 −X 面，步足向后扫动并交替运动。仙人掌和蚁穴等静止对象不随机转向。
 - 白闪沿模型轮廓显示；伤害数字只显示 mob（含蜈蚣节段），不显示花盘和花瓣受伤。拾取/掉落卡共用缓存，避免逐帧重复画图案或实时模糊。
-- 感知以花瓣预期轨道点为中心，向怪物施力的是实际花瓣，不反向拖动怪物或感知圆。按非空主槽分配轨道；reload 中的普通花瓣仍占轨道位，蛋类按未孵化充能占位，已孵化生物不占位。蛋类充能独立reload，结束后等待 `definition.egg.popDelay`（默认0.7秒）孵出低一阶同类生物并强制黄色；蛋卡耐久=（`count` − reload中数量）/`count`，即pop中或对应ant存活才计耐久，蚂蚁蛋4枚圆形、甲虫蛋1枚椭圆。
-- 蛋孵出的单位是友方：不与玩家或玩家花瓣碰撞/伤害，和 mob 敌对并索敌，索敌范围与同级 mob 相同；远离玩家超过 `ALLY_RECALL_RADIUS` 时召回，没有目标时也向玩家靠拢。友方死亡不给经验、不掉落，只让对应蛋充能重新 reload。
+- 感知以花瓣预期轨道点为中心，向怪物施力的是实际花瓣，不反向拖动怪物或感知圆。按非空主槽分配轨道；reload 中的普通花瓣仍占轨道位，蛋类按未孵化充能占位，已孵化生物不占位；环上只在 `pop` 阶段绘制蛋，reload 中不绘制，卡面 charge 单独显示。蛋类结束后等待 `definition.egg.popDelay`（默认0.7秒）孵出低一阶同类生物并强制黄色；蛋卡耐久=（`count` − reload中数量）/`count`，即pop中或对应ant存活才计耐久，蚂蚁蛋4枚圆形、甲虫蛋1枚椭圆。
+- 击败超级 mob 时向所有玩家发送聊天公告，文字使用超级稀有度颜色；传说蚁穴和蚁后不再发送 boss 击败提示。玩家死亡时清除其全部友方蚂蚁。
+- 蛋孵出的单位是友方：不与玩家或玩家花瓣碰撞/伤害，和 mob 敌对并索敌，索敌范围与同级 mob 相同；远离玩家超过 `ALLY_RECALL_RADIUS` 时召回，没有目标时也向玩家靠拢。友方与 mob 每 tick 按接触对结算 `ALLY_MOB_COMBAT_STEPS`（默认1）次，一个 mob 可被多个友方围攻，一个友方也可被多个 mob 同时攻击。友方死亡不给经验、不掉落，只让对应蛋充能重新 reload。
 - 出生安全圈禁用，出生/复活不加额外无敌。训练假人不死、不移动，但接触会正常伤害玩家，并让花瓣损耗和 reload。小地图保持正方形，世界等比例显示。
 - 背包快捷键为 Z、合成为 C、设置为 Esc；不要根据旧 README 中曾出现的 B/H/O 恢复键位。
 
@@ -83,8 +94,8 @@
 - reload 使用暗底和角速度 `nω`、`(n+1)ω` 两射线之间的本色扇区，`ω=2π/reload时长`。暗色由 RGB 各通道固定减量并截断到0–255产生，alpha 不变。完成后接回耐久显示。
 - 从槽里拖起且未松手，卡仍实时读取来源槽的耐久与 reload；松手后的换位、卸下、归位使用原有去向规则。
 - 背包和合成不保留选中白边。背包点卡优先空主槽、再空副槽，无空位则抬起放回。堆叠无透视偏移，取走高等级最后一张会露出剩余低等级卡。
-- 合成普通点击每次向预览暂移5张，堆叠不足5张不能移入，重复点同一堆叠每次继续+5；Shift 暂移全部。展示位不是持久选中状态，点预览位可返还；完成后清空，按服务端 `consumed` 精确返余；普通失败5−2返3。等待合成结果时即使关闭面板也先保留材料，结算后返余，避免提前返还已经消耗的卡。
-- 服务端先发 profile 再发 craft 事件，不能在 profile 到达时提前结束等待或重复扣显示数量。reload 快照含剩余 `cooldown`，不能只靠 ready 开关伪造进度。
+- 合成普通点击每次向预览暂移5张，不足时展示实际可用数量；重复点同一堆叠继续移入，Shift 暂移全部。展示位不是持久选中状态，点预览位可返还；完成后清空，按服务端 `consumed` 精确返余；普通失败5−2返3。等待合成结果时即使关闭面板也先保留材料，结算后返余，避免提前返还已经消耗的卡。
+- 合法 requestId 命令统一返回 `commandResult`，现代合成在同一消息内携带权威 profile 和 result，不再额外发旧 craft 事件；无 ID 客户端仍兼容可靠 profile/events 流。只按请求归属完成等待，无关 error 不清 pending；超时先 syncProfile，重同步失败转重连，不自动重试消耗。reload 快照含剩余 `cooldown`，不能只靠 ready 开关伪造进度。
 - 参数统一在 UI 配置入口；绘图代码保留旧两常量的兼容 re-export，不另存一份参数。
 
 ## 当前手调数值快照
@@ -93,7 +104,7 @@
 
 | 位置 | 交接时数值 |
 | --- | --- |
-| [balance.js](<../shared/balance.js>) | 花盘半径24；受击击退 **6**；aggro 全局倍率1.5；mob 血量/伤害按 `MOB_RARITY_TABLE` 的每阶表取值（所有 mob 基础 hp/damage 已统一为1，表值即最终值，普通到超级各一行）；半径 = `baseSize × (该阶size / 普通阶size)`，`baseSize` 默认 `MOB_BASE_SIZE`，mob 私有 `definition.baseSize` 可覆盖最低阶大小、不改变比例；mob 不保存私有 radius；`MOB_ARMOR_TABLE` 提供按阶固定护甲，mob 私有 `definition.armor` 可覆盖；毒伤不吃护甲；mob 经验使用 `definition.xp × MOB_XP_TABLE`，mob 私有 `definition.xpTable` 可覆盖；`MOB_GROWTH` 仅作超范围兼容 |
+| [balance.js](<../shared/balance.js>) | 花盘半径20；玩家基础移速 `PLAYER_BASE_SPEED=165`；受击击退 **6**；索敌距离 = `mob 体型半径 × MOB_AGGRO_RADIUS_MULTIPLIER`（8）；所有移动 mob 默认速度 `MOB_BASE_SPEED=60`，`definition.speed` 可私有覆盖；mob 血量/伤害按 `MOB_RARITY_TABLE` 的每阶表取值（所有 mob 基础 hp/damage 已统一为1，表值即最终值，普通到超级各一行）；半径 = `baseSize × (该阶size / 普通阶size)`，`baseSize` 默认 `MOB_BASE_SIZE`，mob 私有 `definition.baseSize` 可覆盖最低阶大小、不改变比例；mob 不保存私有 radius；`MOB_ARMOR_TABLE` 提供按阶固定护甲，mob 私有 `definition.armor` 可覆盖；毒伤不吃护甲；mob 经验使用 `definition.xp × MOB_XP_TABLE`，mob 私有 `definition.xpTable` 可覆盖；`MOB_GROWTH` 仅作超范围兼容 |
 | [petal-physics.js](<../shared/petal-physics.js>) | 吸附 `radiusMultiplier=4.5`、`weight=56`；其他弹簧和接触参数也按当前源码保留 |
 | [ui-config.js](<../public/ui-config.js>) | `CARD_RELOAD_SPIN_N=3`、`CARD_DARKEN_AMOUNT=42`；有卡边框2.6，空卡边框1.6，内边距派生为1+2.6/2=2.3 |
 
@@ -105,4 +116,4 @@
 - 新增/删除类型，或修改定义、掉落、生态权重、遭遇、行为、效果等服务端加载内容：由用户应用服务端变更并刷新页面。服务端 ES 模块不会因页面刷新自动重新加载。
 - 未获得本轮明确要求，不运行测试、语法检查、浏览器验证或其他应用检查，不自行启动、停止或重启服务。文档中的示例命令不是执行授权。
 - 独立内容架构较早阶段曾有测试通过记录；随后卡片交互与 UI 配置整理没有执行新一轮测试/浏览器验证，不能把历史通过结果当作当前已验证。
-- 最初交接整理只修改了文档；最新补充一节所述玩家状态、经验和天赋现已写入实现，但未运行验证或服务操作。
+- 最初交接整理只修改文档；此后状态/经验/天赋及本次体检第一至第四部分已写入源码，范围见 [修复记录](<CODE_HEALTH_FIXES_2026-10-28.md>)。新增及迁移的验证代码尚未执行，本次没有服务操作。

@@ -32,8 +32,6 @@ export const definition = {
   color: "#5d526a",
   hp: 1,
   damage: 1,
-  speed: 85,
-  aggro: 270,
   xp: 27,
   drops: ["iris", "stinger", "web"],
 };

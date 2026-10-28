@@ -1,14 +1,4 @@
-import {
-  TAU,
-  INK,
-  BORDER,
-  shape,
-  oval,
-  line,
-  polygon,
-  eyes,
-  antennae,
-} from "../drawing.js";
+import { oval, line, polygon } from "../drawing.js";
 
 const ART = Object.freeze({
   fallbackBody: "#dfca8e",
@@ -17,10 +7,6 @@ const ART = Object.freeze({
   speck: "#b99e65",
   highlight: "#f8e6b3",
   highlightStroke: 1.4,
-  phaseX: 0.023,
-  phaseY: 0.017,
-  bobSpeed: 8,
-  bobAmplitude: 2.4,
 });
 
 export const order = 9;
@@ -36,16 +22,11 @@ export const definition = {
 };
 
 // Caller supplies positioning/rotation; mobs use radius/24, petals their icon size.
-export function draw(ctx, entity = {}, time = 0, def = definition) {
+export function draw(ctx, _entity, _time, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      type = "sand",
       col = def?.color;
-    time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
-      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
     polygon(
       c,

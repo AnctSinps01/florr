@@ -8,9 +8,16 @@ const finite = Number.isFinite;
 function position(a, b, t, seconds) {
   if (![a.vx, a.vy, b.vx, b.vy].every(finite) || seconds > 0.3)
     return { x: mix(a.x, b.x, t), y: mix(a.y, b.y, t) };
+  const distanceMoved = distance(a, b),
+    zeroTangent = Math.hypot(a.vx, a.vy, b.vx, b.vy) <= 1e-7;
+  // Older ring snapshots carried zero velocity even while an entry was
+  // moving. A zero-tangent Hermite curve eases every packet interval and
+  // looks like a reset at 10 Hz; use the measured chord in that case.
+  if (distanceMoved > 1e-7 && zeroTangent)
+    return { x: mix(a.x, b.x, t), y: mix(a.y, b.y, t) };
   const t2 = t * t,
     t3 = t2 * t,
-    pad = Math.max(2, distance(a, b) * 0.25);
+    pad = Math.max(2, distanceMoved * 0.25);
   const axis = (key, velocity) =>
     clamp(
       (2 * t3 - 3 * t2 + 1) * a[key] +
@@ -91,28 +98,40 @@ export class SnapshotBuffer {
         const result = pose(entity, old, next, t, seconds);
         if (entity.segments) result.segments = entity.segments.map((circle, index) =>
           pose(circle, old?.segments?.[index], next?.segments?.[index], t, seconds));
-        if (entity.petals)
-          result.petals = entity.petals.map((petal, slot) => {
-            if (!petal) return null;
-            const pa = old?.petals?.[slot],
-              pb = next?.petals?.[slot];
-            const matching =
-              pa &&
-              pb &&
-              [pa, pb].every(
-                (p) => p.type === petal.type && p.rarity === petal.rarity,
-              );
-            const sampled = matching ? pose(petal, pa, pb, t, seconds) : { ...petal };
-            return sampled;
-          });
+        // Slot records are metadata; ring alone owns sampled motion.
         if (entity.ring) {
           const oldRing = new Map((old?.ring || []).map((item) => [item.key, item])),
-            nextRing = new Map((next?.ring || []).map((item) => [item.key, item]));
-          result.ring = entity.ring.map((item) => {
+            nextRing = new Map((next?.ring || []).map((item) => [item.key, item])),
+            sampledRing = [],
+            sameEntry = (a, b) =>
+              !!a && !!b && a.key === b.key && a.type === b.type && a.rarity === b.rarity,
+            ownerStart = old && finite(old.x) && finite(old.y)
+              ? { x: old.x, y: old.y, vx: 0, vy: 0 }
+              : next && finite(next.x) && finite(next.y)
+                ? { x: next.x, y: next.y, vx: 0, vy: 0 }
+                : null;
+          // Membership and health remain authoritative. Only the pose follows
+          // the delayed playhead; expired entries must not return from history.
+          for (const item of entity.ring) {
             const pa = oldRing.get(item.key),
               pb = nextRing.get(item.key);
-            return pa && pb ? pose(item, pa, pb, t, seconds) : { ...item };
-          });
+            if (sameEntry(item, pb)) {
+              if (sameEntry(pa, pb)) {
+                sampledRing.push(pose(item, pa, pb, t, seconds));
+              } else {
+                // Every newly active ring item starts at its owner's center,
+                // using the same pose sampler as every continuing item.
+                const anchor = { ...item, x: pb.x, y: pb.y };
+                sampledRing.push(ownerStart
+                  ? pose(anchor, ownerStart, pb, t, seconds)
+                  : anchor);
+              }
+            } else if (sameEntry(item, pa) && t < 1) {
+              sampledRing.push({ ...item, x: pa.x, y: pa.y });
+            }
+            // No sample yet: do not reveal a future entry's advanced pose.
+          }
+          result.ring = sampledRing;
         }
         return result;
       });

@@ -36,7 +36,7 @@ UI 调参时只编辑 `ui-config.js` 中的导出配置。`CARD_RELOAD_SPIN_N` �
 - 两条射线的角速度分别为 `nω` 和 `(n+1)ω`，其中 `n` 就是 `CARD_RELOAD_SPIN_N`，默认值为 `3`。
 - `CARD_DARKEN_AMOUNT` 默认值为 `42`。暗色底将每个 RGB 通道减去 42，并限制在 `0–255`；存在 alpha 通道时沿用原 alpha。
 - reload 完成后接回实时耐久显示；刚重生通常为满耐久，随后仍按 `hp/maxHp` 变化，不能因 `ready=true` 一直强制满色。
-- 花瓣耐久在槽卡上做本地平滑，`UI_MOTION.durabilityTimeMs=120`（减少动态效果50ms）；蛋类耐久=（`count`−reload中数量）/`count`，按离散档位不连续平滑。reload 统一复用普通卡模式（正常深色底 + 浅色扇区），reload 期间不叠耐久层；耐久层只在没有 reload 扇区时显示。蛋卡转圈只显示最近开始的一枚充能，新充能进入 reload 时覆盖重置。
+- 花瓣耐久在槽卡上做本地平滑，`UI_MOTION.durabilityTimeMs=120`（减少动态效果50ms）；蛋类耐久=（`count`−reload中数量）/`count`，按离散档位不连续平滑。reload 使用普通深色底 + 浅色扇区，但耐久浅色层最后叠加绘制，因此 reload 期间也能看到当前 charge。蛋卡转圈只显示最近开始的一枚充能，新充能进入 reload 时覆盖重置。
 
 这两个字段是这套卡片效果的唯一调参入口。不要通过改动花瓣 reload 时长来替代旋转参数调节。
 
@@ -110,6 +110,12 @@ CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
 
 ## UI 动画和帧平滑
 
+### 花瓣击碎衔接
+
+花瓣收到 `destroyed:true` 后，从当前可见位置继续移到命中怪物的圆形表面，同时播放既有的放大、透明消失效果。目标跟随同一帧采样的怪物圆，残影仍执行共享圆形防穿透；仅表现继续运动，不延后权威耐久归零或增加伤害。普通花瓣与蛋的各枚充能共用此路径。
+
+`PETAL_DEATH.contactTravelRatio=0.5` 表示在现有 `MOB_DEATH.duration` 的前一半完成接触行程（当前为120ms），到达时仍有一半不透明度；取值应大于0、小于1。`MOB_DEATH.duration=240`、`scale=1.45` 保留原值。减少动态效果仍保留必要的接触位移，沿用不放大的淡出方式。残影接替死亡事件之前的旧活单元；后续权威快照中的回充出生不被屏蔽。
+
 ### `UI_MOTION`
 
 `UI_MOTION` 只控制 UI 的滚动、面板、拖拽跟随和 reload 显示平滑，不改变世界模拟步长。带 `Ms` 的字段及以下时间字段均为毫秒：
@@ -127,6 +133,17 @@ CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
 动画配置中通用的 `profile.duration` 也按毫秒解释。角度字段若由其他 UI 动画 profile 提供，则按弧度解释；不要把毫秒时间或弧度值当作 CSS px 使用。
 
 另外，`SLOT_SWAP_MOTION` 控制主/副槽交换：默认 `duration: 230 ms`、`reducedDuration: 100 ms`、`bend: 12 px`、`repeatGuardMs: 650 ms`、`acknowledgementGuardMs: 1500 ms`。`DEATH_BUTTON_MOTION` 控制死亡界面按钮过渡：默认 `duration: 360 ms`、`reducedDuration: 0 ms`。
+
+普通装备模式下，点击任一主槽或副槽交换该列的两张卡；主槽为空、副槽有卡时也必须能切回。数字1–9对应前九列，0对应第十列，数字小键盘同样支持；长按重复键不反复交换，聊天/输入法组合输入不触发切换。保留工坊原有的槽位卸装入口，工坊材料卡不能拖成装备。
+
+槽位拖动沿用既有交互，不因修复改成点击取卡或松手前卸装：
+
+- 越过拖动阈值才抬起，按配置软跟随鼠标/触摸；从主槽或副槽抬起后，松手前仍占用来源槽，花瓣继续工作，浮动卡实时显示该来源槽的耐久与 reload。
+- 松到原槽时归位；松到另一已解锁槽时移动或交换，支持主→主、主→副、副→主、副→副，并按现有吸附距离判定邻近槽。
+- 装备卡松到槽外时卸回背包；背包卡松到槽外时返回背包。背包抬起最后一张可用卡时网格立即补位，但不提前修改总库存。
+- 指针取消、失去捕获、窗口失焦或断线时取消拖动并归位；服务端拒绝时回退到权威状态，归位/取消不重置原槽耐久或 reload。
+
+背包与装备栏横向相交时，背包移到主槽上方，并按可用高度缩短滚动区，露出主副两行槽位供点击与拖入；宽屏不相交时沿用原位置。保留现有卡片尺寸、槽位缩放和拖拽吸附参数。
 
 ## 图标缓存
 
@@ -154,7 +171,8 @@ CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
 - `PLAYER_HUD.healthBorderWidth` / `PLAYER_HUD.xpBorderWidth`：左上血条、经验条的黑边线宽可分别调整；`PLAYER_HUD.healthBorderColor` / `xpBorderColor` 可分别改黑边颜色。`PLAYER_STATUS.borderWidth`、`MOB_STATUS.borderWidth`：主体下小条黑边。内部尺寸从外尺寸减去两侧边框推导；玩家小条固定宽度。mob血条宽度为 `clamp(radius × 2 × radiusWidthScale, minWidth, maxWidth)`，当前 60–140；垂直距离为 `offsetY + radius × offsetYScale`，大型 mob 会自动留出更多空间。名字写在上方 `labelGap`，等级写在下方 `levelGap`；训练假人的个人 DPS 再下一行 `dpsGap`，使用 `dpsFontSize`/`dpsColor`。
 - mob统一显示同款血条，名字在**血条上方**左对齐，稀有度名称在**血条下方**右对齐，仅等级文字使用等级色。既有 `showLabel` 仍控制是否绘制标签，例如蜈蚣身体不重复标名字；每节血条仍独立。
 - `GAME_TEXT` 是整个游戏的唯一字体/描边入口：`family` 默认 Segoe UI + 中文回退，`weight=700`；`outlineRatio`（当前用户手调0.10）表示Canvas描边线宽=实际字号×比例，纯黑描边。调整比例可一起改变界面、伤害数字、玩家/mob标签、卡片角标、提示窗和DOM文字，不再为HUD/提示窗/角标单独调黑边。
-- [typography.js](<../public/typography.js>) 的 `gameFont` / `paintText` 共用字形和描边。限宽时均匀缩小实际字号，再按缩后字号计算描边；不单独压扁字体。DOM用同一配置设置CSS变量，并用半个Canvas线宽对应可见外缘。各处字号层级保留。
+- [typography.js](<../public/typography.js>) 的 `gameFont` / `paintText` 共用字形和描边。`paintText(ctx, text, x, y, size, maxWidth, color)` 默认取 `UI_COLORS.ink`；不从之前绘图的 `ctx.fillStyle` 继承颜色。等级、伤害、带颜色的聊天和用户指定的文字颜色必须显式传 `color`，保持其语义色。限宽时均匀缩小实际字号，再按缩后字号计算描边；不单独压扁字体。DOM用同一配置设置CSS变量，并用半个Canvas线宽对应可见外缘。各处字号层级保留。
+- 首屏通过 [index.html](<../public/index.html>) 引用同源外部 [typography-init.js](<../public/typography-init.js>) 初始化字体，不等待整个游戏内容模块加载，也不依赖 CSP 禁止的内联脚本。普通DOM文字和占位提示共用 `--ui-text-fill` / `--ui-muted-text-fill`；占位提示显式设置颜色与不透明度。花朵装饰、已有语义色、禁用反馈与透明聊天IME桥分别保留原规则。普通关闭符号、空槽加号、主副槽标签和面板标题引用普通文字色，不能另设深色覆盖。
 
 设置、右侧UI（含地图说明、在线/坐标/延迟、右侧触控按钮）和槽内卡名使用白色文字填充；`UI_TEXT_FILL.settings/right/slotName`控制这三组颜色，黑描边仍走`GAME_TEXT`。Canvas与语义DOM通过同一组参数保持一致。
 
@@ -203,4 +221,14 @@ UI/纯绘图变更刷新页面生效；经验、天赋定义、服务端结算�
 
 旧导出 `CARD_RELOAD_SPIN_N`、`CARD_DARKEN_AMOUNT` 等保持兼容。修改 UI 值只需刷新页面，不影响服务端 tick 或存档。
 
-共享玩法配置统一放在 [`../shared/config/`](../shared/config/)：`balance.js`、`simulation.js`、`progression.js`、`talents.js`、`rarities.js`、`petals.js`、`craft.js`。根目录同名文件只做兼容 re-export，实际值只维护一份。生物和花瓣的绘制常量放在各自类型文件顶部，属于类型私有配置，不放进 UI 配置或共享目录。
+共享玩法配置统一放在 [`../shared/config/`](../shared/config/)：`balance.js`、`simulation.js`、`progression.js`、`talents.js`、`rarities.js`、`petals.js`、`craft.js`。实际值只维护一份；balance 配置是无目录依赖的常量与按 definition 解析层，[兼容适配](<../shared/balance.js>) 才按 type 查询目录。生物和花瓣的绘制常量放在各自类型文件顶部，属于类型私有配置，不放进 UI 配置或共享目录。
+
+## UI 状态、运动和请求归属
+
+- [ui-state.js](<../public/ui-state.js>) 维护面板、连接/死亡、合成反馈、聊天记录、设置页与 Toast；Canvas 消费同一状态，DOM 镜像状态并承接真实输入框的焦点/IME，不反向作为第二份业务状态。`craftMode` 从面板派生，等待状态从当前请求派生。
+- [commands.js](<../public/commands.js>) 按命令与 requestId 管理完成、超时、取消；超时仅同步资料，不自动重试消耗命令，同步失败转重连。客户端与 Canvas 共用 [equipment.js](<../shared/equipment.js>) 的基础可用量和移动投影，拖拽/临时合成预留在 UI 层单独处理。
+- 实际运动、白闪、死亡位置只读 `ring`；`petals` 是槽位卡面数据。普通与多充能条目共用采样/投影，多枚蛋以稳定 key 独立受伤。蛋提示显示真实本体伤害和每枚耐久，卡面仍按充能数量离散显示，孵化或卸装消失不伪造击碎动画。
+- Canvas 地图与隐藏小地图均读 `renderedScene`；方形映射、尺寸和颜色仍由既有 UI 配置控制。蚁穴与 queen 已成为普通怪物，不依靠客户端 ID 特判隐藏红点。
+- 白闪探针在真实 overlay `fillRect` 期间读取 canvas 的 `__florrFlashIdentity` / `__florrFlashModel`；`drawImage` 源层提供 `__florrEffect`，调试 ring 提供 owner、key、flashIdentity、flashStrength。不要用缓存宽高猜实体类别。
+
+本轮保留现有字体、血条、卡片、布局和动画手调值；实现及回归代码已保存，未执行测试或浏览器验证。

@@ -8,6 +8,7 @@ import {
   xpForLevel,
 } from "../shared/catalog.js";
 import { normalizeTalents } from "../shared/talents.js";
+import { equippedCounts } from "../shared/equipment.js";
 
 export function freshProfile(name = "小花") {
   return {
@@ -68,11 +69,14 @@ export function validateProfile(raw) {
     )
       p.inventory[key] = Math.min(1e6, Math.floor(count));
   }
-  const used = {};
-  const readBank = (items) =>
-    Array.from({ length: slotsForLevel(p.level) }, (_, i) => {
+  p.loadout = [];
+  p.reserve = [];
+  const readBank = (items, field) => {
+    const result = Array(slotsForLevel(p.level)).fill(null);
+    p[field] = result;
+    for (let i = 0; i < result.length; i++) {
       const item = items?.[i];
-      if (!item) return null;
+      if (!item) continue;
       const key = `${item.type}:${item.rarity}`;
       if (
         typeof item.type === "string" &&
@@ -80,15 +84,12 @@ export function validateProfile(raw) {
         Number.isInteger(item.rarity) &&
         item.rarity >= 0 &&
         item.rarity < RARITIES.length &&
-        (p.inventory[key] || 0) > (used[key] || 0)
-      ) {
-        used[key] = (used[key] || 0) + 1;
-        return { type: item.type, rarity: item.rarity };
-      }
-      return null;
-    });
-  p.loadout = readBank(raw.loadout);
-  p.reserve = readBank(raw.reserve);
+        (p.inventory[key] || 0) > (equippedCounts(p)[key] || 0)
+      ) result[i] = { type: item.type, rarity: item.rarity };
+    }
+  };
+  readBank(raw.loadout, "loadout");
+  readBank(raw.reserve, "reserve");
   if (!Object.values(p.inventory).some((count) => count > 0)) {
     p.inventory["basic:0"] = 1;
     p.loadout[0] = { type: "basic", rarity: 0 };
@@ -130,13 +131,25 @@ export class ProfileStore {
     this.dirty = true;
   }
   flush() {
-    if (!this.dirty) return;
+    if (!this.dirty) return false;
     const temporary = this.file + ".tmp";
-    fs.writeFileSync(
-      temporary,
-      JSON.stringify(Object.fromEntries(this.records), null, 2),
-    );
-    fs.renameSync(temporary, this.file);
+    // Never unlink the old save to make rename succeed. On failure both dirty
+    // state and the previous save remain available for recovery/retry.
+    try {
+      const text = JSON.stringify(Object.fromEntries(this.records), null, 2);
+      const descriptor = fs.openSync(temporary, "w", 0o600);
+      try {
+        fs.writeFileSync(descriptor, text, "utf8");
+        fs.fsyncSync(descriptor);
+      } finally {
+        fs.closeSync(descriptor);
+      }
+      fs.renameSync(temporary, this.file);
+    } catch (cause) {
+      this.dirty = true;
+      throw new Error(`存档未保存，原文件已保留：${cause.message}`, { cause });
+    }
     this.dirty = false;
+    return true;
   }
 }

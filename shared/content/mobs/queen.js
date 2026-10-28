@@ -62,13 +62,10 @@ export const definition = {
   color: "#b87c54",
   hp: 1,
   damage: 1,
-  speed: 30,
-  aggro: 330,
   xp: 200,
   drops: ["egg", "rose", "rock"],
-  boss: true,
 };
-export const spawns = {};
+export const spawns = { forest: 1, antHell: 1 };
 
 // Caller supplies positioning/rotation; mobs use radius/24, petals their icon size.
 export function draw(ctx, entity = {}, time = 0, def = definition) {
@@ -126,5 +123,3 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
     ctx.restore();
   }
 }
-
-export const encounters = [{ id: "boss", rarity: 3, position: { x: 8280, y: 3300 }, respawn: { x: 8250, y: 3150 } }];

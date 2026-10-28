@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { PETALS } from "../shared/catalog.js";
+import { petalStats } from "../shared/catalog.js";
+import { PLAYER_BASE_SPEED } from "../shared/balance.js";
+import { PETAL_ORBIT } from "../shared/config/petals.js";
 import { startSession, join, root, artifacts } from "./canvas-test-utils.js";
 
 const label = process.argv[2] || "before";
@@ -130,7 +132,8 @@ try {
             mob: m,
           });
         }
-        const petal = p?.petals.find((p) => p?.ready);
+        const ring = (debug.ring || []).filter((item) => item.owner === debug.state.id || item.owner === undefined),
+           petal = ring.find((item) => item.ready);
         if (p && petal)
           frames.push({
             now,
@@ -186,19 +189,12 @@ try {
     .slice(1)
     .map((s, i) => Math.round((s.time - raw.states[i].time) * 1000));
   const cost = raw.frameCosts.map((f) => f.cost);
-  const equipped = raw.states[0].player.petals;
-  const expectedPlayerSpeed =
-    165 +
-    equipped.reduce(
-      (sum, petal) => sum + (petal ? PETALS[petal.type].speed || 0 : 0),
-      0,
-    );
-  const expectedOrbitRadiansPerSecond =
-    1.9 +
-    equipped.reduce(
-      (sum, petal) => sum + (petal ? PETALS[petal.type].spin || 0 : 0),
-      0,
-    );
+  const equippedStats = (raw.states[0].player.petals || []).filter(Boolean)
+    .map(petal => petalStats(petal.type, petal.rarity));
+  const expectedPlayerSpeed = PLAYER_BASE_SPEED +
+    equippedStats.reduce((sum, stats) => sum + (stats.speed || 0), 0);
+  const expectedOrbitRadiansPerSecond = 1.9 +
+    equippedStats.reduce((sum, stats) => sum + (stats.spin || 0), 0);
   const report = {
     label,
     recordedAt: new Date().toISOString(),
@@ -242,7 +238,7 @@ try {
         over16ms: cost.filter((v) => v > 16.67).length,
       },
       centerSpeed: stats(centerSpeed, expectedPlayerSpeed),
-      petalRelativeSpeed: stats(petalSpeed, 68 * expectedOrbitRadiansPerSecond),
+      petalRelativeSpeed: stats(petalSpeed, PETAL_ORBIT.normal * expectedOrbitRadiansPerSecond),
       petalRelativeAngularSpeed: stats(
         petalAngularSpeed,
         expectedOrbitRadiansPerSecond,
@@ -296,6 +292,14 @@ try {
   assert.ok(
     monsterAngularSpeed.length > 100,
     "observed actual monster drawing rotations",
+  );
+  assert.ok(
+    report.summary.petalRelativeSpeed.largeJumpFrames <= Math.ceil(raw.frames.length * 0.05),
+    `ring motion has too many large jumps: ${report.summary.petalRelativeSpeed.largeJumpFrames}/${raw.frames.length}`,
+  );
+  assert.ok(
+    report.summary.petalRelativeAngularSpeed.largeJumpFrames <= Math.ceil(raw.frames.length * 0.05),
+    `ring angular motion has too many large jumps: ${report.summary.petalRelativeAngularSpeed.largeJumpFrames}/${raw.frames.length}`,
   );
   console.log(
     JSON.stringify(

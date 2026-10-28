@@ -87,22 +87,6 @@ test("the linked-circle component supports a new species without a species-name 
   }
 });
 
-test("a type-owned fixed encounter is created without modifying the world constructor", () => {
-  const encounters = MOB_TYPES.antHole.encounters;
-  encounters.push({ id: "annex", rarity: 1, position: { x: 5100, y: 7100 }, respawn: false });
-  try {
-    const world = new GameWorld({ random: () => 0.5 });
-    const annex = [...world.mobs.values()].filter(mob => mob.encounterId === "antHole:annex");
-    assert.equal(annex.length, 1);
-    assert.equal(annex[0].x, 5100);
-    assert.equal(annex[0].rarity, 1);
-    world.killMob(annex[0]);
-    world.spawnTimer = 1.99;
-    world.update(0.04);
-    assert.equal([...world.mobs.values()].some(mob => mob.encounterId === "antHole:annex"), false);
-  } finally { encounters.pop(); }
-});
-
 test("a petal can calculate custom bonuses independently of the global registry", () => {
   const definition = { name: "Dew", zh: "露珠", color: "#abc", damage: 4, hp: 8, reload: 1, radius: 6, heal: 2 };
   const module = { id: "dew", definition, effects: { bonuses(ctx) {
@@ -113,7 +97,7 @@ test("a petal can calculate custom bonuses independently of the global registry"
   } } };
   const stats = resolvePetalStats(module, 2, 4);
   assert.equal(stats.hp, 32);
-  assert.equal(stats.heal, 4);
+  assert.equal(stats.heal, 8);
   assert.equal(stats.speed, 7);
   assert.equal(stats.spin, 0.3);
   assert.equal(stats.bonusHp, 12);

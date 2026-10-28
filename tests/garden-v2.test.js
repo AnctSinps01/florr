@@ -273,8 +273,8 @@ test("petal contact deals one full hit per mob per tick, including repeated simu
   near(petal.hurtAt, world.time);
   const state = world.snapshot(p);
   near(state.mobs.find((m) => m.id === mob.id).hurtAt, world.time);
-  near(state.players[0].petals[0].hurtAt, world.time);
-  assert.equal(state.players[0].petals[0].slot, 0);
+  near(state.players[0].ring.find((item) => item.key === "0").hurtAt, world.time);
+  assert.equal(state.players[0].ring.find((item) => item.key === "0").slot, 0);
 });
 
 test("different owners and different slots each retain their own once-per-tick contact", () => {
@@ -364,6 +364,31 @@ test("reserve cards occupy inventory and crafting cannot consume either equipmen
   assert.deepEqual(p.profile.reserve, reserve);
   assert.equal(world.available(p, "basic", 0), 0);
   assert.equal(events.at(-1).event.success, true);
+});
+
+test("slot swaps remain reversible after moving a main card into an empty reserve", () => {
+  const { world, p } = controlledWorld({
+    inventory: { "basic:0": 1, "rock:0": 1 },
+    main: [item("basic")], reserve: [],
+  });
+  const owned = clone(p.profile.inventory);
+  for (let cycle = 0; cycle < 3; cycle++) {
+    assert.equal(world.swap(p, { slot: 0 }), undefined);
+    assert.equal(p.profile.loadout[0], null);
+    assert.deepEqual(p.profile.reserve[0], item("basic"));
+    assert.equal(world.swap(p, { slot: 0 }), undefined);
+    assert.deepEqual(p.profile.loadout[0], item("basic"));
+    assert.equal(p.profile.reserve[0], null);
+    assertConserved(world, p, owned);
+  }
+  assert.equal(world.movePetal(p, {
+    from: { bank: "inventory", petal: "rock", rarity: 0 },
+    to: { bank: "reserve", slot: 1 },
+  }), undefined);
+  assert.equal(world.swap(p, { slot: 1 }), undefined);
+  assert.deepEqual(p.profile.loadout[1], item("rock"));
+  assert.equal(p.profile.reserve[1], null);
+  assertConserved(world, p, owned);
 });
 
 test("swap, slot drags and inventory/slot drags are atomic and conserve owned counts", () => {

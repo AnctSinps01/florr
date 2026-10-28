@@ -22,7 +22,6 @@ export const definition = {
   hp: 1,
   damage: 1,
   speed: 0,
-  aggro: 0,
   xp: 0,
   drops: [],
   training: true,

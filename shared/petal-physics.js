@@ -11,6 +11,17 @@ function attractionGap(radius, settings) {
   return Math.max(0, radius * (multiplier - 1));
 }
 
+// Spatial queries return broad-phase candidates; the exact circular checks below
+// remain authoritative. Arrays keep the same API for callers without an index.
+function candidatesAround(obstacles, center, reach) {
+  const candidates = typeof obstacles === "function"
+    ? obstacles(center.x, center.y, reach)
+    : obstacles;
+  return candidates.filter((obstacle) =>
+    Math.hypot(center.x - obstacle.x, center.y - obstacle.y) <= obstacle.radius + reach,
+  );
+}
+
 export function petalAttraction(
   body,
   obstacles,
@@ -24,7 +35,7 @@ export function petalAttraction(
   if (!range || !weight) return { x: 0, y: 0, id: null };
   let nearest = null,
     gap = Infinity;
-  for (const obstacle of obstacles) {
+  for (const obstacle of candidatesAround(obstacles, sensorCenter, radius + range)) {
     const distance = Math.hypot(obstacle.x - sensorCenter.x, obstacle.y - sensorCenter.y);
     const clearance = distance - obstacle.radius - radius;
     if (clearance < range && clearance < gap) {
@@ -226,6 +237,38 @@ function springAxis(position, velocity, target, dt, stiffness, damping) {
   ];
 }
 
+export function petalMotionDelta(body, target, dt, options = PETAL_MOTION) {
+  body.vx ||= 0;
+  body.vy ||= 0;
+  const k = options.stiffness;
+  const [x, vx] = springAxis(body.x, body.vx, target.x, dt, k, options.damping);
+  const [y, vy] = springAxis(body.y, body.vy, target.y, dt, k, options.damping);
+  let nextVx = vx,
+    nextVy = vy;
+  const speed = Math.hypot(nextVx, nextVy);
+  if (speed > options.maxSpeed) {
+    nextVx *= options.maxSpeed / speed;
+    nextVy *= options.maxSpeed / speed;
+  }
+  let dx = x - body.x,
+    dy = y - body.y;
+  const length = Math.hypot(dx, dy),
+    maximum = options.maxSpeed * dt;
+  if (length > maximum && length > 0) {
+    dx *= maximum / length;
+    dy *= maximum / length;
+  }
+  return { dx, dy, vx: nextVx, vy: nextVy };
+}
+
+export function stepPetalMotion(body, target, dt, options = PETAL_MOTION) {
+  const motion = petalMotionDelta(body, target, dt, options);
+  body.vx = motion.vx;
+  body.vy = motion.vy;
+  body.x += motion.dx;
+  body.y += motion.dy;
+}
+
 export function advancePetal(
   body,
   target,
@@ -242,9 +285,7 @@ export function advancePetal(
   const attraction = options.attraction || PETAL_ATTRACTION;
   const reach =
     options.maxSpeed * dt + radius + attractionGap(radius, attraction) + 2;
-  const nearby = obstacles.filter(
-    (o) => Math.hypot(body.x - o.x, body.y - o.y) <= o.radius + reach,
-  );
+  const nearby = candidatesAround(obstacles, body, reach);
   projectPetalOutside(body, nearby, radius, contacts);
   const pull = petalAttraction(
     body,
@@ -254,39 +295,14 @@ export function advancePetal(
     options.stiffness,
     target,
   );
-  const k = options.stiffness;
-  const [x, vx] = springAxis(
-    body.x,
-    body.vx,
-    target.x + (k ? pull.x / k : 0),
-    dt,
-    k,
-    options.damping,
-  );
-  const [y, vy] = springAxis(
-    body.y,
-    body.vy,
-    target.y + (k ? pull.y / k : 0),
-    dt,
-    k,
-    options.damping,
-  );
-  body.vx = vx;
-  body.vy = vy;
-  const speed = Math.hypot(vx, vy);
-  if (speed > options.maxSpeed) {
-    body.vx *= options.maxSpeed / speed;
-    body.vy *= options.maxSpeed / speed;
-  }
-  let dx = x - body.x,
-    dy = y - body.y;
-  const length = Math.hypot(dx, dy),
-    maximum = options.maxSpeed * dt;
-  if (length > maximum && length > 0) {
-    dx *= maximum / length;
-    dy *= maximum / length;
-  }
-  sweep(body, dx, dy, nearby, radius, contacts);
+  const k = options.stiffness,
+    motion = petalMotionDelta(body, {
+      x: target.x + (k ? pull.x / k : 0),
+      y: target.y + (k ? pull.y / k : 0),
+    }, dt, options);
+  body.vx = motion.vx;
+  body.vy = motion.vy;
+  sweep(body, motion.dx, motion.dy, nearby, radius, contacts);
   projectPetalOutside(body, nearby, radius, contacts);
   return contacts;
 }

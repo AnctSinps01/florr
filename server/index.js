@@ -3,11 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { WebSocketServer, WebSocket } from "ws";
+import { WebSocketServer } from "ws";
 import { ProfileStore, cleanName } from "./store.js";
 import { GameWorld } from "./world.js";
+import { ReliableDelivery, CommandReceipts, commandFingerprint } from "./delivery.js";
+import { commandResult, isProfileCommand, isValidRequestId, COMMAND_REPLAY_TOKEN_LIMIT } from "../shared/protocol.js";
 import { WORLD, CONTENT_MANIFEST } from "../shared/catalog.js";
 import { browserManifestSource } from "../shared/content/registry.js";
+// Pickup starts an owned card flight and must arrive with its inventory update.
+const visualTypes = new Set(["hit", "kill", "dropSpawn", "level"]);
 const contentManifestSource = browserManifestSource(CONTENT_MANIFEST);
 import {
   TICK_RATE,
@@ -38,12 +42,22 @@ export function createGameServer({
   const store = new ProfileStore(resolvedData),
     sessions = new Map(),
     activeTokens = new Map(),
+    receiptsByToken = new Map(),
     events = [];
   let closing = false,
+    closePromise,
+    craftCapture = null,
     snapshotAccumulator = 0;
-  const send = (ws, obj) => {
-    if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 1024 * 1024)
-      ws.send(JSON.stringify(obj));
+  const send = (ws, obj, reliable = true) => {
+    const session = [...sessions.values()].find(s => s.ws === ws);
+    return session ? session.delivery.send(obj, reliable) : false;
+  };
+  const reportSaveFailure = error => {
+    console.error("保存失败，脏资料保留等待重试:", error.message);
+  };
+  const flushStore = () => {
+    try { store.flush(); return true; }
+    catch (error) { reportSaveFailure(error); return false; }
   };
   const world = new GameWorld({
     random,
@@ -52,7 +66,19 @@ export function createGameServer({
       const s = sessions.get(p.id);
       if (s) s.profileDirty = true;
     },
-    onEvent: (event, target) => events.push({ event, target }),
+    onEvent: (event, target) => {
+      if (event.type === "craft" && craftCapture?.id === target) {
+        craftCapture.result = event;
+        return;
+      }
+      // Legacy craft receipts are business messages, not a visual event batch.
+      if (event.type === "craft" && target) {
+        const recipient = sessions.get(target);
+        if (recipient) send(recipient.ws, { type: "events", events: [event] });
+        return;
+      }
+      events.push({ event, target });
+    },
   });
   const server = http.createServer((req, res) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -181,13 +207,16 @@ export function createGameServer({
       budget: 140,
       actions: 10,
       chatAt: 0,
+      delivery: new ReliableDelivery(ws),
+      receipts: new CommandReceipts(),
     };
     sessions.set(id, session);
-    ws.on("error", () => {});
+    ws.on("error", () => session.delivery.fail());
     ws.on("pong", () => {
       session.alive = true;
     });
-    ws.on("message", (raw, binary) => {
+    const handleMessage = (raw, binary) => {
+      if (closing || session.delivery.failed || ws.readyState !== 1) return;
       if (binary) {
         ws.close(1003, "JSON text only");
         return;
@@ -210,10 +239,19 @@ export function createGameServer({
       }
       if (msg.type === "join") {
         if (session.player) return;
-        const { token, profile } = store.acquire(
-          typeof msg.token === "string" ? msg.token : "",
-          typeof msg.name === "string" ? cleanName(msg.name) : undefined,
-        );
+        let acquired;
+        try {
+          acquired = store.acquire(
+            typeof msg.token === "string" ? msg.token : "",
+            typeof msg.name === "string" ? cleanName(msg.name) : undefined,
+          );
+        } catch (error) {
+          reportSaveFailure(error);
+          send(ws, { type: "error", command: "join", commandId: "join",
+            code: "JOIN_FAILED", message: "无法载入角色，请稍后重新加入" });
+          return;
+        }
+        const { token, profile } = acquired;
         const prior = activeTokens.get(token);
         if (prior) {
           world.removePlayer(prior.id);
@@ -224,8 +262,16 @@ export function createGameServer({
         session.player = player;
         session.token = token;
         activeTokens.set(token, session);
-        session.profileDirty = false;
-        send(ws, {
+        session.receipts = receiptsByToken.get(token) || new CommandReceipts();
+        receiptsByToken.delete(token);
+        receiptsByToken.set(token, session.receipts);
+        if (receiptsByToken.size > COMMAND_REPLAY_TOKEN_LIMIT) {
+          const inactive = [...receiptsByToken.keys()].find(key => !activeTokens.has(key));
+          if (inactive) receiptsByToken.delete(inactive);
+        }
+        session.profileDirty = true;
+        const saved = flushStore();
+        const welcomed = send(ws, {
           type: "welcome",
           id,
           token,
@@ -234,42 +280,106 @@ export function createGameServer({
           tickRate: TICK_RATE,
           snapshotRate: SNAPSHOT_RATE,
           profile,
+          ...(!saved ? { savePending: true } : {}),
         });
-        send(ws, world.snapshot(player));
+        if (welcomed) session.profileDirty = false;
+        send(ws, world.snapshot(player), false);
+        if (!saved) send(ws, { type: "error", command: "join", commandId: "join",
+          code: "SAVE_FAILED", message: "角色已加入，但存档尚未保存；服务器将重试" });
         events.push({
           event: { type: "notice", text: `${profile.name} 来到了花园` },
         });
-        store.flush();
         return;
       }
       const p = session.player;
+      const modern = isProfileCommand(msg.type) && isValidRequestId(msg.requestId);
+      const fingerprint = modern ? commandFingerprint(msg) : null;
+      const reply = (error, code = "COMMAND_REJECTED", result) => {
+        if (modern) {
+          const response = commandResult({ requestId: msg.requestId,
+            command: msg.type, ok: !error,
+            ...(p ? { profile: p.profile } : {}),
+            ...(result !== undefined ? { result } : {}),
+            ...(error ? { error: { code, message: error } } : {}),
+          });
+          // Cache before attempting transport: a send failure cannot execute craft twice.
+          try {
+            session.receipts.remember(msg.requestId, fingerprint, response);
+          } catch (cause) {
+            store.mark();
+            session.profileDirty = true;
+            console.error("命令回执无法保存:", cause.message);
+            const fallback = commandResult({ requestId: msg.requestId,
+              command: msg.type, ok: false,
+              error: { code: "RESULT_UNAVAILABLE", message: "操作结果无法确认，请同步资料，勿重试操作" } });
+            session.receipts.remember(msg.requestId, fingerprint, fallback);
+            return send(ws, fallback);
+          }
+          const accepted = send(ws, response);
+          if (accepted && p) session.profileDirty = false;
+          return accepted;
+        }
+        if (error) return send(ws, { type: "error", command: msg.type,
+          ...(isValidRequestId(msg.requestId)
+            ? { requestId: msg.requestId, commandId: msg.requestId } : {}),
+          code, message: error });
+      };
       if (!p) {
-        send(ws, { type: "error", message: "请先加入游戏" });
+        reply("请先加入游戏", "NOT_JOINED");
         return;
       }
       if (msg.type === "input") {
         world.input(p, msg);
         return;
       }
+      if (modern) {
+        const prior = session.receipts.lookup(msg.requestId, fingerprint);
+        if (prior?.conflict) {
+          send(ws, commandResult({ requestId: msg.requestId, command: msg.type,
+            ok: false, profile: p.profile,
+            error: { code: "REQUEST_ID_CONFLICT", message: "请求编号已用于其他命令，请同步资料" } }));
+          return;
+        }
+        if (prior?.response) {
+          // Replay the original outcome with the current authoritative profile.
+          const accepted = send(ws, { ...prior.response, profile: p.profile });
+          if (accepted) session.profileDirty = false;
+          return;
+        }
+      }
       if (--session.actions < 0) {
-        send(ws, { type: "error", message: "操作太快了，请稍候",
-          requestId: typeof msg.requestId === "string" ? msg.requestId.slice(0, 64) : undefined });
+        reply("操作太快了，请稍候", "RATE_LIMITED");
         return;
       }
-      let error;
-      if (msg.type === "equip") error = world.equip(p, msg);
-      else if (msg.type === "movePetal") {
-        error = world.movePetal(p, msg);
-        if (typeof msg.requestId === "string" && msg.requestId.length <= 64)
-          send(ws, { type: "moveResult", requestId: msg.requestId, ok: !error,
-            ...(!error ? { profile: p.profile } : {}) });
+      if (isProfileCommand(msg.type)) {
+        let error, result;
+        const capture = modern && msg.type === "craft" ? { id: p.id } : null;
+        try {
+          craftCapture = capture;
+          if (msg.type !== "syncProfile") error = world[msg.type](p, msg);
+          result = capture?.result;
+          if (!error && capture && !result)
+            error = "合成结果无法确认，请同步资料，勿重试操作";
+        } catch (cause) {
+          // A hook may have changed state before throwing. Preserve it for saving
+          // and return a correlated unknown outcome instead of rerunning it.
+          store.mark();
+          session.profileDirty = true;
+          console.error(`命令 ${msg.type} 执行失败:`, cause.message);
+          reply("操作结果无法确认，请同步资料，勿重试操作", "EXECUTION_FAILED");
+          return;
+        } finally {
+          craftCapture = null;
+        }
+        if (modern) reply(error, "COMMAND_REJECTED", result);
+        else if (error) reply(error);
+        else if (msg.type === "syncProfile") {
+          if (send(ws, { type: "profile", profile: p.profile }))
+            session.profileDirty = false;
+        }
+        return;
       }
-      else if (msg.type === "swap") error = world.swap(p, msg);
-      else if (msg.type === "craft") error = world.craft(p, msg);
-      else if (msg.type === "unlockTalent") error = world.unlockTalent(p, msg);
-      else if (msg.type === "refundTalent") error = world.refundTalent(p, msg);
-      else if (msg.type === "respawn") world.respawn(p);
-      else if (msg.type === "chat") {
+      if (msg.type === "chat") {
         if (Date.now() - session.chatAt < 1000) return;
         session.chatAt = Date.now();
         const text =
@@ -281,14 +391,24 @@ export function createGameServer({
             : "";
         if (text) events.push({ event: { type: "chat", name: p.name, text } });
       }
-      if (error) send(ws, { type: "error", message: error });
+    };
+    ws.on("message", (raw, binary) => {
+      try { handleMessage(raw, binary); }
+      catch (error) {
+        store.mark();
+        session.profileDirty = true;
+        console.error("消息处理失败:", error.message);
+        session.delivery.fail("命令处理异常，请重连同步资料");
+      }
     });
     ws.on("close", () => {
+      session.delivery.dispose();
       sessions.delete(id);
-      world.removePlayer(id);
+      try { world.removePlayer(id); }
+      catch (error) { console.error("清理玩家失败:", error.message); }
       if (session.token && activeTokens.get(session.token) === session)
         activeTokens.delete(session.token);
-      store.mark();
+      if (!closing) store.mark();
     });
   });
   function step(dt = TICK_SECONDS) {
@@ -304,11 +424,10 @@ export function createGameServer({
     const pending = events.splice(0);
     for (const s of sessions.values()) {
       if (!s.player) continue;
-      send(s.ws, world.snapshot(s.player));
-      if (s.profileDirty) {
-        send(s.ws, { type: "profile", profile: s.player.profile });
+      send(s.ws, world.snapshot(s.player), false);
+      if (s.profileDirty &&
+          send(s.ws, { type: "profile", profile: s.player.profile }))
         s.profileDirty = false;
-      }
       const relevant = pending
         .filter(
           ({ event, target }) =>
@@ -318,8 +437,10 @@ export function createGameServer({
               event.segments?.some(circle => Math.hypot(circle.x - s.player.x, circle.y - s.player.y) < 1700)),
         )
         .map(({ event }) => event);
-      if (relevant.length)
-        send(s.ws, { type: "events", events: relevant.slice(-200) });
+      const business = relevant.filter(event => !visualTypes.has(event.type));
+      const visual = relevant.filter(event => visualTypes.has(event.type));
+      if (business.length) send(s.ws, { type: "events", events: business });
+      if (visual.length) send(s.ws, { type: "events", events: visual.slice(-200) }, false);
     }
   }
   let previous = performance.now(),
@@ -335,6 +456,9 @@ export function createGameServer({
         }
       }, 1000 / TICK_RATE)
     : null;
+  const deliveryPump = setInterval(() => {
+    for (const s of sessions.values()) s.delivery.drain();
+  }, 50);
   const housekeeping = setInterval(() => {
     for (const s of sessions.values()) {
       s.budget = 140;
@@ -342,11 +466,7 @@ export function createGameServer({
       if (!s.player && Date.now() - s.connectedAt > 30000)
         s.ws.close(1008, "Join timeout");
     }
-    try {
-      store.flush();
-    } catch (error) {
-      console.error("保存失败:", error.message);
-    }
+    flushStore();
   }, 2000);
   const heartbeat = setInterval(() => {
     for (const s of sessions.values()) {
@@ -355,7 +475,8 @@ export function createGameServer({
         continue;
       }
       s.alive = false;
-      s.ws.ping();
+      try { s.ws.ping(); }
+      catch { s.delivery.fail("心跳发送失败，请重连同步资料"); }
     }
   }, 15000);
   return {
@@ -372,16 +493,39 @@ export function createGameServer({
       return server.address();
     },
     async close() {
-      if (closing) return;
+      if (closePromise) return closePromise;
       closing = true;
-      if (simulation) clearInterval(simulation);
-      clearInterval(housekeeping);
-      clearInterval(heartbeat);
-      store.flush();
-      for (const s of sessions.values()) s.ws.terminate();
-      await new Promise((resolve) => wss.close(resolve));
-      if (server.listening)
-        await new Promise((resolve) => server.close(resolve));
+      closePromise = (async () => {
+        const errors = [];
+        if (simulation) clearInterval(simulation);
+        clearInterval(deliveryPump);
+        clearInterval(housekeeping);
+        clearInterval(heartbeat);
+        try { store.flush(); }
+        catch (error) { reportSaveFailure(error); errors.push(error); }
+        for (const s of sessions.values()) {
+          s.delivery.dispose();
+          try { s.ws.terminate(); }
+          catch (error) { errors.push(error); }
+        }
+        try {
+          await new Promise(resolve => wss.close(error => {
+            if (error) errors.push(error);
+            resolve();
+          }));
+        } catch (error) { errors.push(error); }
+        if (server.listening) {
+          try {
+            await new Promise(resolve => server.close(error => {
+              if (error) errors.push(error);
+              resolve();
+            }));
+          } catch (error) { errors.push(error); }
+        }
+        if (errors.length)
+          throw new AggregateError(errors, "关闭已清理连接，但部分步骤失败，未保存的资料仍为dirty");
+      })();
+      return closePromise;
     },
   };
 }
@@ -402,12 +546,18 @@ if (
     )
     .catch(async (error) => {
       console.error("启动失败:", error.message);
-      await app.close();
+      try { await app.close(); }
+      catch (closeError) { console.error("关闭失败:", closeError.message); }
       process.exitCode = 1;
     });
   for (const signal of ["SIGINT", "SIGTERM"])
     process.on(signal, async () => {
-      await app.close();
-      process.exit(0);
+      try {
+        await app.close();
+        process.exit(0);
+      } catch (error) {
+        console.error("关闭失败:", error.message);
+        process.exit(1);
+      }
     });
 }

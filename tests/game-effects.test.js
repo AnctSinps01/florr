@@ -203,7 +203,7 @@ test("unconfirmed event previews have a bounded lifetime when state delivery sto
   assert.equal(effects.getDrops(2300).length, 0);
 });
 
-test("petal flashes isolate owner and slot even with identical type and coordinates", () => {
+test("petal flashes isolate owner and ring key even with identical type and coordinates", () => {
   const effects = new GameEffects();
   effects.hit({ kind: "petal", owner: "alice", slot: 0, x: 2, y: 3 }, 1000);
   assert.equal(effects.flashStrength("petal", "alice", 0, 1020), 1);
@@ -222,17 +222,16 @@ test("petal flashes isolate owner and slot even with identical type and coordina
   assert.equal(effectIdentity("petal", "alice", -1), null);
 });
 
-test("snapshot hurtAt uses owner/slot fallback and does not replay an old hit", () => {
+test("snapshot hurtAt uses owner/ring-key fallback and does not replay an old hit", () => {
   const effects = new GameEffects();
   const fields = {
     mobs: [{ id: "mob-1", hurtAt: 9.95 }],
     players: [
       {
         id: "alice",
-        petals: [
-          null,
-          { type: "rose", hurtAt: 9.98 },
-          { slot: 5, hurtAt: 9.98 },
+        ring: [
+          { key: "1", unitKey: "1", type: "rose", slot: 1, hurtAt: 9.98 },
+          { key: "5", unitKey: "5", slot: 5, hurtAt: 9.98 },
         ],
       },
     ],

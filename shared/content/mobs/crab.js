@@ -48,8 +48,6 @@ export const definition = {
   color: "#da8668",
   hp: 1,
   damage: 1,
-  speed: 40,
-  aggro: 190,
   xp: 28,
   drops: ["shell", "claw", "sand"],
 };

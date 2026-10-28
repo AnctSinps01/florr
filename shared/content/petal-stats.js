@@ -1,5 +1,6 @@
 // 纯属性解析，可供单张花瓣自己的测试使用，无需加载整个目录。
 import { PETAL_SPEED_TABLE, PETAL_SPIN_TABLE } from "../config/petals.js";
+import { PETAL_STAT_FIELDS, validateNumericStats } from "./stat-contract.js";
 
 const tableAt = (table, fallback, rarity) => {
   const values = Array.isArray(table) && table.length ? table : fallback,
@@ -20,14 +21,15 @@ export function resolvePetalStats(module, rarity = 0, scale = 1) {
     speed: (p.speed || 0) * tableAt(p.speedTable, PETAL_SPEED_TABLE, rarity),
     spin: (p.spin || 0) * tableAt(p.spinTable, PETAL_SPIN_TABLE, rarity),
   };
-  const extra = module.effects?.bonuses?.({ definition: p, stats, rarity });
+  const where = `petals/${module.id || "unknown"}.js`;
+  validateNumericStats("petals", p, `${where}: definition`);
+  const extra = module.effects?.bonuses?.({ definition: p, stats: Object.freeze({ ...stats }), rarity });
   if (extra != null && (typeof extra !== "object" || Array.isArray(extra)))
-    throw new Error(`petals/${module.id || "unknown"}.js: bonuses must return a partial stats object`);
+    throw new Error(`${where}: bonuses must return a partial stats object`);
+  if (extra) for (const field of Reflect.ownKeys(extra))
+    if (!PETAL_STAT_FIELDS.includes(field))
+      throw new Error(`${where}: bonuses cannot override ${String(field)}`);
   const result = extra ? { ...stats, ...extra } : stats;
-  for (const field of ["damage", "hp", "reload", "radius", "heal", "bonusHp", "poison", "speed", "spin"])
-    if (result[field] !== undefined && !Number.isFinite(result[field]))
-      throw new Error(`petals/${module.id || "unknown"}.js: nonfinite bonus stat ${field}`);
-  for (const field of ["hp", "reload", "radius"])
-    if (!(result[field] > 0)) throw new Error(`petals/${module.id || "unknown"}.js: ${field} must stay positive`);
+  validateNumericStats("petals", result, `${where}: stats`);
   return result;
 }

@@ -1,14 +1,4 @@
-import {
-  TAU,
-  INK,
-  BORDER,
-  shape,
-  oval,
-  line,
-  polygon,
-  eyes,
-  antennae,
-} from "../drawing.js";
+import { TAU, oval } from "../drawing.js";
 
 const ART = Object.freeze({
   fallbackBody: "#dc7a9c",
@@ -27,10 +17,6 @@ const ART = Object.freeze({
   centerColor: "#efd18b",
   centerRadius: 2.5,
   centerStroke: 0.8,
-  phaseX: 0.023,
-  phaseY: 0.017,
-  bobSpeed: 8,
-  bobAmplitude: 2.4,
 });
 
 export const order = 15;
@@ -47,16 +33,11 @@ export const definition = {
 };
 
 // Caller supplies positioning/rotation; mobs use radius/24, petals their icon size.
-export function draw(ctx, entity = {}, time = 0, def = definition) {
+export function draw(ctx, _entity, _time, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      type = "dahlia",
       col = def?.color;
-    time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
-      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
     for (let layer = 0; layer < ART.layerCount; layer++)
       for (let i = 0; i < ART.petalCount; i++) {

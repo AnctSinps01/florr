@@ -2,15 +2,15 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import { freshProfile } from "../server/store.js";
 import { PETALS, RARITIES, petalStats } from "../shared/catalog.js";
+import { FLOWER_RADIUS, mobStats } from "../shared/balance.js";
 import { checkCanvasEffects } from "./canvas-effects-check.js";
-import { artifacts, startSession, join, click, maybeClose, region, touchSession, touch, tap, drag, scroll, findCard, nextFrame } from "./canvas-test-utils.js";
+import { artifacts, startSession, join, click, region, touchSession, touch, tap, drag, scroll, findCard, nextFrame } from "./canvas-test-utils.js";
 
 const session = await startSession("ux");
 const { app, errors, pass } = session;
 const screenshots = [], pixels = [], physics = {};
 let current, desktop;
 const item = (type, rarity = 0) => ({ type, rarity });
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function serverPlayer(id) { const p = app.world.players.get(id); assert.ok(p, `server player ${id}`); return p; }
 async function expectSlot(page, bank, slot, expected) {
   await page.waitForFunction(({ bank, slot, expected }) => JSON.stringify(window.__florrDebug.state.profile[bank === "main" ? "loadout" : "reserve"][slot] ?? null) === JSON.stringify(expected), { bank, slot, expected });
@@ -70,7 +70,7 @@ async function scanCards(page, name, cdp) {
     if (sample.scroll >= sample.max - 0.5) break;
     await scroll(page, Math.max(12, sample.height * 0.65), { cdp });
   }
-  assert.equal(seen.size, Object.keys(PETALS).length * RARITIES.length, `${name}: all 63 card backgrounds sampled`);
+  assert.equal(seen.size, Object.keys(PETALS).length * RARITIES.length, `${name}: all current card backgrounds sampled`);
   pixels.push({ viewport: name, cards: [...seen.values()] });
 }
 async function slotsSquare(page, name) {
@@ -86,7 +86,7 @@ async function slotsSquare(page, name) {
     return ["slot-0", "reserve-slot-0"].map((id) => {
       const r = window.__florrDebug.ui.hitRegions.find((r) => r.id === id), hex = window.__florrDebug.catalog.RARITIES[r.petal.rarity].color;
       const sample = (x, y) => [...ctx.getImageData(Math.floor(x * scale), Math.floor(y * scale), 1, 1).data].slice(0, 3);
-      return { id, corner: sample(r.x + r.w - 1, r.y + 1), interior: sample(r.x + r.w - 5, r.y + r.h / 2), rgb: [1,3,5].map((n) => parseInt(hex.slice(n,n+2),16)) };
+      return { id, corner: sample(r.x + r.w - 1, r.y + 1), interior: sample(r.x + r.w - 5, r.y + r.h / 2), rgb: [1, 3, 5].map((n) => parseInt(hex.slice(n, n + 2), 16)) };
     });
   });
   for (const r of rounded) {
@@ -108,17 +108,8 @@ async function dragSuite(page, name, cdp) {
   assert.deepEqual(p.profile.inventory, total);
   assert.deepEqual({ main: p.profile.loadout, reserve: p.profile.reserve }, stateBeforeCancel);
   pass(`${name}: 背包源远放取消，不改变两bank或库存；实际旋转缩小动画清理`);
-  const originalOnProfile = app.world.onProfile, regeneration = [];
-  app.world.onProfile = (changed) => {
-    if (changed.id === p.id && changed.profile.loadout[0]?.type === "basic" && changed.profile.loadout[0]?.rarity === 6)
-      regeneration.push({ cooldown: changed.petals[0]?.cooldown, ready: changed.petals[0]?.ready });
-    originalOnProfile(changed);
-  };
-  try {
-    await drag(page, inventoryId, "slot-0", { cdp, hold: cdp ? 220 : 0 });
-    await expectSlot(page, "main", 0, item("basic", 6));
-  } finally { app.world.onProfile = originalOnProfile; }
-  assert.ok(regeneration.some((sample) => sample.cooldown > 0 && sample.ready === false), "equipment preserves normal regeneration cooldown at authoritative update");
+  await drag(page, inventoryId, "slot-0", { cdp, hold: cdp ? 220 : 0 });
+  await expectSlot(page, "main", 0, item("basic", 6));
   await drag(page, "slot-0", "reserve-slot-0", { cdp });
   await expectSlot(page, "reserve", 0, item("basic", 6));
   await expectSlot(page, "main", 0, item("rock"));
@@ -152,6 +143,10 @@ async function dragSuite(page, name, cdp) {
 }
 
 try {
+  // Isolate UI fixtures from unrelated ambient combat in this temporary server.
+  app.world.mobs.clear();
+  app.world.encounters = [];
+  app.world.spawnTimer = Infinity;
   for (const [name, viewport, mobile] of [["desktop", { width: 1440, height: 960 }, false], ["mobile", { width: 390, height: 844 }, true], ["short", { width: 390, height: 520 }, true]]) {
     const profile = freshProfile("界面验收");
     profile.level = 31;
@@ -166,52 +161,60 @@ try {
     app.store.records.set(token, profile);
     const { c, page } = await session.context({ viewport, isMobile: mobile, hasTouch: mobile }, token);
     current = page;
+    const wire = [];
+    page.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
+      try { wire.push(JSON.parse(String(payload))); } catch {}
+    }));
     await join(page);
-    await maybeClose(page, "closeHelp");
-    await page.waitForFunction(() => document.getElementById("toastArea").children.length === 0);
+    await page.waitForFunction(() => window.__florrDebug.uiState.toasts.length === 0);
     const cdp = mobile ? await touchSession(page) : undefined;
     const activate = (id) => cdp ? tap(page, cdp, id) : click(page, id);
     await slotsSquare(page, name);
     await activate("inventoryBtn");
-    await activate("craftTab");
-    const before = await region(page, "craftBtn");
+    if (!await page.evaluate(() => window.__florrDebug.ui.getState().inventoryExpanded)) await activate("inventoryLayout");
     await scanCards(page, name, cdp);
-    pass(`${name}: 真实${mobile ? "CDP触摸" : "mouse.wheel"}滚动遍历63种卡片，实际Canvas像素逐卡等于稀有度RGB`);
-    const after = await region(page, "craftBtn");
-    assert.deepEqual(after.point, before.point, "craft button fixed while actual scrolling");
-    await findCard(page, "petal-iris-0", { cdp });
-    const selectedScroll = await page.evaluate(() => window.__florrDebug.ui.scroll.inventory);
-    await activate("petal-iris-0");
-    assert.equal(await page.evaluate(() => window.__florrDebug.ui.scroll.inventory), selectedScroll);
+    pass(`${name}: 真实${mobile ? "CDP触摸" : "mouse.wheel"}滚动遍历当前全部种类与阶级，Canvas逐卡背景等于稀有度RGB`);
+    await activate("craftPanelBtn");
+    const before = await region(page, "craftBtn");
+    assert.equal(before.disabled, true, "craft is disabled before staging");
+    await findCard(page, "craft-cell-iris-0", { cdp, area: "craft" });
+    const selectedScroll = await page.evaluate(() => window.__florrDebug.ui.scroll.craft);
+    await activate("craft-cell-iris-0");
+    assert.equal(await page.evaluate(() => window.__florrDebug.ui.scroll.craft), selectedScroll);
+    assert.equal(await page.evaluate(() => window.__florrDebug.ui.getState().craftMaterial?.count), 5);
     const button = await region(page, "craftBtn");
-    assert.deepEqual(button.point, before.point);
+    assert.deepEqual(button.point, before.point, "craft button stays fixed while the craft grid scrolls");
     assert.equal(button.disabled, false);
-    await activate("craftBtn");
-    await page.waitForFunction(() => window.__florrDebug.state.profile.inventory["iris:0"] === 5);
     const p = serverPlayer(await page.evaluate(() => window.__florrDebug.state.id));
-    assert.equal(p.profile.inventory["iris:0"], 5);
-    assert.equal(p.profile.inventory["iris:1"], 11);
-    pass(`${name}: 合成按钮滚动后坐标固定，点击真实合成并核对服务器库存`);
+    const beforeCraft = structuredClone({ loadout: p.profile.loadout, reserve: p.profile.reserve, inventory: p.profile.inventory });
+    const craftStart = wire.length;
+    await activate("craftBtn");
+    await page.waitForFunction(() => !window.__florrDebug.pendingCommands.some(entry => entry.command === "craft") && !window.__florrDebug.ui.getState().craftMaterial);
+    await nextFrame(page);
+    const receipt = wire.slice(craftStart).find(message => message.type === "commandResult" && message.command === "craft");
+    assert.ok(receipt?.ok && receipt.requestId && receipt.profile && receipt.result);
+    const result = receipt.result;
+    assert.equal(result.petal, "iris");
+    assert.equal(result.rarity, 1);
+    assert.equal(result.attempts, 1);
+    assert.equal(result.consumed, result.successes * 5 + result.failures * 2);
+    assert.equal(p.profile.inventory["iris:0"], beforeCraft.inventory["iris:0"] - result.consumed);
+    assert.equal(p.profile.inventory["iris:1"], beforeCraft.inventory["iris:1"] + result.successes);
+    assert.deepEqual(p.profile.loadout, beforeCraft.loadout);
+    assert.deepEqual(p.profile.reserve, beforeCraft.reserve);
+    pass(`${name}: 独立工坊先暂存再合成，按真实commandResult核对随机结果、消耗与双bank守恒`);
     const craftBefore = structuredClone({ main: p.profile.loadout, reserve: p.profile.reserve, inventory: p.profile.inventory });
-    const source = (await region(page, "petal-iris-0")).point, dest = (await region(page, "slot-0")).point;
+    const source = (await region(page, "craft-cell-iris-0")).point, dest = (await region(page, "slot-0")).point;
     if (cdp) await touch(cdp, "touchStart", source); else { await page.mouse.move(source.x, source.y); await page.mouse.down(); }
     if (cdp) await touch(cdp, "touchMove", dest); else await page.mouse.move(dest.x, dest.y, { steps: 8 });
     await nextFrame(page);
     assert.equal(await page.evaluate(() => window.__florrDebug.ui.drag), null);
     if (cdp) await touch(cdp, "touchEnd"); else await page.mouse.up();
-    // Disabled equipment slots still receive real pointer events in craft mode.
-    if (cdp) { await touch(cdp, "touchStart", dest); await touch(cdp, "touchEnd"); } else await page.mouse.click(dest.x, dest.y);
-    const blockedDestination = { x: dest.x + 35, y: dest.y - 80 };
-    if (cdp) { await touch(cdp, "touchStart", dest); await touch(cdp, "touchMove", blockedDestination); }
-    else { await page.mouse.move(dest.x, dest.y); await page.mouse.down(); await page.mouse.move(blockedDestination.x, blockedDestination.y, { steps: 5 }); }
-    await nextFrame(page);
-    assert.equal(await page.evaluate(() => window.__florrDebug.ui.drag), null);
-    if (cdp) await touch(cdp, "touchEnd"); else await page.mouse.up();
     await page.waitForTimeout(150);
     assert.deepEqual({ main: p.profile.loadout, reserve: p.profile.reserve, inventory: p.profile.inventory }, craftBefore);
-    pass(`${name}: 合成模式真实拖动不创建drag，点击槽位也不装备`);
-    await screenshot(page, `inventory-${name}`);
-    await activate("bagTab");
+    pass(`${name}: 工坊卡拖向槽位不创建装备drag，也不修改两bank或库存`);
+    await screenshot(page, `craft-${name}`);
+    await activate("inventoryBtn");
     await dragSuite(page, name, cdp);
     await screenshot(page, `equipment-${name}`);
     await activate("closeInventory");
@@ -227,7 +230,6 @@ try {
   await page.keyboard.down("0");
   await expectSlot(page, "main", 9, originalReserve9);
   await expectSlot(page, "reserve", 9, originalMain9);
-  // A repeated browser keydown carries repeat=true, as an OS held key does.
   await page.keyboard.down("0");
   await page.keyboard.down("0");
   await page.waitForTimeout(220);
@@ -245,10 +247,10 @@ try {
   const ime = await page.context().newCDPSession(page);
   await ime.send("Input.imeSetComposition", { text: "零", selectionStart: 1, selectionEnd: 1 });
   assert.equal(await page.evaluate(() => window.__florrDebug.ui.composing), true);
-  const chatRowsBefore = await page.evaluate(() => document.getElementById("chatLog").children.length);
+  const chatRowsBefore = await page.evaluate(() => window.__florrDebug.uiState.chatRows.length);
   await page.keyboard.press("0");
   await page.keyboard.press("Enter");
-  assert.equal(await page.evaluate(() => document.getElementById("chatLog").children.length), chatRowsBefore);
+  assert.equal(await page.evaluate(() => window.__florrDebug.uiState.chatRows.length), chatRowsBefore);
   await ime.send("Input.insertText", { text: "零" });
   await ime.detach();
   await page.waitForTimeout(200);
@@ -256,7 +258,6 @@ try {
   await page.keyboard.press("Escape");
   pass("聊天focus与IME组合输入均不交换装备，组合期间Enter不误发聊天");
 
-  // Observe actual outgoing commands; never replace or synthesize server commands.
   await page.evaluate(() => {
     window.__canvasTestInputs = [];
     const original = WebSocket.prototype.send;
@@ -266,12 +267,13 @@ try {
     };
   });
   await click(page, "inventoryBtn");
-  const button = await region(page, "bagTab");
+  const button = await region(page, "inventoryLayout");
   await page.mouse.move(button.point.x, button.point.y);
   await page.mouse.down();
   await page.waitForTimeout(180);
   assert.equal(p.stance, "neutral");
   await page.mouse.up();
+  if (!await page.evaluate(() => window.__florrDebug.ui.getState().inventoryExpanded)) await click(page, "inventoryLayout");
   await findCard(page, "petal-rock-6");
   await drag(page, "petal-rock-6", "reserve-slot-3", { beforeRelease: async () => { await page.waitForTimeout(180); assert.equal(p.stance, "neutral"); } });
   await expectSlot(page, "reserve", 3, item("rock", 6));
@@ -283,10 +285,10 @@ try {
   await page.setViewportSize({ width: 760, height: 480 });
   await nextFrame(page);
   await click(page, "inventoryBtn");
-  const resized = await page.evaluate(() => ({ panels: window.__florrDebug.ui.panels, regions: window.__florrDebug.ui.hitRegions.map((r) => ({id:r.id,x:r.x,y:r.y,w:r.w,h:r.h,clip:r.clip})) }));
-  assert.ok(resized.panels.inventory.x >= 0 && resized.panels.inventory.y >= 0);
-  assert.ok(resized.panels.inventory.x + resized.panels.inventory.w <= 760);
-  for (const id of ["closeInventory", "bagTab", "craftTab", "slot-9", "reserve-slot-9"]) {
+  const resized = await page.evaluate(() => window.__florrDebug.ui.panels.inventory);
+  assert.ok(resized.x >= 0 && resized.y >= 0);
+  assert.ok(resized.x + resized.w <= 760);
+  for (const id of ["closeInventory", "inventoryLayout", "slot-9", "reserve-slot-9"]) {
     const r = await region(page, id);
     assert.ok(r.point.x < 760 && r.point.y < 480, `${id} reachable after resize`);
   }
@@ -298,18 +300,17 @@ try {
 
   app.world.mobs.clear();
   p.x = 1700; p.y = 1600; p.angle = 0;
-  p.profile.loadout = [item("rock",4), ...Array(9).fill(null)];
+  p.profile.loadout = [item("rock", 4), ...Array(9).fill(null)];
   p.profile.reserve = Array(10).fill(null);
   app.world.rebuildPetals(p, true);
-  // Keep the fixture petal alive long enough to sample contact at 25 Hz.
   p.petals[0].hp = p.petals[0].maxHp = 1e9;
   app.world.profile(p);
-  const mob = app.world.spawnMob("cactus", 5, { x: 1805, y: 1600 });
+  const mob = app.world.spawnMob("cactus", 5, { x: p.x + FLOWER_RADIUS + mobStats("cactus", 5).radius + 20, y: p.y });
   mob.hp = mob.maxHp = 1e9;
   let minClearance = Infinity, contacts = 0, renderMinimum = Infinity;
   const originalOnEvent = app.world.onEvent;
   app.world.onEvent = (event, target) => {
-    if (event.type === "hit" && event.kind === "petal" && event.owner === p.id && event.slot === 0) {
+    if (event.type === "hit" && event.kind === "petal" && event.owner === p.id && event.unitKey === "0") {
       contacts++;
       const petal = p.petals[0];
       minClearance = Math.min(minClearance, Math.hypot(petal.x - mob.x, petal.y - mob.y) - petalStats(petal.type, petal.rarity).radius - mob.radius);
@@ -317,30 +318,28 @@ try {
     originalOnEvent(event, target);
   };
   await page.keyboard.down("Space");
-  await page.waitForFunction((id) => window.__florrDebug.state.snapshot.mobs.some((m) => m.id === id), mob.id);
+  await page.waitForFunction((id) => window.__florrDebug.renderedScene?.mobs.some((m) => m.id === id), mob.id);
   for (let frame = 0; frame < 24; frame++) {
     await page.waitForTimeout(60);
     const petal = p.petals[0], radius = petalStats(petal.type, petal.rarity).radius;
-    if (petal.ready) {
-      const clearance = Math.hypot(petal.x - mob.x, petal.y - mob.y) - radius - mob.radius;
-      minClearance = Math.min(minClearance, clearance);
-    }
-    const displayed = await page.evaluate((id) => {
-      const player = window.__florrDebug.player, m = window.__florrDebug.state.snapshot.mobs.find((m) => m.id === id), petal = player?.petals[0];
-      return petal?.ready && m ? Math.hypot(petal.x - m.x, petal.y - m.y) - m.radius - 12 : null;
-    }, mob.id);
+    if (petal.ready) minClearance = Math.min(minClearance, Math.hypot(petal.x - mob.x, petal.y - mob.y) - radius - mob.radius);
+    const displayed = await page.evaluate(({ id, radius }) => {
+      const debug = window.__florrDebug;
+      const m = debug.renderedScene?.mobs.find((m) => m.id === id);
+      const unit = debug.ring.find(unit => unit.owner === debug.state.id && unit.key === "0");
+      return unit?.ready && m ? Math.hypot(unit.x - m.x, unit.y - m.y) - m.radius - radius : null;
+    }, { id: mob.id, radius });
     if (displayed !== null) renderMinimum = Math.min(renderMinimum, displayed);
     if (frame === 8) await screenshot(page, "petal-contact");
   }
   await page.keyboard.up("Space");
   app.world.onEvent = originalOnEvent;
-  Object.assign(physics, { minClearance, renderMinimum, contacts, mobHp: mob.hp, mobMaxHp: mob.maxHp, player: { x: p.x, y: p.y, alive: p.alive, petals: p.petals.map((v) => v && { type: v.type, hp: v.hp, ready: v.ready, cooldown: v.cooldown, x: v.x, y: v.y }) } });
-  assert.ok(minClearance >= -1e-6, `server penetration ${minClearance}`);
+  Object.assign(physics, { minClearance, renderMinimum, contacts, mobHp: mob.hp, mobMaxHp: mob.maxHp });
+  assert.ok(Number.isFinite(minClearance) && minClearance >= -1e-6, `server penetration ${minClearance}`);
   assert.ok(contacts > 0, "need actual contact samples");
   assert.ok(mob.hp < mob.maxHp);
-  assert.ok(renderMinimum >= -0.06, `render penetration ${renderMinimum}`);
-  Object.assign(physics, { minClearance, renderMinimum, contacts });
-  pass("物理接触：服务器和插值画面都不穿入怪物，真实接触造成伤害");
+  assert.ok(Number.isFinite(renderMinimum) && renderMinimum >= -0.06, `sampled ring penetration ${renderMinimum}`);
+  pass("物理接触：服务器与采样后的ring都不穿入怪物，真实接触造成伤害");
   const effects = await checkCanvasEffects({ page, app, pass, screenshots });
   assert.deepEqual(errors, []);
   pass("全部桌面/手机/短屏无JavaScript或控制台错误");

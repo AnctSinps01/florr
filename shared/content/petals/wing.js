@@ -1,14 +1,4 @@
-import {
-  TAU,
-  INK,
-  BORDER,
-  shape,
-  oval,
-  line,
-  polygon,
-  eyes,
-  antennae,
-} from "../drawing.js";
+import { shape, line } from "../drawing.js";
 
 const ART = Object.freeze({
   fallbackBody: "#e1eddf",
@@ -17,10 +7,6 @@ const ART = Object.freeze({
   veinColor: "#91ab96",
   veinStroke: 1,
   veinFineStroke: 0.8,
-  phaseX: 0.023,
-  phaseY: 0.017,
-  bobSpeed: 8,
-  bobAmplitude: 2.4,
 });
 
 export const order = 20;
@@ -38,16 +24,11 @@ export const definition = {
 };
 
 // Caller supplies positioning/rotation; mobs use radius/24, petals their icon size.
-export function draw(ctx, entity = {}, time = 0, def = definition) {
+export function draw(ctx, _entity, _time, def = definition) {
   ctx.save();
   try {
     const c = ctx,
-      m = entity,
-      type = "wing",
       col = def?.color;
-    time = Number.isFinite(time) ? time : 0;
-    const phase = (m.x || 0) * ART.phaseX + (m.y || 0) * ART.phaseY,
-      walk = Math.sin(time * ART.bobSpeed + phase) * ART.bobAmplitude;
 
     shape(
       c,

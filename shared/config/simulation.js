@@ -9,5 +9,6 @@ export const TRAINING_DPS_RESET_SECONDS = 6;
 export const TRAINING_DPS_MIN_SECONDS = 1;
 // 快照可见范围必须比视口多留出余量，保证大体型单位在首个边角进入屏幕前送达。
 export const SNAPSHOT_VIEW_MARGIN = 2600;
-// 每片花瓣每 tick 的整数碰撞子步数。每个子步都完整结算怪物扣血和花瓣耐久损耗。
-export const PETAL_COLLISION_STEPS = 10;
+// 每片花瓣每 tick 的整数战斗结算次数。位置只计算一次，接触集合复用，
+// 每次结算完整应用怪物扣血和花瓣耐久损耗。
+export const PETAL_COMBAT_HITS = 10;

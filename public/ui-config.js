@@ -148,13 +148,13 @@ export const CARD_ICON_CACHE = Object.freeze({
 export const UI_PALETTE = Object.freeze({
   shadow: "#264b3224",
   closeFill: "#c5d5ae", closeHover: "#e5edcc",
-  closeStroke: "#4b6849", closeText: "#3f5a40",
+  closeStroke: "#4b6849", closeText: UI_COLORS.ink,
   primary: "#477759", primaryHover: "#568362",
   primaryDisabled: "#b6c4a6", primaryStroke: "#31533c",
   secondary: "#cbdab8", secondaryHover: "#e1e9ce", secondaryStroke: "#5b7752",
-  barTrack: "#dce5cd", emptyPlus: "#87987b", indexChip: "#fffdf2c9",
+  barTrack: "#dce5cd", emptyPlus: UI_COLORS.ink, indexChip: "#fffdf2c9",
   scrollTrack: "#dce4ce", scrollThumb: "#91a582",
-  panelHighlight: "#edf4d77a", panelTitle: "#f5f5df",
+  panelHighlight: "#edf4d77a", panelTitle: UI_COLORS.ink,
   inventoryWellEdge: "#5c795866", craftWellEdge: "#6a7d5866",
   checkboxOn: "#fffdf1", checkboxOff: "#89968a",
   checkboxStroke: "#48664b", checkboxInner: "#4b674c",
@@ -184,7 +184,7 @@ export const UI_PALETTE = Object.freeze({
   mapBackground: "#cbd5ac", mapMob: "#7b6c4a66", mapBoss: "#b86657",
   mapPlayer: "#fff9dc", mapOther: "#fcf5cf", mapStroke: "#477759",
   mapSelfRing: "#fffbe890", mapGrid: "#4c6e4520", mapBorder: "#355b3c22",
-  equipmentLabel: "#476949", transparent: "#ffffff00",
+  equipmentLabel: UI_COLORS.ink, transparent: "#ffffff00",
 });
 
 // Canvas 面板的通用内边距/尺寸。面板内部的路径坐标仍留在绘制函数中。
@@ -311,6 +311,8 @@ export const DAMAGE_TEXT = Object.freeze({
   fadeScale: 1.3, physical: "#df504a", poison: "#a665d8",
 });
 export const MOB_DEATH = Object.freeze({ duration: 240, scale: 1.45 });
+// Reach contact halfway through the existing fade, while still visible.
+export const PETAL_DEATH = Object.freeze({ contactTravelRatio: 0.5 });
 
 // 粒子和掉落物/拾取卡。粒子上限用于限制低端设备上的绘制量。
 export const PARTICLES = Object.freeze({

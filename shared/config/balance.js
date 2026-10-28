@@ -1,17 +1,18 @@
 // 服务端与客户端共用的玩法平衡配置。
-// 这里只放绝对值；稀有度成长由调用方应用。
-import { MOBS } from "../catalog.js";
+// 此配置层不依赖内容目录，类型模块可安全导入常量及按定义解析器。
 
 export const FLOWER_RADIUS = 20;
+export const PLAYER_BASE_SPEED = 160;
 export const PLAYER_HIT_KNOCKBACK_DISTANCE = 6;
-export const MOB_AGGRO_MULTIPLIER = 1.5;
+export const MOB_AGGRO_RADIUS_MULTIPLIER = 12;
+// 所有 mob 的默认移速；definition.speed 可提供同等级固定的私有绝对值。
+export const MOB_BASE_SPEED = 128;
 // 玩家体伤对接触怪物的结算间隔。
 export const PLAYER_BODY_HIT_INTERVAL = 0.25;
-// 蛋孵出的友方单位：召回半径、跟随停止距离、接触战斗间隔。
-export const ALLY_RECALL_RADIUS = 650;
+// 蛋孵出的友方单位：召回半径、跟随停止距离、每tick每对接触的战斗次数。
+export const ALLY_RECALL_RADIUS = 700;
 export const ALLY_FOLLOW_DISTANCE = 72;
-export const ALLY_COMBAT_INTERVAL = 0.6;
-export const ALLY_CONTACT_REACH = 8;
+export const ALLY_MOB_COMBAT_STEPS = 1;
 
 // 每阶稀有度的怪物表。所有 mob 的基础 hp/damage 统一为1，
 // 因此本表的 hp/damage 就是各阶最终值；size 仍是相对基础体型的倍率。
@@ -21,6 +22,7 @@ export const BASE_MOB_SIZE = 1;
 export const MOB_BASE_RADIUS = 24;
 //  71   82  100  132  210 354 570 924
 //   1 1.15 1.41 1.85    3   5   8  13  *0.72
+// dummy: 0.72 0.83 1.02 1.34 2.16 3.6 5.76 9.36
 // lv XP: 15 210 340 490 670
 export const MOB_RARITY_TABLE = Object.freeze([
   Object.freeze({ hp: 100, damage: 10, size: 0.72 }),
@@ -65,8 +67,8 @@ const armorAt = (table, level) => {
   return Math.max(0, Number(value) || 0);
 };
 
-export const mobStats = (type, rarity = 0) => {
-  const base = MOBS[type] || MOBS.ladybug;
+// 按 definition 解析属性，不查询目录；调用方负责提供已注册定义。
+export const resolveMobStats = (base, rarity = 0) => {
   const level = Math.max(0, Number.isFinite(rarity) ? Math.floor(rarity) : 0);
   const row = MOB_RARITY_TABLE[level] || {
     hp: MOB_GROWTH.hp ** level,
@@ -85,8 +87,7 @@ export const mobStats = (type, rarity = 0) => {
   };
 };
 
-export const mobXp = (type, rarity = 0) => {
-  const base = MOBS[type] || MOBS.ladybug;
+export const resolveMobXp = (base, rarity = 0) => {
   const level = Math.max(0, Number.isFinite(rarity) ? Math.floor(rarity) : 0);
   return Math.max(0, Math.round((base.xp || 0) * xpAt(base.xpTable, level)));
 };

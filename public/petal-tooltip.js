@@ -37,9 +37,13 @@ export function drawPetalTooltip(ctx, {
   const egg = PETALS[petal.type].egg;
   const rows = [
     ["伤害", compactStat(stats.damage)],
-    egg ? ["虫卵", `${egg.count} 枚 · ${MOBS[egg.mob]?.zh || egg.mob}`] : ["耐久", compactStat(hp)],
+    ["耐久", compactStat(hp)],
     ["再生时间", `${compactStat(reload)} 秒`],
   ];
+  if (egg) {
+    rows.push(["虫卵", `${egg.count} 枚 · 每枚独立耐久`]);
+    rows.push(["孵化", `${RARITIES[Math.max(0, rarity - 1)].zh} ${MOBS[egg.mob]?.zh || egg.mob}`]);
+  }
   if (stats.heal) rows.push(["治疗", `${compactStat(stats.heal)} / 秒`]);
   if (stats.bonusHp) rows.push(["最大生命加成", `+${compactStat(stats.bonusHp)}`]);
   if (stats.poison) rows.push(["毒伤", `${compactStat(stats.poison)} / 秒 · 3 秒`]);
@@ -92,20 +96,17 @@ export function drawPetalTooltip(ctx, {
       titleSize *= (panelWidth - padding * 2) / titleWidth;
       ctx.font = gameFont(titleSize);
     }
-    ctx.fillStyle = PETAL_TOOLTIP_STYLE.textColor;
-    paintText(ctx, name, padding, PETAL_TOOLTIP.titleY, titleSize);
-    ctx.fillStyle = rank.color;
-    paintText(ctx, rank.zh, padding + ctx.measureText(name).width, PETAL_TOOLTIP.titleY, titleSize);
-    ctx.fillStyle = PETAL_TOOLTIP_STYLE.textColor;
-    if (quantity) paintText(ctx, quantity, padding + ctx.measureText(name + rank.zh).width, PETAL_TOOLTIP.titleY, titleSize);
+    paintText(ctx, name, padding, PETAL_TOOLTIP.titleY, titleSize, undefined, PETAL_TOOLTIP_STYLE.textColor);
+    paintText(ctx, rank.zh, padding + ctx.measureText(name).width, PETAL_TOOLTIP.titleY, titleSize, undefined, rank.color);
+    if (quantity) paintText(ctx, quantity, padding + ctx.measureText(name + rank.zh).width, PETAL_TOOLTIP.titleY, titleSize, undefined, PETAL_TOOLTIP_STYLE.textColor);
 
     rows.forEach(([label, value], index) => {
       const rowY = headerHeight + index * lineHeight + lineHeight / 2;
       ctx.font = gameFont(PETAL_TOOLTIP.rowFontSize);
       ctx.textAlign = "left";
-      paintText(ctx, label, padding, rowY, PETAL_TOOLTIP.rowFontSize, PETAL_TOOLTIP.labelMaxWidth);
+      paintText(ctx, label, padding, rowY, PETAL_TOOLTIP.rowFontSize, PETAL_TOOLTIP.labelMaxWidth, PETAL_TOOLTIP_STYLE.textColor);
       ctx.textAlign = "right";
-      paintText(ctx, value, panelWidth - padding, rowY, PETAL_TOOLTIP.rowFontSize, PETAL_TOOLTIP.valueMaxWidth);
+      paintText(ctx, value, panelWidth - padding, rowY, PETAL_TOOLTIP.rowFontSize, PETAL_TOOLTIP.valueMaxWidth, PETAL_TOOLTIP_STYLE.textColor);
     });
   } finally {
     ctx.restore();

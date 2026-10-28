@@ -54,8 +54,6 @@ export const definition = {
   color: "#f6cd55",
   hp: 1,
   damage: 1,
-  speed: 95,
-  aggro: 230,
   xp: 18,
   drops: ["stinger", "light"],
 };

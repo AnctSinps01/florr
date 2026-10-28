@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-import { artifacts, startSession, join, click, maybeClose, region, touchSession, touch, nextFrame } from "./canvas-test-utils.js";
+import { artifacts, startSession, join, click, region, touchSession, touch, nextFrame } from "./canvas-test-utils.js";
 const session = await startSession("browser");
 const { app, checks, errors, pass: check } = session;
-// This suite checks controls and persistence; combat has separate deterministic tests.
-// With spawn protection intentionally removed, random PvE must not kill its UI fixture.
-// The training dummy also deals contact damage and lies directly east of spawn.
-// Include it in cleanup: this suite intentionally walks east before checking stances.
+// This temporary fixture tests controls and persistence without ambient combat.
 app.world.mobs.clear();
-app.world.spawnTimer = -1e9;
+app.world.encounters = [];
+app.world.spawnTimer = Infinity;
 let current;
 try {
   const { page: a } = await session.context();
   current = a;
+  const wire = [];
+  a.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
+    try { wire.push(JSON.parse(String(payload))); } catch {}
+  }));
   await a.evaluate(() => {
     window.__browserCheckKeys = [];
     for (const name of ["keydown", "keyup", "blur", "focus"])
@@ -41,24 +43,38 @@ try {
     check(label);
   }
   await click(a, "inventoryBtn");
-  await click(a, "petal-basic-0");
   await a.keyboard.press("c");
-  await a.waitForFunction(() => document.getElementById("inventoryPanel").classList.contains("hidden") &&
-    !document.getElementById("craftWindow").classList.contains("hidden"));
-  await click(a, "craftBtn");
-  await a.waitForFunction(() => window.__florrDebug.state.profile.inventory["basic:1"] === 1);
-  assert.equal(app.world.players.get(start.id).profile.inventory["basic:1"], 1);
-  check("Canvas合成UI与服务器库存同步");
+  await a.waitForFunction(() => !window.__florrDebug.uiState.panels.inventory && window.__florrDebug.uiState.panels.craft);
+  await click(a, "craft-cell-basic-0");
+  assert.equal(await a.evaluate(() => window.__florrDebug.ui.getState().craftMaterial?.count), 5);
+  const beforeCraft = structuredClone(app.world.players.get(start.id).profile.inventory);
+  const craftStart = wire.length, oldRandom = app.world.random;
+  // Exercise a real successful craft deterministically; do not alter the chance table.
+  app.world.random = () => 0;
+  try {
+    await click(a, "craftBtn");
+    await a.waitForFunction(({ basic, upgraded }) => !window.__florrDebug.pendingCommands.some(entry => entry.command === "craft") &&
+      !window.__florrDebug.ui.getState().craftPending &&
+      window.__florrDebug.state.profile.inventory["basic:0"] === basic - 5 &&
+      window.__florrDebug.state.profile.inventory["basic:1"] === upgraded + 1,
+    { basic: beforeCraft["basic:0"], upgraded: beforeCraft["basic:1"] || 0 });
+    await nextFrame(a);
+    const receipt = wire.slice(craftStart).find(message => message.type === "commandResult" && message.command === "craft");
+    assert.ok(receipt?.ok && receipt.requestId && receipt.profile && receipt.result);
+    assert.equal(receipt.result.successes, 1);
+    assert.equal(receipt.result.consumed, 5);
+    assert.equal(app.world.players.get(start.id).profile.inventory["basic:1"], (beforeCraft["basic:1"] || 0) + 1);
+  } finally { app.world.random = oldRandom; }
+  check("独立工坊暂存、真实合成回执与服务器库存同步");
   await a.keyboard.press("z");
-  await a.waitForFunction(() => !document.getElementById("inventoryPanel").classList.contains("hidden") &&
-    document.getElementById("craftWindow").classList.contains("hidden"));
+  await a.waitForFunction(() => window.__florrDebug.uiState.panels.inventory && !window.__florrDebug.uiState.panels.craft);
   await click(a, "petal-basic-1");
+  await a.waitForFunction(() => window.__florrDebug.state.profile.reserve[0]?.rarity === 1 && !window.__florrDebug.pendingCommands.length);
   await click(a, "slot-0");
   await a.waitForFunction(() => window.__florrDebug.state.profile.loadout[0]?.rarity === 1);
   assert.equal(app.world.players.get(start.id).profile.loadout[0].rarity, 1);
-  check("Canvas背包装备高阶花瓣");
+  check("背包点卡自动装备首空副槽后，槽位点击交换到主槽");
   await click(a, "closeInventory");
-  await maybeClose(a, "closeHelp");
   const { page: b } = await session.context();
   await join(b, "另一朵小花");
   await a.waitForFunction(() => window.__florrDebug.state.snapshot.online === 2);
@@ -67,7 +83,7 @@ try {
   await click(a, "chatBtn");
   await a.locator("#chatInput").fill("花园联机测试");
   await click(a, "sendChat");
-  await b.waitForFunction(() => document.getElementById("chatLog").textContent.includes("花园联机测试"));
+  await b.waitForFunction(() => window.__florrDebug.uiState.chatRows.some(row => row.text.includes("花园联机测试")));
   await region(b, "chatLog");
   check("Canvas聊天跨客户端送达");
   const token = await a.evaluate(() => localStorage.getItem("florr-token"));
@@ -103,7 +119,6 @@ try {
   const { page: m } = await session.context({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   current = m;
   await join(m, "触屏小花");
-  await maybeClose(m, "closeHelp");
   await region(m, "touchAttack");
   await m.screenshot({ path: path.join(artifacts, "garden-mobile.png") });
   assert.equal(await m.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
@@ -141,15 +156,13 @@ try {
     })]);
     assert.equal(await takeover.locator("#startBtn").isDisabled(), true,
       "start button must remain disabled while content modules are loading");
-  } finally {
-    releaseManifest();
-  }
+  } finally { releaseManifest(); }
   await join(takeover);
   await takeover.unroute("**/shared/content/manifest.js");
   await a.waitForFunction(() => !window.__florrDebug.state.connected);
   await takeover.waitForTimeout(1800);
   assert.equal(await takeover.evaluate(() => window.__florrDebug.state.connected), true);
-  assert.match(await a.evaluate(() => document.getElementById("connectionText").textContent), /另一窗口/);
+  assert.match(await a.evaluate(() => window.__florrDebug.uiState.connectionText), /另一窗口/);
   await click(a, "reconnectBtn");
   await a.waitForFunction(() => window.__florrDebug.state.connected);
   await takeover.waitForFunction(() => !window.__florrDebug.state.connected);
@@ -167,17 +180,14 @@ try {
         id: state?.id, player: debug?.player,
         snapshotPlayer: state?.snapshot?.players.find(player => player.id === state.id),
         activeElement: { tag: document.activeElement?.tagName, id: document.activeElement?.id },
-        panels: Object.fromEntries(["settingsModal", "deathScreen", "inventoryPanel", "craftWindow"].map(id =>
-          [id, { hidden: document.getElementById(id)?.classList.contains("hidden") }])),
-        panelMotion: debug?.ui?.panelMotion, lastKeys: window.__browserCheckKeys,
-        metrics: debug?.metrics };
+        ui: debug?.uiState, panelMotion: debug?.ui?.panelMotion,
+        lastKeys: window.__browserCheckKeys, metrics: debug?.metrics };
     }).catch(failure => ({ diagnosticError: failure.message }));
     const serverPlayer = app.world.players.get(diagnostic?.id);
     diagnostic.server = serverPlayer && { alive: serverPlayer.alive, hp: serverPlayer.hp,
       x: serverPlayer.x, y: serverPlayer.y, stance: serverPlayer.stance,
       input: serverPlayer.input, inputAt: serverPlayer.inputAt, time: app.world.time,
-      nearbyMobs: [...app.world.mobs.values()].filter(mob =>
-        Math.hypot(mob.x - serverPlayer.x, mob.y - serverPlayer.y) < 300)
+      nearbyMobs: [...app.world.mobs.values()].filter(mob => Math.hypot(mob.x - serverPlayer.x, mob.y - serverPlayer.y) < 300)
         .map(mob => ({ id: mob.id, type: mob.type, x: mob.x, y: mob.y, radius: mob.radius })) };
     console.error("BROWSER_FAILURE_STATE", JSON.stringify(diagnostic, null, 2));
     await current.screenshot({ path: path.join(artifacts, "browser-failure.png") }).catch(() => {});

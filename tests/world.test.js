@@ -3,7 +3,9 @@ import test from "node:test";
 import { GameWorld } from "../server/world.js";
 import { freshProfile, validateProfile } from "../server/store.js";
 import { WORLD } from "../shared/catalog.js";
-import { FLOWER_RADIUS } from "../shared/balance.js";
+import { FLOWER_RADIUS, mobStats, mobXp } from "../shared/balance.js";
+import { playerStatsForLevel, xpForLevel } from "../shared/config/progression.js";
+import { petalStats } from "../shared/catalog.js";
 
 function fixture(profile = freshProfile("测试花")) {
   const events = [],
@@ -54,7 +56,7 @@ test("movement is authoritative: normalized diagonal, clamped values, no client 
   );
   world.update(0.1);
   assert.ok(
-    Math.abs(Math.hypot(player.x - start.x, player.y - start.y) - 16.5) < 1e-8,
+    Math.abs(Math.hypot(player.x - start.x, player.y - start.y) - 16) < 1e-8,
   );
   assert.equal(world.snapshot(player).players[0].stance, "attack");
 });
@@ -87,12 +89,14 @@ test("petals take collision damage, break, cannot attack during reload and regen
   placeFlower(player, 1800, 1500, -1.9 * 0.01);
   const mob = world.spawnMob("cactus", 0, { x: 1868, y: 1500 });
   world.update(0.01);
-  assert.equal(mob.hp, 143);
+  const mobStatsAtRarity = mobStats("cactus", 0),
+    stingerStats = petalStats("stinger", 0);
+  assert.equal(mob.hp, mobStatsAtRarity.hp - Math.max(0, stingerStats.damage - mobStatsAtRarity.armor));
   const petal = world.snapshot(player).players[0].petals[0];
   assert.equal(petal.hp, 0);
   assert.equal(petal.ready, false);
   world.update(0.01);
-  assert.equal(mob.hp, 143);
+  assert.equal(mob.hp, mobStatsAtRarity.hp - Math.max(0, stingerStats.damage - mobStatsAtRarity.armor));
   world.mobs.clear();
   advance(world, 3.2);
   assert.equal(player.petals[0].ready, false);
@@ -116,7 +120,7 @@ test("physical kill awards XP and owner pickup increases inventory once", () => 
   mob.hp = 1;
   world.update(0.01);
   assert.equal(world.mobs.has(mob.id), false);
-  assert.equal(player.profile.xp, 28);
+  assert.equal(player.profile.xp, mobXp("cactus", 0));
   assert.equal(player.profile.kills, 1);
   assert.equal(world.drops.size, 1);
   assert.equal(events.filter((e) => e.type === "kill").length, 1);
@@ -168,12 +172,14 @@ test("private loot stays invisible and uncollectable to others until public; exp
 
 test("XP crosses multiple level thresholds and unlocks an equipment slot", () => {
   const { world, player, events } = fixture();
-  // Levels 1–5 require 60 + 164 + 295 + 448 + 619 = 1586 XP.
-  world.addXp(player, 1594);
+  // Feed exactly the current level 1–5 costs plus eight points.
+  const throughLevelFive = Array.from({ length: 5 }, (_, index) => xpForLevel(index + 1))
+    .reduce((sum, cost) => sum + cost, 0);
+  world.addXp(player, throughLevelFive + 8);
   assert.equal(player.profile.level, 6);
   assert.equal(player.profile.xp, 8);
   assert.equal(player.profile.loadout.length, 6);
-  assert.equal(player.hp, 160);
+  assert.equal(player.hp, playerStatsForLevel(6).health);
   assert.equal(events.filter((e) => e.type === "level").length, 5);
 });
 

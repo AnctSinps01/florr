@@ -8,9 +8,12 @@ import {
   slotsForLevel,
   petalStats,
 } from "/shared/catalog.js";
+import { freePetalCount } from "/shared/equipment.js";
+import { createUIState, PANEL_IDS } from "/ui-state.js";
+import { PendingCommands, CraftReceipts, requestProfileSync } from "/commands.js";
 import { rarityColor } from "/shared/rarities.js";
 import { TALENT_NODES, talentState } from "/shared/talents.js";
-import { projectPetalOutside } from "/shared/petal-physics.js";
+import { projectPetalOutside, PETAL_MOTION } from "/shared/petal-physics.js";
 import { FLOWER_RADIUS, MOB_BASE_RADIUS } from "/shared/balance.js";
 import { compactStat } from "/shared/format.js";
 import { drawExpandedBiomeDetail } from "/expanded-content-art.js";
@@ -18,16 +21,14 @@ import { drawPetalModel, drawMobModel, showMobLabel } from "/content-renderer.js
 import { CanvasUI } from "/canvas-ui.js";
 import {
   UI_BREAKPOINTS, PLAYER_STATUS, MOB_STATUS, STATUS_BAR_STYLE,
-  DAMAGE_TEXT, MOB_DEATH, PLAYER_ART, MOB_ART, SCENE_ART, MINIMAP_ART,
+  DAMAGE_TEXT, MOB_DEATH, PETAL_DEATH, PLAYER_ART, MOB_ART, SCENE_ART, MINIMAP_ART,
   PARTICLES, CLIENT_TIMING, AUDIO, UI_PALETTE,
 } from "/ui-config.js";
-import { gameFont, paintText, applyTypography } from "/typography.js";
+import { gameFont, paintText } from "/typography.js";
 import { healthTrails, drawStatusBar } from "/status-bars.js";
 import { SnapshotBuffer } from "/snapshot-buffer.js";
-import { GameEffects, drawDropCard } from "/game-effects.js";
+import { GameEffects, drawDropCard, effectIdentity } from "/game-effects.js";
 import { drawFlowerBody } from "/flower-art.js";
-
-applyTypography();
 
 const $ = (id) => document.getElementById(id),
   canvas = $("gameCanvas"),
@@ -51,9 +52,11 @@ const storage = {
   },
 };
 let inventoryExpanded = storage.get("florr-inventory-expanded") === "true";
-let profileRevision = 0, moveSequence = 0;
-const pendingMoves = new Map();
-let talentPending = false;
+let profileRevision = 0;
+const uiStore = createUIState(), uiState = uiStore.state;
+const dispatchUI = action => uiStore.dispatch(action);
+const receipts = new CraftReceipts();
+let talentPending = false, recoveryRequired = false;
 let prefs = { sound: true, mouse: false, damage: true, motion: false };
 try {
   Object.assign(prefs, JSON.parse(storage.get("florr-settings") || "{}"));
@@ -72,9 +75,7 @@ let world = WORLD,
   connectTimer = null,
   craftMaterial = null,
   craftRequest = null,
-  craftSettlement = null,
-  craftMode = false,
-  craftPending = false;
+  craftSettlement = null;
 let width = innerWidth,
   height = innerHeight,
   dpr = 1,
@@ -157,37 +158,76 @@ function queueMobDeath(e) {
     flash: effects.flashStrength("mob", id, undefined, now) });
   deadMobIds.set(id, now + 2000);
 }
-function updatePetalDeaths(players, now) {
+function updatePetalDeaths(players, now, obstacles) {
   const seen = new Set();
   for (const player of players) {
-    for (let slot = 0; slot < (player.petals || []).length; slot++) {
-      const petal = player.petals[slot];
-      if (!petal) continue;
-      const key = `${player.id}:${slot}`, hp = Number(petal.hp) || 0,
-        previous = petalHp.get(key);
+    player.ring = (player.ring || []).filter(petal => {
+      const key = effectIdentity("petal", player.id, petal.key);
+      if (!key) return true;
+      const death = petalDeaths.get(key);
+      // The hit can arrive before the next state. Its moving remnant takes over
+      // this old sample; a new authoritative sample may contain a reloaded unit.
+      if (death && snapshot?.tick === death.snapshotTick &&
+          petal.type === death.petal.type && petal.rarity === death.petal.rarity) return false;
       seen.add(key);
-      if (previous !== undefined && previous > 0 && hp <= 0) {
-        petalDeaths.set(key, {
-          petal: { ...petal }, x: petal.x, y: petal.y,
-          radius: petalStats(petal.type, petal.rarity).radius,
-          born: now, progress: 0,
-          poseTime: prefs.motion ? 0 : sceneTime,
-        });
-      }
-      if (hp > 0) {
-        petalHp.set(key, hp);
-        petalDeaths.delete(key);
-      } else petalHp.set(key, 0);
-    }
+      petalHp.set(key, { petal: { ...petal } });
+      return true;
+    });
   }
   for (const key of petalHp.keys()) if (!seen.has(key)) petalHp.delete(key);
-  for (const key of petalDeaths.keys()) if (!seen.has(key)) petalDeaths.delete(key);
   for (const [key, death] of petalDeaths) {
     death.progress = clamp((now - death.born) / MOB_DEATH.duration, 0, 1);
-    if (death.progress >= 1) petalDeaths.delete(key);
+    if (death.progress >= 1) {
+      if (snapshot?.tick !== death.snapshotTick) petalDeaths.delete(key);
+      continue;
+    }
+    let targetX = death.targetX, targetY = death.targetY;
+    if (death.contact) {
+      // Resolve against the same sampled body that is actually drawn, including
+      // an independent centipede segment or its still-visible death model.
+      const circle = visibleMobs.get(death.contact.id) ||
+        mobDeaths.get(death.contact.id)?.model || death.contact;
+      const reach = circle.radius + death.radius + PETAL_MOTION.skin;
+      targetX = circle.x + death.nx * reach;
+      targetY = circle.y + death.ny * reach;
+    }
+    const travel = clamp(death.progress / PETAL_DEATH.contactTravelRatio, 0, 1);
+    const approach = 1 - (1 - travel) ** 2;
+    death.x = lerp(death.startX, targetX, approach);
+    death.y = lerp(death.startY, targetY, approach);
+    projectPetalOutside(death, obstacles, death.radius);
   }
 }
+function notePetalDestruction(e) {
+  if (!e.destroyed) return;
+  const unitKey = e.unitKey ?? String(e.slot), key = effectIdentity("petal", e.owner, unitKey);
+  if (!key) return;
+  const rendered = renderedScene?.players.find(player => player.id === e.owner)?.ring?.find(petal => petal.key === unitKey),
+    previous = petalHp.get(key)?.petal,
+    source = rendered || previous || { type: e.petal, rarity: e.rarity, x: e.x, y: e.y,
+      key: unitKey, ring: !!PETALS[e.petal]?.egg };
+  if (!PETALS[source.type] || !Number.isFinite(source.x) || !Number.isFinite(source.y)) return;
+  queuePetalDeath(key, { ...source }, performance.now(), e);
+}
+function queuePetalDeath(key, petal, now, event) {
+  const contact = event.contact;
+  const hasContact = Number.isFinite(contact?.x) && Number.isFinite(contact?.y) &&
+    Number.isFinite(contact?.radius) && contact.radius > 0;
+  const targetX = Number.isFinite(event.x) ? event.x : petal.x,
+    targetY = Number.isFinite(event.y) ? event.y : petal.y;
+  const dx = targetX - (contact?.x ?? targetX),
+    dy = targetY - (contact?.y ?? targetY), length = Math.hypot(dx, dy);
+  petalDeaths.set(key, { petal, x: petal.x, y: petal.y,
+    startX: petal.x, startY: petal.y, targetX, targetY,
+    contact: hasContact ? { ...contact } : null,
+    nx: length > 1e-8 ? dx / length : 1,
+    ny: length > 1e-8 ? dy / length : 0,
+    radius: petalStats(petal.type, petal.rarity).radius,
+    snapshotTick: snapshot?.tick,
+    born: now, progress: 0, poseTime: prefs.motion ? 0 : sceneTime });
+}
 function petalDeath(c, death) {
+  if (death.progress >= 1) return;
   const progress = clamp(death.progress, 0, 1);
   c.save();
   try {
@@ -199,19 +239,34 @@ function petalDeath(c, death) {
       // 花瓣死亡只做透明/放大；避免在主画布上叠加 blur 造成整帧滤镜开销。
     }
     drawPetal(c, death.petal.type, death.petal.rarity,
-      death.poseTime * PLAYER_ART.petalSpinFactor);
+      death.poseTime * PLAYER_ART.petalSpinFactor, death.petal);
   } finally {
     c.restore();
   }
 }
-function visible(el, show) {
-  $(el).classList.toggle("hidden", !show);
-}function toast(text) {
+function visible(id, show) {
+  dispatchUI({ type: "visibility", id, show });
+}
+uiStore.subscribe(state => {
+  for (const [key, id] of Object.entries(PANEL_IDS)) $(id)?.classList.toggle("hidden", !state.panels[key]);
+  for (const [id, show] of Object.entries(state.visibility)) $(id)?.classList.toggle("hidden", !show);
+  $("craftPanel").classList.toggle("hidden", !state.panels.craft);
+  $("bagTab").classList.toggle("active", !state.panels.craft);
+  $("craftTab").classList.toggle("active", state.panels.craft);
+  $("connectionText").textContent = state.connectionText;
+  $("craftResult").textContent = state.craftResult;
+  $("respawnBtn").disabled = state.respawnPending;
+  $("craftPreview").textContent = state.craft.preview;
+  $("craftInfo").textContent = state.craft.info;
+  $("craftBtn").textContent = state.craft.label;
+  $("craftBtn").disabled = state.craft.disabled;
+});
+function toast(text) {
+  dispatchUI({ type: "toast", text, expires: performance.now() + CLIENT_TIMING.toastMs });
   const el = document.createElement("div");
-  el.className = "toast";
-  el.textContent = text;
+  el.className = "toast"; el.textContent = text;
   $("toastArea").append(el);
-  setTimeout(() => el.remove(), CLIENT_TIMING.toastMs);
+  setTimeout(() => { el.remove(); dispatchUI({ type: "expireToasts", now: performance.now() }); }, CLIENT_TIMING.toastMs);
 }
 function sound(kind = "hit") {
   if (!prefs.sound) return;
@@ -237,44 +292,49 @@ function sound(kind = "hit") {
 }
 function send(data) {
   if (socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify(data));
-    networkOut++;
-    return true;
+    try { socket.send(JSON.stringify(data)); networkOut++; return true; } catch { return false; }
   }
   return false;
 }
-function finishMove(requestId, ok) {
-  const pending = pendingMoves.get(requestId);
-  if (!pending) return;
-  clearTimeout(pending.timer);
-  pendingMoves.delete(requestId);
-  pending.resolve(ok);
-}
-function cancelMoves() {
-  for (const id of pendingMoves.keys()) finishMove(id, false);
-}
-function moveEquipment(from, to) {
-  const clearingSlot = to?.bank === "inventory" && from?.bank !== "inventory";
-  if (pendingMoves.size || (craftMode && !clearingSlot) ||
-      !snapshot?.players.find(p => p.id === myId)?.alive)
-    return Promise.resolve(false);
-  const requestId = "move-" + Date.now() + "-" + (++moveSequence);
-  return new Promise(resolve => {
-    const timer = setTimeout(() => finishMove(requestId, false), CLIENT_TIMING.moveTimeoutMs);
-    pendingMoves.set(requestId, { resolve, timer });
-    if (!send({ type: "movePetal", from, to, requestId })) finishMove(requestId, false);
+const commands = new PendingCommands({
+  send, timeoutMs: CLIENT_TIMING.moveTimeoutMs,
+  onTimeout: entry => {
+    if (entry.command !== "syncProfile") {
+      recoveryRequired = true;
+      toast("操作回执超时，正在同步资料…");
+      syncProfile();
+    }
+  },
+});
+function syncProfile() {
+  const ws = socket;
+  requestProfileSync(commands, {
+    onSuccess: () => { if (socket === ws) { recoveryRequired = false; renderProfile(); } },
+    onFailure: () => {
+      if (socket !== ws) return;
+      toast("资料同步未完成，正在重新连接…");
+      ws?.close(4002, "Profile synchronization failed");
+    },
   });
 }
+function equipmentPending() {
+  return ["movePetal", "equip", "swap"].some(command => commands.has(command));
+}
+function cancelMoves() { commands.cancel(); }
+function moveEquipment(from, to) {
+  const clearingSlot = to?.bank === "inventory" && from?.bank !== "inventory";
+  if (recoveryRequired || equipmentPending() || (uiState.panels.craft && !clearingSlot) ||
+      !snapshot?.players.find(p => p.id === myId)?.alive) return Promise.resolve(false);
+  return commands.request("movePetal", { from, to }).promise.then(result => result.ok === true);
+}
 function swapSlot(slot) {
-  if (!Number.isInteger(slot) || slot < 0 ||
-      slot >= slotsForLevel(profile?.level || 1) ||
-      pendingMoves.size ||
-      !snapshot?.players.find(p => p.id === myId)?.alive)
-    return false;
+  if (!Number.isInteger(slot) || slot < 0 || slot >= slotsForLevel(profile?.level || 1) ||
+      recoveryRequired || equipmentPending() || !snapshot?.players.find(p => p.id === myId)?.alive) return false;
   ui?.cancel(false, false);
-  if (!send({ type: "swap", slot })) return false;
-  ui?.animateSwap?.(slot);
-  return true;
+  const ticket = commands.request("swap", { slot });
+  if (ticket.sent) ui?.animateSwap?.(slot);
+  ticket.promise.then(() => renderProfile());
+  return ticket.sent;
 }
 function toggleInventoryLayout() {
   inventoryExpanded = !inventoryExpanded;
@@ -282,28 +342,19 @@ function toggleInventoryLayout() {
   renderInventory();
 }
 function closeCraft() {
-  if (!craftPending) releaseCraftMaterial();
+  if (!craftRequest) releaseCraftMaterial();
   visible("craftWindow", false);
-  visible("craftPanel", false);
-  craftMode = false;
 }
 function togglePanel(name) {
-  const ids = { inventory: "inventoryPanel", craft: "craftWindow", talents: "talentWindow", settings: "settingsModal" };
-  const id = ids[name];
-  if (!id) return;
-  const same = !$(id).classList.contains("hidden");
-  if (craftMode && (name !== "craft" || same) && !craftPending) releaseCraftMaterial();
+  if (!PANEL_IDS[name]) return;
+  const same = uiState.panels[name];
+  if (uiState.panels.craft && (name !== "craft" || same) && !craftRequest) releaseCraftMaterial();
   ui?.cancel();
-  for (const panel of Object.values(ids)) visible(panel, false);
-  craftMode = !same && name === "craft";
-  visible("craftPanel", craftMode);
-  $("bagTab").classList.toggle("active", !craftMode);
-  $("craftTab").classList.toggle("active", craftMode);
-  if (!same) visible(id, true);
+  dispatchUI({ type: "panel", name, open: !same });
   renderCraft();
 }
 function status(text) {
-  $("connectionText").textContent = text;
+  dispatchUI({ type: "connection", text });
   visible("connection", true);
   $("startStatus").textContent = text;
 }
@@ -411,6 +462,7 @@ function handle(m) {
       profile = m.profile;
       profileRevision++;
       joined = true;
+      recoveryRequired = false;
       retryCount = 0;
       visible("connection", false);
       visible("startScreen", false);
@@ -443,29 +495,30 @@ function handle(m) {
         const p = m.players.find((p) => p.id === myId);
         if (p) {
           visible("deathScreen", !p.alive);
-          if (p.alive) $("respawnBtn").disabled = false;
+          if (p.alive && !commands.has("respawn")) dispatchUI({ type: "respawn", pending: false });
         }
       }
       break;
-    case "moveResult":
-      if (m.ok && m.profile) {
-        profile = m.profile;
-        profileRevision++;
-        renderProfile();
-      }
-      finishMove(m.requestId, !!m.ok);
+    case "commandResult": {
+      const owned = commands.receive(m);
+      if (!owned) break;
+      if (m.ok && ["movePetal", "equip"].includes(m.command) && ui?.pendingMove) ui.pendingMove.acknowledged = true;
+      if (m.profile) applyProfile(m.profile);
+      if (m.ok && m.command === "craft" && m.result)
+        event({ ...m.result, requestId: m.requestId }, true);
+      if (!m.ok) toast(m.error?.message || "操作暂时无法完成");
       break;
+    }
+    case "moveResult": {
+      const entry = commands.pending.get(m.requestId);
+      if (!entry) break;
+      commands.receive({ ...m, command: entry.command });
+      if (m.ok && ui?.pendingMove) ui.pendingMove.acknowledged = true;
+      if (m.profile) applyProfile(m.profile);
+      break;
+    }
     case "profile":
-      talentPending = false;
-      profile = m.profile;
-      profileRevision++;
-      craftSettlement = null;
-      if (!craftPending && craftMaterial) {
-        const available = freeCount(craftMaterial.type, craftMaterial.rarity);
-        if (!available) releaseCraftMaterial(0);
-        else craftMaterial.count = Math.min(craftMaterial.count, available);
-      }
-      renderProfile();
+      applyProfile(m.profile);
       break;
     case "events":
       for (const e of m.events || []) event(e);
@@ -474,9 +527,7 @@ function handle(m) {
       latency = Math.max(0, Date.now() - m.at);
       break;
     case "error":
-      talentPending = false;
-      if (m.requestId) finishMove(m.requestId, false);
-      if (!m.requestId) abandonCraftRequest();
+      if (m.requestId) commands.fail(m.requestId, { message: m.message });
       toast(m.message || "操作暂时无法完成");
       if (!joined) {
         $("startStatus").textContent = m.message;
@@ -507,13 +558,14 @@ function burst(x, y, color, n = PARTICLES.burstCount) {
   }
   if (particles.length > PARTICLES.max) particles.splice(0, particles.length - PARTICLES.max);
 }
-function event(e) {
+function event(e, modernCraft = false) {
   if (e.type === "dropSpawn") {
     effects.dropSpawn(e, performance.now());
     burst(e.fromX ?? e.x, e.fromY ?? e.y, rarityColor(e.rarity), PARTICLES.dropBurstCount);
   }
   if (e.type === "hit") {
     effects.hit(e, performance.now());
+    if (e.kind === "petal") notePetalDestruction(e);
     if (e.kind === "mob" || e.kind === "player")
       healthTrails.noteDamage(`${e.kind}:${e.id}`, e.cause, performance.now());
     if (prefs.damage && e.kind === "mob") addDamageNumber(e);
@@ -537,6 +589,16 @@ function event(e) {
     keys.clear();
   }
   if (e.type === "craft") {
+    if (craftRequest && ((e.requestId && e.requestId !== craftRequest.requestId) ||
+        craftRequest.material.type !== e.petal || craftRequest.material.rarity !== e.rarity - 1)) return;
+    // A no-ID legacy result belongs only to the active request; otherwise it
+    // cannot be distinguished from a delayed echo and must not mutate staging.
+    if (!modernCraft && !e.requestId && !craftRequest) return;
+    const receiptId = e.requestId || craftRequest?.requestId;
+    if (!receipts.accept(e, receiptId)) return;
+    if (!modernCraft && craftRequest?.requestId && !e.requestId) {
+      commands.receive({ type: "commandResult", requestId: craftRequest.requestId, command: "craft", ok: true });
+    }
     const request = craftRequest;
     const material = request?.material || craftMaterial;
     if (material && material.type === e.petal && material.rarity === e.rarity - 1) {
@@ -551,40 +613,43 @@ function event(e) {
       if (craftMaterial) releaseCraftMaterial(remaining);
     }
     craftRequest = null;
-    craftPending = false;
     const text = e.all
       ? "批量合成 " + e.attempts + " 次：成功 " + e.successes + "，失败 " + e.failures
       : e.success
       ? `合成成功！获得${RARITIES[e.rarity]?.zh || ""}${PETALS[e.petal]?.zh || e.petal}`
       : "合成未成功，消耗了 2 枚花瓣";
-    $("craftResult").textContent = text;
+    dispatchUI({ type: "craftResult", text });
     toast(text);
     sound("craft");
     renderCraft();
   }
-  if (e.type === "chat") chat(e.name, e.text);
+  if (e.type === "chat") chat(e.name, e.text, e.color);
   if (e.type === "notice") toast(e.text);
 }
-function chat(name, text) {
+function chat(name, text, color = null) {
+  dispatchUI({ type: "chat", name, text, color, limit: CLIENT_TIMING.chatHistoryMax });
   const row = document.createElement("div"),
     n = document.createElement("strong"),
     t = document.createElement("span");
   n.textContent = name;
   t.textContent = text;
+  if (color) row.dataset.color = color;
   row.append(n, t);
   $("chatLog").append(row);
   while ($("chatLog").children.length > CLIENT_TIMING.chatHistoryMax) $("chatLog").firstChild.remove();
   $("chatLog").scrollTop = 1e6;
 }
-function freeCount(type, rarity) {
-  const total = profile?.inventory?.[`${type}:${rarity}`] || 0;
-  return Math.max(
-    0,
-    total -
-      [...(profile?.loadout || []), ...(profile?.reserve || [])].filter(
-        (p) => p && p.type === type && p.rarity === rarity,
-      ).length,
-  );
+function displayProfile() { return ui?.projectProfile(profile) || profile; }
+function freeCount(type, rarity) { return freePetalCount(displayProfile(), type, rarity); }
+function applyProfile(next) {
+  if (!next) return;
+  profile = next; profileRevision++; craftSettlement = null;
+  if (!craftRequest && craftMaterial) {
+    const available = freeCount(craftMaterial.type, craftMaterial.rarity);
+    if (!available) releaseCraftMaterial(0);
+    else craftMaterial.count = Math.min(craftMaterial.count, available);
+  }
+  renderProfile();
 }
 function icon(c, type, rarity) {
   const x = c.getContext("2d");
@@ -594,24 +659,28 @@ function icon(c, type, rarity) {
   drawPetal(x, type, rarity, 0);
 }
 function unlockTalent(nodeId) {
-  if (!joined || !profile || talentPending) return false;
+  if (!joined || !profile || talentPending || recoveryRequired) return false;
   const node = TALENT_NODES.find((candidate) => candidate.id === nodeId);
   if (!node) return false;
   const state = talentState(profile);
   if (state.unlocked.includes(node.id)) {
-    talentPending = send({ type: "refundTalent", node: node.id });
+    talentPending = requestTalent("refundTalent", node.id);
     if (!talentPending) toast("等待重新连接后再取消天赋");
     return talentPending;
   }
   if (state.available < node.cost ||
       (node.parent !== null && !state.unlocked.includes(node.parent))) return false;
-  talentPending = send({ type: "unlockTalent", node: node.id });
+  talentPending = requestTalent("unlockTalent", node.id);
   if (!talentPending) toast("等待重新连接后再解锁天赋");
   return talentPending;
 }
+function requestTalent(command, node) {
+  const ticket = commands.request(command, { node });
+  ticket.promise.then(() => { talentPending = false; renderProfile(); });
+  return ticket.sent;
+}
 function renderProfile() {
   if (!profile) return;
-  talentPending = false;
   const talents = talentState(profile), info = $("talentInfo");
   if (info) info.textContent = `可用天赋点 ${talents.available} / ${talents.total} · 已用 ${talents.spent} · 生命+${Math.round(talents.healthBonus * 100)}% · 转速+${talents.spinBonus.toFixed(1)} · 冷却-${Math.round(talents.reloadBonus * 100)}% · 延伸+${Math.round(talents.rangeBonus)} · 花瓣生命+${Math.round(talents.petalHealthBonus * 100)}%`;
   $("playerName").textContent = profile.name;
@@ -624,6 +693,7 @@ function renderProfile() {
   renderCraft();
 }
 function renderEquipment() {
+  const profile = displayProfile();
   $("equipment").replaceChildren();
   for (let i = 0; i < slotsForLevel(profile?.level || 1); i++) {
     const p = profile?.loadout?.[i],
@@ -662,16 +732,17 @@ function renderEquipment() {
       btn.title = "打开背包，点击花瓣即可装备";
     }
     btn.onclick = () => {
-      if ($("inventoryPanel").classList.contains("hidden") || craftMode) togglePanel("inventory");
+      if (!uiState.panels.inventory || uiState.panels.craft) togglePanel("inventory");
     };
     btn.oncontextmenu = (e) => {
       e.preventDefault();
-      send({ type: "equip", slot: i, petal: null });
+      moveEquipment({ bank: "main", slot: i }, { bank: "inventory" });
     };
     $("equipment").append(btn);
   }
 }
 function renderInventory() {
+  const profile = displayProfile();
   $("inventoryGrid").replaceChildren();
   for (const [key, count] of Object.entries(profile?.inventory || {}).sort(
     (a, b) => Number(b[0].split(":")[1]) - Number(a[0].split(":")[1]),
@@ -712,31 +783,25 @@ function renderInventory() {
     btn.onclick = e => {
       const origin = btn.getBoundingClientRect();
       const rect = { x: origin.x, y: origin.y, w: origin.width, h: origin.height };
-      if (craftMode) stageCraftMaterial({ type, rarity }, !!e.shiftKey, rect);
+      if (uiState.panels.craft) stageCraftMaterial({ type, rarity }, !!e.shiftKey, rect);
       else ui?.equipInventory({ type, rarity }, rect);
     };
     $("inventoryGrid").append(btn);
   }
 }
 function renderCraft() {
-  if (!craftMaterial) {
-    $("craftPreview").textContent = "选择材料";
-    $("craftInfo").textContent = "堆叠数量达到5后可移入；每次普通点击+5，Shift 点击移入全部同类同等级材料。";
-    $("craftBtn").disabled = true;
-    $("craftBtn").textContent = craftPending ? "正在合成…" : "合成";
-    return;
+  let preview = "选择材料", info = "堆叠数量达到5后可移入；每次普通点击+5，Shift 点击移入全部同类同等级材料。",
+    disabled = true, label = craftRequest ? "正在合成…" : "合成";
+  if (craftMaterial) {
+    const { type, rarity, count: n, all } = craftMaterial, chance = CRAFT_CHANCE[rarity];
+    preview = `${RARITIES[rarity].zh} · ${PETALS[type].zh} × ${n}`;
+    info = chance === undefined ? "已达到最高品质" : `5 合 1 · 成功率 ${Math.round(chance * 100)}% · 失败消耗 2 枚。已装备花瓣不参与合成。按住 Shift 点击可全部合成。`;
+    disabled = n < 5 || chance === undefined || craftRequest || recoveryRequired;
+    label = craftRequest ? "正在合成…" : chance === undefined ? "已达最高品质"
+      : n < 5 ? `还需要 ${5 - n} 枚未装备花瓣`
+      : all || shiftCraft() ? `全部合成为${RARITIES[rarity + 1].zh}花瓣` : `合成为${RARITIES[rarity + 1].zh}花瓣`;
   }
-  const { type, rarity, count: n, all } = craftMaterial,
-    chance = CRAFT_CHANCE[rarity];
-  $("craftPreview").textContent = `${RARITIES[rarity].zh} · ${PETALS[type].zh} × ${n}`;
-  $("craftInfo").textContent = chance === undefined ? "已达到最高品质"
-    : `5 合 1 · 成功率 ${Math.round(chance * 100)}% · 失败消耗 2 枚。已装备花瓣不参与合成。按住 Shift 点击可全部合成。`;
-  $("craftBtn").disabled = n < 5 || chance === undefined || craftPending;
-  $("craftBtn").textContent = craftPending ? "正在合成…"
-    : chance === undefined ? "已达最高品质"
-    : n < 5 ? `还需要 ${5 - n} 枚未装备花瓣`
-    : all || shiftCraft() ? `全部合成为${RARITIES[rarity + 1].zh}花瓣`
-    : `合成为${RARITIES[rarity + 1].zh}花瓣`;
+  dispatchUI({ type: "craft", value: { preview, info, disabled, label } });
 }
 function craftAvailable(type, rarity) {
   if (craftRequest?.material.type === type && craftRequest.material.rarity === rarity)
@@ -753,12 +818,11 @@ function releaseCraftMaterial(returnCount = craftMaterial?.count || 0) {
 }
 function abandonCraftRequest() {
   craftRequest = null;
-  craftPending = false;
   craftSettlement = null;
   releaseCraftMaterial();
 }
 function stageCraftMaterial(petal, all = false, originRect) {
-  if (!craftMode || craftPending || pendingMoves.size || !PETALS[petal?.type] || !RARITIES[petal.rarity] ||
+  if (!uiState.panels.craft || recoveryRequired || craftRequest || equipmentPending() || !PETALS[petal?.type] || !RARITIES[petal.rarity] ||
       !snapshot?.players.find(player => player.id === myId)?.alive) return;
   const available = craftAvailable(petal.type, petal.rarity);
   if (available < 5) return;
@@ -773,11 +837,12 @@ function stageCraftMaterial(petal, all = false, originRect) {
   craftMaterial = material;
   if (nextCount > previousCount) ui?.animateCraftStage?.(material, originRect, nextCount - previousCount);
   else if (nextCount < previousCount) ui?.animateCraftRelease?.(material, previousCount - nextCount);
-  $("craftResult").textContent = "";
+  dispatchUI({ type: "craftResult", text: "" });
   renderCraft();
 }
 function toggle(id) {
-  visible(id, $(id).classList.contains("hidden"));
+  const panel = Object.keys(PANEL_IDS).find(key => PANEL_IDS[key] === id);
+  visible(id, !(panel ? uiState.panels[panel] : uiState.visibility[id]));
 }
 function savePrefs() {
   storage.set("florr-settings", JSON.stringify(prefs));
@@ -851,27 +916,31 @@ function shiftCraft() {
   return keys.has("ShiftLeft") || keys.has("ShiftRight");
 }
 function requestCraft(all = false) {
-  if (!craftMode || craftPending || !craftMaterial || CRAFT_CHANCE[craftMaterial.rarity] === undefined) return;
+  if (!uiState.panels.craft || recoveryRequired || craftRequest || !craftMaterial || CRAFT_CHANCE[craftMaterial.rarity] === undefined) return;
   const bulk = !!(all || shiftCraft() || craftMaterial.all);
   if (bulk) stageCraftMaterial(craftMaterial, true);
   if (!craftMaterial || craftMaterial.count < 5 || craftAvailable(craftMaterial.type, craftMaterial.rarity) < 5) return;
   craftRequest = { material: { ...craftMaterial },
     freeBefore: craftAvailable(craftMaterial.type, craftMaterial.rarity), profileRevision };
-  craftPending = send({ type: "craft", petal: craftMaterial.type,
-    rarity: craftMaterial.rarity, all: bulk });
-  if (!craftPending) {
-    abandonCraftRequest();
-    toast("等待重新连接后再合成");
-  }
+  const ticket = commands.request("craft", { petal: craftMaterial.type, rarity: craftMaterial.rarity, all: bulk });
+  craftRequest.requestId = ticket.requestId;
+  ticket.promise.then(result => {
+    if (!result.ok && craftRequest?.requestId === ticket.requestId) {
+      abandonCraftRequest();
+      if (result.disconnected) toast("等待重新连接后再合成");
+    }
+  });
   renderCraft();
 }
 $("craftBtn").onclick = e => requestCraft(!!e.shiftKey);
-$("respawnBtn").onclick = () => {
-  if (send({ type: "respawn" })) {
-    $("respawnBtn").disabled = true;
-    setTimeout(() => ($("respawnBtn").disabled = false), CLIENT_TIMING.respawnCooldownMs);
-  } else toast("正在重新连接，稍后即可再次盛开");
-};
+function requestRespawn() {
+  if (commands.has("respawn")) return;
+  const ticket = commands.request("respawn");
+  dispatchUI({ type: "respawn", pending: ticket.sent });
+  ticket.promise.then(() => dispatchUI({ type: "respawn", pending: false }));
+  if (!ticket.sent) toast("正在重新连接，稍后即可再次盛开");
+}
+$("respawnBtn").onclick = requestRespawn;
 function openChat() {
   if (!joined) return;
   visible("chatForm", true);
@@ -885,14 +954,15 @@ function closeChat() {
   visible("chatBtn", true);
 }
 $("chatBtn").onclick = openChat;
-$("chatForm").onsubmit = (e) => {
-  e.preventDefault();
+function submitChat(e) {
+  e?.preventDefault();
   if (ui?.composing) return;
   const text = $("chatInput").value.trim();
   if (text) send({ type: "chat", text });
   $("chatInput").value = "";
   closeChat();
-};
+}
+$("chatForm").onsubmit = submitChat;
 const MOVEMENT_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 function typing() {
   return ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) ||
@@ -932,7 +1002,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.code === "KeyZ") togglePanel("inventory");
   if (e.code === "KeyC") togglePanel("craft");
-  if (e.code === "KeyX" && $("chatForm").classList.contains("hidden")) {
+  if (e.code === "KeyX" && !uiState.visibility.chatForm) {
     e.preventDefault();
     togglePanel("talents");
   }
@@ -1023,7 +1093,7 @@ for (const [id, key] of [
 function input() {
   let x = 0,
     y = 0;
-  if ($("deathScreen").classList.contains("hidden")) {
+  if (!uiState.visibility.deathScreen) {
     x =
       Number(keys.has("KeyD") || keys.has("ArrowRight")) -
       Number(keys.has("KeyA") || keys.has("ArrowLeft"));
@@ -1061,8 +1131,8 @@ function input() {
   }
   const active =
       !typing() &&
-      $("settingsModal").classList.contains("hidden") &&
-      $("deathScreen").classList.contains("hidden"),
+      !uiState.panels.settings &&
+      !uiState.visibility.deathScreen,
     stance =
       active &&
       (keys.has("ShiftLeft") ||
@@ -1147,7 +1217,7 @@ function flower(c, p, t, self = false) {
     const flash = effects.flashStrength(
       "petal",
       p.id,
-      petal.slot ?? slot,
+      petal.key ?? String(petal.slot ?? slot),
       frameTime,
     );
     c.save();
@@ -1160,9 +1230,10 @@ function flower(c, p, t, self = false) {
       c,
       `petal:${petal.type}`,
       (body) => drawPetal(body, petal.type, petal.rarity,
-        t * PLAYER_ART.petalSpinFactor, petal.ring ? { ...petal, ring: true } : petal),
+        t * PLAYER_ART.petalSpinFactor, petal),
       flash,
       PLAYER_ART.flashBounds,
+      effectIdentity("petal", p.id, petal.key ?? String(petal.slot ?? slot)),
     );
     c.restore();
   }
@@ -1195,13 +1266,11 @@ function flower(c, p, t, self = false) {
     c.font = gameFont(status.levelFontSize);
     const nameWidth = Math.max(0, status.width - c.measureText(level).width - border * 2);
     c.textAlign = "right";
-    c.fillStyle = rarityColor(highestRarity);
-    paintText(c, level, barX + status.width, labelY, status.levelFontSize);
+    paintText(c, level, barX + status.width, labelY, status.levelFontSize, undefined, rarityColor(highestRarity));
     if (p.name && nameWidth > 0) {
       c.font = gameFont(status.nameFontSize);
       c.textAlign = "left";
-      c.fillStyle = status.textColor;
-      paintText(c, p.name, barX, labelY, status.nameFontSize, nameWidth);
+      paintText(c, p.name, barX, labelY, status.nameFontSize, nameWidth, status.textColor);
     }
   }
   c.restore();
@@ -1264,6 +1333,7 @@ function mob(c, m, t, death = null) {
     (body) => drawMobModel(body, m, t, def),
     death ? death.flash * (1 - death.progress) : effects.flashStrength("mob", m.id, undefined, frameTime),
     MOB_ART.flashBounds,
+    effectIdentity("mob", m.id),
   );
   }
   c.restore();
@@ -1284,17 +1354,17 @@ function mob(c, m, t, death = null) {
   c.textBaseline = "alphabetic";
   c.font = gameFont(status.levelFontSize);
   const nameWidth = Math.max(0, barWidth - status.borderWidth * 2);
-  c.textAlign = "right"; c.fillStyle = rarityColor(m.rarity);
-  paintText(c, level, barX + barWidth, levelY, status.levelFontSize);
+  c.textAlign = "right";
+  paintText(c, level, barX + barWidth, levelY, status.levelFontSize, undefined, rarityColor(m.rarity));
   if (nameWidth > 0) {
-    c.font = gameFont(status.nameFontSize); c.textAlign = "left"; c.fillStyle = status.textColor;
-    paintText(c, def.zh, barX, nameY, status.nameFontSize, nameWidth);
+    c.font = gameFont(status.nameFontSize); c.textAlign = "left";
+    paintText(c, def.zh, barX, nameY, status.nameFontSize, nameWidth, status.textColor);
   }
   if (dpsText) {
     c.font = gameFont(status.dpsFontSize);
-    c.textAlign = "center"; c.fillStyle = status.dpsColor;
+    c.textAlign = "center";
     paintText(c, dpsText, barX + barWidth / 2, levelY + status.dpsGap,
-      status.dpsFontSize);
+      status.dpsFontSize, undefined, status.dpsColor);
   }
   c.restore();
 }
@@ -1419,7 +1489,7 @@ function demo(t) {
       hp: 100,
       maxHp: 100,
       angle: 0.4,
-      petals: Array.from({ length: 5 }, (_, i) => {
+      ring: Array.from({ length: 5 }, (_, i) => {
         const a = t * 0.5 + (i * TAU) / 5;
         return {
           type: ["basic", "rose", "leaf", "basic", "light"][i],
@@ -1438,7 +1508,7 @@ function demo(t) {
       hp: 100,
       maxHp: 100,
       angle: -0.7,
-      petals: Array.from({ length: 5 }, (_, i) => {
+      ring: Array.from({ length: 5 }, (_, i) => {
         const a = -t * 0.5 + (i * TAU) / 5;
         return {
           type: "basic",
@@ -1468,7 +1538,7 @@ function demo(t) {
   for (const p of players) flower(ctx, p, t);
 }
 function drawMini() {
-  if (!joined || !snapshot) return;
+  if (!joined || !renderedScene) return;
   const c = mini,
     art = MINIMAP_ART.dom,
     w = art.size,
@@ -1509,7 +1579,7 @@ function drawMini() {
       art.gridWidth,
     );
   }
-  for (const m of snapshot.mobs)
+  for (const m of renderedScene.mobs)
     ellipse(
       c,
       ox + m.x * scale,
@@ -1519,7 +1589,7 @@ function drawMini() {
       MOBS[m.type]?.boss ? UI_PALETTE.mapBoss : UI_PALETTE.mapMob,
       null,
     );
-  for (const p of snapshot.players) {
+  for (const p of renderedScene.players) {
     if (!p.alive) continue;
     const x = ox + p.x * scale,
       y = oy + p.y * scale;
@@ -1569,7 +1639,6 @@ function frame(now) {
     const scene = timeline.sample(now);
     renderedScene = scene;
     players = scene.players;
-    updatePetalDeaths(players, now);
     for (const player of players) {
       if (player.alive) deadFlowerAngles.delete(player.id);
       else if (!deadFlowerAngles.has(player.id))
@@ -1581,14 +1650,17 @@ function frame(now) {
       if (death.progress >= 1) mobDeaths.delete(id);
     }
     mobs = scene.mobs.filter(m => !deadMobIds.has(m.id));
+    scene.mobs = mobs;
     visibleMobs.clear();
     for (const m of mobs) visibleMobs.set(m.id, m);
     drops = effects.getDrops(now);
     const mobObstacles = mobs.filter(mob => !mob.ally && !mob.egg).flatMap(mobCircles);
     for (const player of players) {
       if (!player.alive) continue;
-      for (const petal of player.petals || []) {
-        if (petal?.ready)
+      // 环上条目是统一的运动/绘制来源；槽位 petals 只提供装备和冷却状态。
+      // 普通花瓣和多充能花瓣都使用同一时间轴采样与圆形防穿透投影。
+      for (const petal of player.ring || []) {
+        if (petal?.ready && petal.hp > 0)
           projectPetalOutside(
             petal,
             mobObstacles,
@@ -1596,6 +1668,7 @@ function frame(now) {
           );
       }
     }
+    updatePetalDeaths(players, now, mobObstacles);
     renderedPlayer = players.find((p) => p.id === myId) || renderedPlayer;
     if (renderedPlayer) {
       const k = 1 - Math.exp(-dt * CLIENT_TIMING.cameraFollowRate);
@@ -1699,8 +1772,7 @@ function frame(now) {
     ctx.font = gameFont(fontSize * scale);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = f.color;
-    paintText(ctx, f.text, x, y, fontSize * scale);
+    paintText(ctx, f.text, x, y, fontSize * scale, undefined, f.color);
   }
   ctx.globalAlpha = 1;
   ctx.restore();
@@ -1720,11 +1792,16 @@ ui = new CanvasUI({
   drawPetal,
   getState: () => ({
     joined,
-    profile,
+    profile: displayProfile(),
+    authoritativeProfile: profile,
+    recoveryRequired,
+    ui: uiState,
+    renderedScene,
+    talentPending,
     craftMaterial,
     craftAvailable: craftRequest ? { type: craftRequest.material.type, rarity: craftRequest.material.rarity, count: craftRequest.freeBefore } : craftSettlement,
-    craftMode,
-    craftPending,
+    craftMode: uiState.panels.craft,
+    craftPending: craftRequest !== null,
     prefs,
     world,
     snapshot,
@@ -1757,17 +1834,25 @@ ui = new CanvasUI({
       (width < UI_BREAKPOINTS.mobileWidth && navigator.maxTouchPoints > 0),
   }),
   actions: {
-    click: (id) => $(id)?.click(),
+    click: id => ({
+      closeInventory: () => visible("inventoryPanel", false), closeCraft,
+      closeTalents: () => visible("talentWindow", false), closeSettings: () => visible("settingsModal", false),
+      chatBtn: openChat, respawnBtn: requestRespawn,
+      reconnectBtn: () => { wanted = true; socket?.close(); socket = null; clearTimeout(retryTimer); connect(); },
+    })[id]?.(),
+    submitChat,
+    displayChanged: renderProfile,
+    settingsPage: page => dispatchUI({ type: "settingsPage", page }),
     craft: requestCraft,
     unlockTalent,
     togglePanel,
     toggleInventoryLayout,
     stageCraft: stageCraftMaterial,
-    releaseCraft: () => { if (craftMode && !craftPending) releaseCraftMaterial(); },
+    releaseCraft: () => { if (uiState.panels.craft && !craftRequest) releaseCraftMaterial(); },
     freeCount,
     move: moveEquipment,
     swapSlot,
-    openInventory: () => { if ($("inventoryPanel").classList.contains("hidden") || craftMode) togglePanel("inventory"); },
+    openInventory: () => { if (!uiState.panels.inventory || uiState.panels.craft) togglePanel("inventory"); },
     openChat,
     closeChat,
     setting: (key) => {
@@ -1793,6 +1878,15 @@ ui = new CanvasUI({
 });
 requestAnimationFrame(frame);
 window.__florrDebug = {
+  get ring() {
+    return (renderedScene?.players || []).flatMap(player => (player.ring || []).map(petal => ({
+      ...petal, owner: player.id,
+      flashIdentity: effectIdentity("petal", player.id, petal.key),
+      flashStrength: effects.flashStrength("petal", player.id, petal.key, performance.now()),
+    })));
+  },
+  get uiState() { return uiState; },
+  get pendingCommands() { return [...commands.pending.values()].map(({ requestId, command }) => ({ requestId, command })); },
   get renderedScene() {
     return renderedScene;
   },
@@ -1823,7 +1917,10 @@ window.__florrDebug = {
       connected: socket?.readyState === WebSocket.OPEN,
       id: myId,
       snapshot,
-      profile,
+      renderedScene,
+      profile: displayProfile(),
+      authoritativeProfile: profile,
+      ui: uiState,
       craftMaterial,
     craftAvailable: craftRequest ? { type: craftRequest.material.type, rarity: craftRequest.material.rarity, count: craftRequest.freeBefore } : craftSettlement,
       prefs: { ...prefs },

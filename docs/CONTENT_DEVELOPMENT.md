@@ -33,9 +33,11 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 | `presentation` | 怪物可选 | `afterSample(ctx)` 修正当前类型的插值后呈现 |
 | `encounters` | 怪物可选 | 固定遭遇数组或 `(bounds) => 数组`，由引擎管理生成与重生 |
 
-`definition` 不重复写 `id`；注册器从文件名赋予身份。必需的 `name`、`zh`、`color` 是非空字符串。花瓣 `hp`、`reload`、`radius` 必须为有限正数；怪物只要求 `hp` 为有限正数。两类都必须提供有限且非负的 `damage`；速度、治疗和其他定义数值不能为负数或无穷大。
+`definition` 不重复写 `id`；注册器从文件名赋予身份。必需的 `name`、`zh`、`color` 是非空字符串。花瓣 `hp`、`reload`、`radius` 必须为有限正数；怪物只要求 `hp` 为有限正数。两类都必须提供有限且非负的 `damage`；速度、治疗和其他定义数值不能为负数或无穷大。基础定义和效果合并后的数值共用 [stat-contract.js](<../shared/content/stat-contract.js>) 的约束。
 
-花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。可选 `definition.egg={ count, mob, popDelay }` 声明蛋类：`count` 个独立充能、孵化目标 mob ID、reload 结束后的固定 pop 间隔秒；`count` 必须为正整数，`popDelay` 非负。蛋类按未孵化充能占轨道位，孵化出的生物使用低一阶稀有度、相同数值/体型和强制黄色外观；卡面与环上单枚图案由模块的 `draw` 同时处理 `entity.ring`。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
+扩展必须放在对应内容组：`spawns/showLabel/behavior/presentation/encounters` 属于怪物，`effects` 属于花瓣；放错组时注册器报出类型路径，不静默忽略。`effects.bonuses` 只允许返回 `damage,hp,reload,radius,heal,bonusHp,poison,speed,spin` 数值字段，不能替换 egg 等能力配置或注入符号字段。收到的 stats 是冻结浅拷贝，返回结果仍需满足相同正值/非负/有限约束。
+
+花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。可选 `definition.egg={ count, mob, popDelay }` 声明蛋类：`count` 个独立充能、孵化目标 mob ID、reload 结束后的固定 pop 间隔秒；`count` 必须为正整数，`popDelay` 非负。蛋类按未孵化充能占轨道位，环上只在 `pop` 阶段绘制蛋、reload 中不绘制；卡面 charge 由卡槽独立显示。孵化出的生物使用低一阶稀有度、相同数值/体型和强制黄色外观；卡面与环上单枚图案由模块的 `draw` 同时处理 `entity.ring`。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
 
 怪物 `definition.drops` 是已注册花瓣 ID 的数组。`spawns` 权重是0至1000的安全整数，0表示不加入该生态的随机池。固定首领和训练对象可以不导出随机权重。不要同时把固定首领放入普通随机池，除非这是明确的设计要求。
 
@@ -56,7 +58,11 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 所有实际碰撞体都是圆形。腿、触角、爪和阴影不是额外碰撞箱，不能通过图案轮廓改变碰撞。蜈蚣每节是独立圆形实体，使用恒定节距和圆形碰撞共同约束。
 
-模块可以导入低层 [drawing.js](<../shared/content/drawing.js>)，不能导入 [catalog.js](<../shared/catalog.js>) 或注册器来读取其他类型。这会产生“目录加载类型、类型反过来加载目录”的循环。跨类型效果通过引擎传入的上下文接口取得，不要在模块顶层读取全局目录。
+模块可以导入低层 [drawing.js](<../shared/content/drawing.js>)，以及不依赖内容目录的 [balance 配置/纯解析](<../shared/config/balance.js>)，不能反向导入 [catalog.js](<../shared/catalog.js>)、按类型查目录的 [balance 适配](<../shared/balance.js>) 或注册器。这会产生“目录加载类型、类型反过来加载目录”的循环。跨类型效果通过引擎传入的上下文接口取得，不要在模块顶层读取全局目录。
+
+蛋的每枚 pop 充能与普通花瓣共用移动和接触结算，按本体 `hp/damage` 与天赋计算真实耐久、伤害，击碎后只让该枚 reload；正常计时结束才孵化。环条目和命中以 `unitKey` 区分同槽充能，不能以槽号把所有蛋同时判死。槽卡充能显示仍按未进入 reload 的数量离散计算。
+
+蚁穴 antHole 和 queen 已取消 boss 与固定 encounters，作为普通自然生态小怪，不再原位定点重生或显示地图首领红点。训练假人仍不死、不移动，但正常伤害花盘、花瓣和友方，也是友方索敌目标；不新增训练伤害豁免。
 
 ## 类型私有绘制配置
 
@@ -113,7 +119,6 @@ export const definition = {
   hp: 72,
   damage: 11,
   speed: 42,
-  aggro: 180,
   xp: 16,
   drops: ["basic", "dew"],
 };
@@ -132,7 +137,7 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
 }
 ```
 
-这个怪物沿用通用移动、aggro、接触伤害、独立生命与掉落。权重只写在自己的文件，地图不维护一份重复的怪物清单。额外行为在本类型的 `behavior` 中通过上下文实现；例如可用 `spawnMob` 召唤已注册怪物。只有缺少弹体等共享机制时，才单独设计引擎接口，不在客户端或世界主循环加一段 `type === "dewBug"` 特判。
+这个怪物沿用通用移动、按体型半径计算的索敌、接触伤害、独立生命与掉落。移动速度默认使用全局 `MOB_BASE_SPEED`；`definition.speed` 可提供全等级固定的私有绝对值覆盖。权重只写在自己的文件，地图不维护一份重复的怪物清单。额外行为在本类型的 `behavior` 中通过上下文实现；例如可用 `spawnMob` 召唤已注册怪物。只有缺少弹体等共享机制时，才单独设计引擎接口，不在客户端或世界主循环加一段 `type === "dewBug"` 特判。
 
 ## 特殊行为与上下文
 

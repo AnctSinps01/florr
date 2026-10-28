@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { RARITIES } from "../shared/catalog.js";
+import { mobStats } from "../shared/balance.js";
 import { FLASH_OPACITY } from "../public/game-effects.js";
 import { DROP_FLIGHT_SECONDS } from "../shared/simulation.js";
 import {
@@ -56,10 +57,12 @@ function restoredPixels(before, after, tolerance = 12) {
   return same / Math.max(1, count / 3);
 }
 
-function bestSameFrameMix(draws, model) {
+function bestSameFrameMix(draws, identity) {
   let best = { matches: 0, changed: 0 };
+  const expected = JSON.stringify(identity);
   for (const draw of draws) {
-    if ((model === "petal" ? draw.width !== draw.height : draw.width === draw.height) || draw.opacity < FLASH_OPACITY * 0.8) continue;
+    if (!Array.isArray(draw.identity) || JSON.stringify(draw.identity) !== expected ||
+        draw.opacity < FLASH_OPACITY * 0.8) continue;
     const score = mixMatches(draw.before, draw.after, draw.opacity);
     if (score.matches > best.matches) best = score;
   }
@@ -99,8 +102,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   ];
   p.profile.reserve = Array(10).fill(null);
   app.world.rebuildPetals(p, true);
-  p.petals[0].hp = p.petals[0].maxHp = 1e9;
-  p.petals[1].hp = p.petals[1].maxHp = 1e9;
+  for (const petal of p.petals.filter(Boolean)) petal.hp = petal.maxHp = 1e9;
   app.world.profile(p);
   const target = app.world.spawnMob("cactus", 4, {
     x: p.x + 240,
@@ -115,7 +117,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
     target.id,
   );
   await page.waitForTimeout(350);
-  await page.evaluate(() => {
+  await page.evaluate((flashOpacity) => {
     window.__flashPixelProbe = { active: true, draws: [] };
     const constructors = [globalThis.CanvasRenderingContext2D, globalThis.OffscreenCanvasRenderingContext2D].filter(Boolean);
     for (const Constructor of constructors) {
@@ -124,19 +126,21 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
       const original = proto.fillRect;
       proto.fillRect = function (x, y, width, height) {
         const probe = window.__flashPixelProbe;
-        const isWhiteMask = this.globalCompositeOperation === "source-atop" && String(this.fillStyle).toLowerCase() === "#ffffff" && this.globalAlpha > 0 && this.globalAlpha <= 0.4;
+        const isWhiteMask = this.globalCompositeOperation === "source-atop" && String(this.fillStyle).toLowerCase() === "#ffffff" && this.globalAlpha > 0 && this.globalAlpha <= flashOpacity + 1e-6;
         if (!probe?.active || !isWhiteMask || width !== this.canvas.width || height !== this.canvas.height)
           return original.call(this, x, y, width, height);
         const before = this.getImageData(0, 0, this.canvas.width, this.canvas.height).data;
         const result = original.call(this, x, y, width, height);
         const after = this.getImageData(0, 0, this.canvas.width, this.canvas.height).data;
         const opaqueRgb = (data) => { const rgb = []; for (let i = 0; i < data.length; i += 4) if (before[i + 3] === 255 && after[i + 3] === 255) rgb.push(data[i], data[i + 1], data[i + 2]); return rgb; };
-        probe.draws.push({ before: opaqueRgb(before), after: opaqueRgb(after), width: this.canvas.width, height: this.canvas.height, opacity: this.globalAlpha });
+        probe.draws.push({ before: opaqueRgb(before), after: opaqueRgb(after), width: this.canvas.width, height: this.canvas.height, opacity: this.globalAlpha,
+           identity: (() => { try { return JSON.parse(this.canvas.__florrFlashIdentity || "null"); } catch { return null; } })(),
+           model: this.canvas.__florrFlashModel || null });
         return result;
       };
       proto.__florrFlashProbeInstalled = true;
     }
-  });
+  }, FLASH_OPACITY);
   await page.evaluate(
     ({ targetId, controlId }) => {
       window.__canvasEffectsProbe = {
@@ -172,10 +176,9 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
           }
           return { white, pixels };
         };
-        const mobs = debug.state.snapshot.mobs,
+        const mobs = debug.renderedScene?.mobs || [],
           target = mobs.find((m) => m.id === targetId),
-          control = mobs.find((m) => m.id === controlId),
-          player = debug.player;
+          control = mobs.find((m) => m.id === controlId);
         const targetSample = target ? sample(target.x, target.y) : null;
         const controlSample = control ? sample(control.x, control.y) : null;
         probe.frames.push({
@@ -185,13 +188,16 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
           targetPixels: targetSample?.pixels ?? null,
           controlWhite: controlSample?.white ?? null,
           controlPixels: controlSample?.pixels ?? null,
-          petals: player.petals.map((petal, slot) => {
-            if (!petal) return null;
-            const sampled = sample(petal.x, petal.y, 9);
+          ring: (debug.ring || []).map((item) => {
+            if (item.owner !== undefined && item.owner !== debug.state.id) return null;
+            const sampled = sample(item.x, item.y, 9);
             return {
-              slot,
-              ready: petal.ready,
-              hp: petal.hp,
+              key: item.key,
+              unitKey: item.unitKey,
+               slot: item.slot,
+               charge: item.charge,
+              ready: item.ready,
+               hp: item.hp,
               white: sampled.white,
               pixels: sampled.pixels,
             };
@@ -207,7 +213,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   const mobBaseline = await page.evaluate(
     () => window.__canvasEffectsProbe.frames.at(-1)?.targetPixels,
   );
-  app.world.damageMob(target, 1, p);
+  app.world.damageMob(target, mobStats(target.type, target.rarity).armor + 1, p);
   await page.waitForFunction(
     (id) =>
       window.__canvasEffectsProbe.frames.some((f) =>
@@ -222,7 +228,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   const mobFrames = await page.evaluate(
     () => window.__canvasEffectsProbe.frames,
   );
-  const mobMix = bestSameFrameMix(await page.evaluate(() => window.__flashPixelProbe.draws), "mob");
+  const mobMix = bestSameFrameMix(await page.evaluate(() => window.__flashPixelProbe.draws), ["mob", target.id]);
   assert.ok(
     mobMix.changed > 20 &&
       mobMix.matches >= Math.max(8, Math.floor(mobMix.changed * 0.05)),
@@ -254,22 +260,19 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   const contactMob = app.world.spawnMob("cactus", 0, { x: p.x + 105, y: p.y });
   contactMob.hp = contactMob.maxHp = 1e9;
   p.angle = 0;
-  p.petals[0].x = p.x + 68;
-  p.petals[0].y = p.y;
-  p.petals[1].x = p.x - 68;
-  p.petals[1].y = p.y;
+  await nextFrame(page);
   await page.evaluate(() => {
     window.__canvasEffectsProbe.frames = [];
   });
   await nextFrame(page);
   const petalBaseline = await page.evaluate(
-    () => window.__canvasEffectsProbe.frames.at(-1)?.petals[0]?.pixels,
+    () => window.__canvasEffectsProbe.frames.at(-1)?.ring.find((item) => item?.slot === 0)?.pixels,
   );
   await page.keyboard.down("Space");
   await page.waitForFunction(
     (id) =>
       window.__canvasEffectsProbe.frames.some((f) =>
-        f.effects.flashes.includes(JSON.stringify(["petal", id, 0])),
+        f.effects.flashes.includes(JSON.stringify(["petal", id, "0"])),
       ),
     p.id,
   );
@@ -282,7 +285,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   const petalFrames = await page.evaluate(
     () => window.__canvasEffectsProbe.frames,
   );
-  const petalMix = bestSameFrameMix(await page.evaluate(() => window.__flashPixelProbe.draws), "petal");
+  const petalMix = bestSameFrameMix(await page.evaluate(() => window.__flashPixelProbe.draws), ["petal", p.id, "0"]);
   assert.ok(
     petalMix.changed > 8 &&
       petalMix.matches >= Math.max(4, Math.floor(petalMix.changed * 0.05)),
@@ -291,20 +294,20 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   assert.ok(
     petalFrames.some(
       (f) =>
-        f.effects.flashes.includes(JSON.stringify(["petal", p.id, 0])) &&
-        !f.effects.flashes.includes(JSON.stringify(["petal", p.id, 1])),
+        f.effects.flashes.includes(JSON.stringify(["petal", p.id, "0"])) &&
+        !f.effects.flashes.includes(JSON.stringify(["petal", p.id, "1"])),
     ),
-    "same-type petals keep owner+slot identity",
+    "same-type petals keep owner+ring-key identity",
   );
   assert.ok(
     restoredAfterFlash(
       petalFrames,
-      ["petal", p.id, 0],
-      (frame) => frame.petals[0]?.pixels,
+      ["petal", p.id, "0"],
+      (frame) => frame.ring.find((item) => item?.slot === 0)?.pixels,
     ) > 0.55,
     "petal flash clears back to original colors",
   );
-  pass("真实花瓣碰撞伤害按owner+slot闪白，同类型另一槽不串白且闪白会清理");
+  pass("真实花瓣碰撞伤害按owner+ring-key闪白，同类型另一单元不串白且闪白会清理");
 
   await page.evaluate(() => {
     window.__canvasEffectsProbe.frames = [];
@@ -314,7 +317,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   // Deterministic scatter fixture: still runs the real damage/kill/drop paths.
   app.world.random = () => 0.7;
   try {
-    app.world.damageMob(target, target.hp + 1, p);
+    app.world.damageMob(target, target.hp + mobStats(target.type, target.rarity).armor + 1, p);
   } finally {
     app.world.random = oldRandom;
   }
@@ -413,7 +416,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   const prior = new Set(app.world.drops.keys());
   app.world.random = () => 0.7;
   try {
-    app.world.damageMob(closeMob, closeMob.hp + 1, p);
+    app.world.damageMob(closeMob, closeMob.hp + mobStats(closeMob.type, closeMob.rarity).armor + 1, p);
   } finally {
     app.world.random = oldRandom;
   }
@@ -451,7 +454,7 @@ export async function checkCanvasEffects({ page, app, pass, screenshots }) {
   return {
     mobWhiteMax: Math.max(...mobFrames.map((f) => f.targetWhite || 0)),
     controlWhiteMax: Math.max(...mobFrames.map((f) => f.controlWhite || 0)),
-    petalWhiteMax: Math.max(...petalFrames.map((f) => f.petals[0]?.white || 0)),
+    petalWhiteMax: Math.max(...petalFrames.map((f) => f.ring.find((item) => item?.slot === 0)?.white || 0)),
     scatterFrames: poses.filter((p) => p.active).length,
     dropRGB: sampled,
     dropDuration: DROP_FLIGHT_SECONDS,

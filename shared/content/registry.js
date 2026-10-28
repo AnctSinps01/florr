@@ -1,7 +1,7 @@
 // One module per content type; the server and browser use the same discovered set.
+import { validateNumericStats } from "./stat-contract.js";
 const GROUPS = ["petals", "mobs"];
 const ID = /^[a-z][A-Za-z0-9_-]*$/;
-const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 
 export async function discoverContent(directory = new URL("./", import.meta.url)) {
   const { readdir } = await import("node:fs/promises");
@@ -23,14 +23,11 @@ export function validateContent(group, id, module) {
   if (!def || typeof def !== "object") throw new Error(`${where}: export definition is required`);
   for (const field of ["name", "zh", "color"])
     if (typeof def[field] !== "string" || !def[field].trim()) throw new Error(`${where}: definition.${field} must be a nonempty string`);
-  const positive = group === "petals" ? ["hp", "reload", "radius"] : ["hp"];
-  for (const field of positive)
-    if (!Number.isFinite(def[field]) || def[field] <= 0) throw new Error(`${where}: definition.${field} must be positive`);
-  const nonnegative = group === "petals"
-    ? ["damage", "heal", "bonusHp", "poison", "speed", "spin"] : ["damage", "speed", "aggro", "xp"];
-  for (const field of nonnegative)
-    if (own(def, field) && (!Number.isFinite(def[field]) || def[field] < 0))
-      throw new Error(`${where}: definition.${field} must be nonnegative`);
+  validateNumericStats(group, def, `${where}: definition`);
+  const unsupported = group === "petals"
+    ? ["spawns", "showLabel", "behavior", "presentation", "encounters"] : ["effects"];
+  for (const field of unsupported)
+    if (module[field] !== undefined) throw new Error(`${where}: ${field} is not supported for ${group}`);
   if (typeof module.draw !== "function") throw new Error(`${where}: export draw(ctx, entity, time, definition) is required`);
   if (module.order !== undefined && !Number.isFinite(module.order)) throw new Error(`${where}: order must be finite`);
   if (module.showLabel !== undefined && typeof module.showLabel !== "function") throw new Error(`${where}: showLabel must be a function`);
@@ -79,7 +76,6 @@ export function validateContent(group, id, module) {
         throw new Error(`${where}: unsupported or non-function petal effect ${hook}`);
     }
   }
-  if (!Number.isFinite(def.damage) || def.damage < 0) throw new Error(`${where}: definition.damage must be nonnegative`);
   if (module.presentation !== undefined) {
     if (!module.presentation || typeof module.presentation !== "object") throw new Error(`${where}: presentation must be an object`);
     for (const [hook, fn] of Object.entries(module.presentation))

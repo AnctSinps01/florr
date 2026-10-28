@@ -9,8 +9,8 @@ import {
   nextFrame,
   region,
   artifacts,
-  maybeClose,
 } from "./canvas-test-utils.js";
+import { PANEL_ART } from "../public/ui-config.js";
 const session = await startSession("chat-layout");
 const { app, pass } = session,
   layouts = [];
@@ -18,6 +18,8 @@ const overlap = (a, b) =>
   Math.min(a.x + a.w, b.x + b.w) > Math.max(a.x, b.x) + 0.01 &&
   Math.min(a.y + a.h, b.y + b.h) > Math.max(a.y, b.y) + 0.01;
 async function check(page, n, state) {
+  await page.waitForFunction(() => Object.values(window.__florrDebug.ui.panelMotion)
+    .every(value => value === 0 || value === 1));
   await nextFrame(page);
   const data = await page.evaluate(() => {
     const ui = window.__florrDebug.ui,
@@ -31,6 +33,8 @@ async function check(page, n, state) {
       bounds: { x: bounds.x, y: bounds.y, w: bounds.width, h: bounds.height },
       bottom: ui.bottom,
       craft: regions.find((r) => r.id === "craftBtn"),
+      craftPanel: window.__florrDebug.uiState.panels.craft ? ui.panels.craft : null,
+      chatOpen: window.__florrDebug.uiState.visibility.chatForm,
     };
   });
   const chat = data.regions.filter((r) =>
@@ -55,11 +59,13 @@ async function check(page, n, state) {
   const anchor = controls.find(
     (r) => r.id === "chatInput" || r.id === "chatBtn",
   );
-  assert.equal(anchor.x, 12);
+  assert.ok(anchor, `${state} has a chat anchor`);
+  assert.equal(anchor.id, data.chatOpen ? "chatInput" : "chatBtn");
+  assert.equal(anchor.x, PANEL_ART.chat.x);
   assert.equal(
     Math.round(data.h - anchor.y - anchor.h),
-    12,
-    `${state} chat bottom 12`,
+    PANEL_ART.chat.bottom,
+    `${state} chat bottom follows configuration`,
   );
   for (const a of slots)
     for (const b of chat)
@@ -85,7 +91,11 @@ async function check(page, n, state) {
           )?.id,
       { x, y },
     );
-    assert.equal(top, a.id, `${state} control ${a.id} top hit`);
+    const panel = data.craftPanel;
+    if (panel && x >= panel.x && x <= panel.x + panel.w && y >= panel.y && y <= panel.y + panel.h) {
+      assert.ok(["craft-panel", "craftBtn", "craftPreview", "closeCraft", "craft-scrollbar"].includes(top) || top?.startsWith("craft-cell-"),
+        `${state} craft panel owns covered ${a.id}: ${top}`);
+    } else assert.equal(top, a.id, `${state} control ${a.id} top hit`);
   }
   if (anchor.id === "chatInput")
     for (const k of ["x", "y", "w", "h"])
@@ -101,8 +111,12 @@ async function check(page, n, state) {
       );
     for (const a of controls)
       assert.ok(!overlap(a, data.craft), `${state} craft does not cover input`);
-    const c = data.craft;
-    assert.ok(c.y + c.h <= data.h, `${state} craft fits`);
+    const c = data.craft, panel = data.craftPanel;
+    assert.ok(panel, `${state} craft button belongs to the craft panel`);
+    assert.ok(c.x >= panel.x && c.y >= panel.y && c.x + c.w <= panel.x + panel.w && c.y + c.h <= panel.y + panel.h,
+      `${state} craft action stays inside its panel`);
+    assert.ok(panel.x >= 0 && panel.y >= 0 && panel.x + panel.w <= data.w + 0.01 && panel.y + panel.h <= data.h + 0.01,
+      `${state} craft panel fits`);
   }
   layouts.push({
     viewport: `${data.w}x${data.h}`,
@@ -148,18 +162,21 @@ try {
         token,
       );
       await join(page);
-      await maybeClose(page, "closeHelp");
+      assert.equal(await page.evaluate(() => window.__florrDebug.uiState.visibility.chatForm), false);
       await check(page, n, "closed-empty");
       await click(page, "chatBtn");
       await check(page, n, "open-empty");
+      const equipmentBeforeTyping = await page.evaluate(() => {
+        const { loadout, reserve } = window.__florrDebug.state.profile;
+        return { loadout, reserve };
+      });
       await page.locator("#chatInput").fill("0123456789");
       await page.keyboard.press("Digit0");
-      assert.equal(
-        (await page.evaluate(
-          () => window.__florrDebug.state.profile.loadout[9]?.type,
-        )) ?? null,
-        n === 10 ? "basic" : null,
-      );
+      assert.deepEqual(await page.evaluate(() => {
+        const { loadout, reserve } = window.__florrDebug.state.profile;
+        return { loadout, reserve };
+      }), equipmentBeforeTyping, "typing digits leaves both equipment banks unchanged");
+      assert.equal(await page.evaluate(() => window.__florrDebug.pendingCommands.some(entry => entry.command === "swap")), false);
       await page.keyboard.press("Escape");
       await check(page, n, "escape-closed");
       for (let i = 0; i < 12; i++)
@@ -187,6 +204,7 @@ try {
         "chat log real wheel scroll",
       );
       const cdp = await c.newCDPSession(page);
+      const rowsBeforeComposition = await page.evaluate(() => window.__florrDebug.uiState.chatRows.length);
       await cdp.send("Input.imeSetComposition", {
         text: "输入法0",
         selectionStart: 4,
@@ -197,26 +215,41 @@ try {
           document.getElementById("chatInput").value.includes("输入法0"),
         ),
       );
+      await page.keyboard.press("Enter");
+      await nextFrame(page);
+      assert.equal(await page.evaluate(() => window.__florrDebug.uiState.chatRows.length), rowsBeforeComposition,
+        "Enter during IME composition does not submit a message");
+      assert.equal(await page.evaluate(() => window.__florrDebug.uiState.visibility.chatForm), true);
       await cdp.send("Input.insertText", { text: "输入法0" });
+      await cdp.detach();
       await page.locator("#chatInput").fill(`左下消息-${width}-${n}`);
       await click(page, "sendChat");
       await page.waitForFunction(
         (text) => document.getElementById("chatLog").textContent.includes(text),
         `左下消息-${width}-${n}`,
       );
-      await page.keyboard.press("Escape");
-      await click(page, "inventoryBtn");
-      await click(page, "craftTab");
+      assert.equal(await page.evaluate(() => window.__florrDebug.uiState.visibility.chatForm), false);
+      await page.keyboard.press("c");
+      await page.waitForFunction(() => window.__florrDebug.uiState.panels.craft);
+      assert.equal((await region(page, "craftBtn")).disabled, true);
+      const inventoryBeforeStage = await page.evaluate(() => window.__florrDebug.state.profile.inventory);
+      await click(page, "craft-cell-basic-0");
+      assert.equal(await page.evaluate(() => window.__florrDebug.ui.getState().craftMaterial?.count), 5);
+      assert.deepEqual(await page.evaluate(() => window.__florrDebug.state.profile.inventory), inventoryBeforeStage,
+        "staging does not consume inventory");
       await page.keyboard.press("Enter");
       await check(page, n, "craft-open-chat");
       await page.screenshot({
         path: path.join(artifacts, `chat-bottom-${width}x${height}-${n}.png`),
       });
       await page.keyboard.press("Escape");
-      await click(page, "closeInventory");
-      await check(page, n, "closed-after-inventory");
+      assert.equal(await page.evaluate(() => window.__florrDebug.uiState.panels.craft), true,
+        "Escape in the chat input closes chat while preserving the craft panel");
+      await click(page, "closeCraft");
+      assert.equal(await page.evaluate(() => window.__florrDebug.ui.getState().craftMaterial), null);
+      await check(page, n, "closed-after-craft");
       pass(
-        `${width}x${height}/${n}槽：左下12px、输入同步、聊天滚动/IME、槽位与合成避让均通过`,
+        `${width}x${height}/${n}槽：聊天锚点遵循配置、输入同步、数字键隔离、滚动/IME与工坊暂存及覆盖命中均通过`,
       );
       await c.close();
     }

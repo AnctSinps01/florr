@@ -19,7 +19,7 @@ const petalDefinition = {
 };
 const mobDefinition = {
   name: "Fixture mob", zh: "测试怪物", color: "#abcdef",
-  hp: 10, damage: 2, radius: 12, speed: 5, aggro: 50, xp: 1,
+  hp: 10, damage: 2, radius: 12, speed: 5, xp: 1,
   drops: ["sample"],
 };
 const moduleFor = (group, extra = {}) => ({

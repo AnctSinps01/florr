@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { GameWorld } from "../server/world.js";
 import { freshProfile } from "../server/store.js";
 import { MOBS, petalStats } from "../shared/catalog.js";
-import { FLOWER_RADIUS, MOB_GROWTH, mobStats } from "../shared/balance.js";
+import { FLOWER_RADIUS, MOB_BASE_SIZE, MOB_RARITY_TABLE, mobStats } from "../shared/balance.js";
 import { PETAL_MOTION, advancePetal, petalAttraction } from "../shared/petal-physics.js";
 
 const near = (a, b, epsilon = 1e-7) => assert.ok(Math.abs(a - b) < epsilon, `${a} != ${b}`);
@@ -49,7 +49,8 @@ test("attraction sensing stays at the orbit point while force follows the physic
 test("training dummy contact wears and breaks petals with the normal durability rules", () => {
   const { world, p, events } = fixture();
   const petal = p.petals[1], stats = petalStats(petal.type, petal.rarity);
-  const dummy = world.spawnMob("dummy", 0, { x: p.x + 68 + MOBS.dummy.radius + stats.radius - 0.1, y: p.y });
+  const dummyStats = mobStats("dummy", 0);
+  const dummy = world.spawnMob("dummy", 0, { x: p.x + 68 + dummyStats.radius + stats.radius - 0.1, y: p.y });
   p.angle = 0;
   petal.x = p.x + 68; petal.y = p.y;
   petal.targetX = petal.x; petal.targetY = petal.y;
@@ -83,11 +84,13 @@ test("bulk crafting consumes all eligible free copies while preserving both equi
 test("rarity scaling consistently controls spawned mob health, damage and radius", () => {
   const { world } = fixture();
   for (const type of ["ladybug", "bee", "cactus", "dummy"]) {
-    for (const rarity of [0, 1, 4, 8]) {
+    for (const rarity of [0, 1, 4, 7]) {
       const stats = mobStats(type, rarity), mob = world.spawnMob(type, rarity, { x: 2200, y: 1800 });
-      near(stats.hp, MOBS[type].hp * MOB_GROWTH.hp ** rarity);
-      near(stats.damage, MOBS[type].damage * MOB_GROWTH.damage ** rarity);
-      near(stats.radius, MOBS[type].radius * MOB_GROWTH.size ** rarity);
+      const row = MOB_RARITY_TABLE[rarity], base = MOBS[type];
+      assert.ok(row, `configured rarity row ${rarity}`);
+      near(stats.hp, base.hp * row.hp);
+      near(stats.damage, base.damage * row.damage);
+      near(stats.radius, (base.baseSize ?? MOB_BASE_SIZE) * row.size / MOB_RARITY_TABLE[0].size);
       near(mob.hp, stats.hp);
       near(mob.radius, stats.radius);
     }

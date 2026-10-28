@@ -25,7 +25,6 @@ export const definition = {
   hp: 1,
   damage: 1,
   speed: 0,
-  aggro: 0,
   xp: 26,
   drops: ["coral", "pearl", "shell"],
 };

@@ -22,8 +22,6 @@ export const definition = {
   color: "#edb18a",
   hp: 1,
   damage: 1,
-  speed: 28,
-  aggro: 150,
   xp: 21,
   drops: ["coral", "shell", "rose"],
 };

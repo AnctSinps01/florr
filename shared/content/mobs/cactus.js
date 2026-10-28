@@ -30,7 +30,6 @@ export const definition = {
   hp: 1,
   damage: 1,
   speed: 0,
-  aggro: 0,
   xp: 28,
   drops: ["cactus", "rock", "sand", "yucca"],
 };

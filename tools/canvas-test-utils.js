@@ -67,15 +67,15 @@ export async function drag(page, source, destination, { cdp, offset = {}, hold =
   if (cdp) await touch(cdp, "touchEnd"); else await page.mouse.up();
   await nextFrame(page);
 }
-export async function scroll(page, delta, { cdp } = {}) {
+export async function scroll(page, delta, { cdp, area: areaName = "inventory" } = {}) {
   await nextFrame(page);
-  const area = await page.evaluate(() => window.__florrDebug.ui.scrollAreas.inventory);
-  assert.ok(area?.max > 0, "inventory should scroll");
+  const area = await page.evaluate((name) => ({ value: window.__florrDebug.ui.scroll[name], ...window.__florrDebug.ui.scrollAreas[name] }), areaName);
+  assert.ok(area?.max > 0, `${areaName} should scroll`);
   if (!cdp) {
     await page.mouse.move(area.x + area.w / 2, area.y + area.h / 2);
     await page.mouse.wheel(0, delta);
   } else if (Math.abs(delta) >= 10000) {
-    const thumb = await region(page, "inventory-scrollbar");
+    const thumb = await region(page, `${areaName}-scrollbar`);
     await touch(cdp, "touchStart", thumb.point);
     await touch(cdp, "touchMove", { x: thumb.point.x, y: thumb.point.y + Math.sign(delta) * area.h });
     await touch(cdp, "touchEnd");
@@ -90,14 +90,15 @@ export async function scroll(page, delta, { cdp } = {}) {
   await nextFrame(page);
 }
 export async function findCard(page, id, options = {}) {
+  const areaName = options.area || "inventory";
   for (let i = 0; i < 120; i++) {
     const found = await page.evaluate((id) => window.__florrDebug.ui.hitRegions.some((r) => r.id === id && Math.min(r.y + r.h, r.clip.y + r.clip.h) - Math.max(r.y, r.clip.y) >= Math.min(16, r.clip.h * 0.6)), id);
     if (found) return region(page, id);
-    const s = await page.evaluate(() => ({ value: window.__florrDebug.ui.scroll.inventory, ...window.__florrDebug.ui.scrollAreas.inventory }));
-    if (i === 0 && s.value > 0) await scroll(page, -100000, options);
-    else await scroll(page, Math.max(12, s.h * 0.65), options);
+    const s = await page.evaluate((name) => ({ value: window.__florrDebug.ui.scroll[name], ...window.__florrDebug.ui.scrollAreas[name] }), areaName);
+    if (i === 0 && s.value > 0) await scroll(page, -100000, { ...options, area: areaName });
+    else await scroll(page, Math.max(12, s.h * 0.65), { ...options, area: areaName });
   }
-  throw new Error(`Could not reveal ${id} with real scrolling`);
+  throw new Error(`Could not reveal ${id} with real scrolling in ${areaName}`);
 }
 export async function join(page, name) {
   if (name) await page.locator("#nameInput").fill(name);

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { GameWorld } from "../server/world.js";
 import { freshProfile } from "../server/store.js";
-import { MOBS } from "../shared/catalog.js";
+import { mobStats } from "../shared/balance.js";
 
 function fixture() {
   const events = [];
@@ -89,12 +89,17 @@ test("only a chain head senses a player, and its active aggro faces the player d
   assert.ok(Math.abs(head.angle - expected) < 1e-8, "aggro must not be constrained by wander turning speed");
 });
 
-test("boss victory notices use the slain species name", () => {
+test("antHole and queen use ordinary mob lifecycle without fixed encounters or boss notices", () => {
   const { world, player, events } = fixture();
+  assert.equal(world.encounters.some(encounter => ["queen", "antHole"].includes(encounter.type)), false);
   for (const type of ["queen", "antHole"]) {
-    const boss = world.spawnMob(type, 0, { x: 5400, y: 6500 });
-    world.damageMob(boss, boss.hp, player);
-    const notice = events.filter(event => event.type === "notice").at(-1);
-    assert.ok(notice.text.includes(MOBS[type].zh), `${type}: ${notice.text}`);
+    const mob = world.spawnMob(type, 0, { x: 5400, y: 6500 });
+    const stats = mobStats(type, 0), before = events.length;
+    world.damageMob(mob, mob.hp + stats.armor + 1, player);
+    assert.equal(world.mobs.has(mob.id), false, `${type}: ordinary damage kills after armor`);
+    assert.equal(events.slice(before).some(event => event.type === "notice"), false, `${type}: no boss notice`);
+    assert.ok(events.slice(before).some(event => event.type === "kill" && event.id === mob.id));
   }
+  const positions = [...world.mobs.values()].filter(mob => ["queen", "antHole"].includes(mob.type));
+  assert.equal(positions.some(mob => mob.x === 5400 && mob.y === 6500 && mob.encounterId), false);
 });

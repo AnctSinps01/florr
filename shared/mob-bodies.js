@@ -131,7 +131,7 @@ export function finishMobBody(mob, dt) {
 }
 
 // Grid bounds select candidates; actual collision tests always use circles.
-export function resolveMobCrowds(mobs, bounds, isFixed) {
+export function resolveMobCrowds(mobs, bounds, isFixed, onContact = null) {
   const records = mobs.flatMap(mob => mobCircles(mob).map(circle => ({ mob, circle })));
   const cellSize = 160;
   const cells = circle => ({
@@ -179,6 +179,7 @@ export function resolveMobCrowds(mobs, bounds, isFixed) {
           const dx = circle.x - other.circle.x, dy = circle.y - other.circle.y;
           const distance = Math.hypot(dx, dy), reach = circle.radius + other.circle.radius;
           if (distance >= reach) continue;
+          onContact?.(mob, other.mob);
           const nx = distance > 1e-6 ? dx / distance : 1;
           const ny = distance > 1e-6 ? dy / distance : 0;
           const sameChain = mob.chainId && mob.chainId === other.mob.chainId;
