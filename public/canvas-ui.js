@@ -704,9 +704,26 @@ export class CanvasUI {
       durability = Number.isFinite(options.durability) ? clamp(options.durability, 0, 1) : null,
       reloadProgress = Number.isFinite(options.reloadProgress) ? clamp(options.reloadProgress, 0, 1) : null,
       cardRadius = Math.max(CARD_STYLE.backgroundRadius.min, r.w * CARD_STYLE.backgroundRadius.ratio);
+    const drawDurabilityBand = () => {
+      if (durability === null || durability <= 0 || !petal) return;
+      c.save();
+      try {
+        c.beginPath();
+        c.roundRect(r.x + CARD_STYLE.borderInset, r.y + CARD_STYLE.borderInset,
+          r.w - CARD_STYLE.borderInset * 2, r.h - CARD_STYLE.borderInset * 2,
+          Math.max(CARD_STYLE.clipRadius.min, r.w * CARD_STYLE.clipRadius.ratio));
+        c.clip();
+        c.fillStyle = fill;
+        const inset = CARD_INNER_INSET, height = Math.max(0, r.h - inset * 2);
+        c.fillRect(r.x, r.y + inset + height * (1 - durability), r.w, height * durability);
+      } finally {
+        c.restore();
+      }
+    };
     c.save();
     if (options.faded) c.globalAlpha *= CARD_STYLE.fadedOpacity;
     if (reloadProgress !== null) {
+      // 与普通花瓣槽卡相同：正常深色底 + 浅色 reload 扇区。
       this.box(c, r, shadeFill(fill), null, cardRadius);
       if (reloadProgress > 0) {
         c.save();
@@ -731,18 +748,7 @@ export class CanvasUI {
       }
     } else if (durability !== null && petal) {
       this.box(c, r, shadeFill(fill), null, cardRadius);
-      if (durability > 0) {
-        c.save();
-        c.beginPath();
-        c.roundRect(r.x + CARD_STYLE.borderInset, r.y + CARD_STYLE.borderInset,
-          r.w - CARD_STYLE.borderInset * 2, r.h - CARD_STYLE.borderInset * 2,
-          Math.max(CARD_STYLE.clipRadius.min, r.w * CARD_STYLE.clipRadius.ratio));
-        c.clip();
-        c.fillStyle = fill;
-        const inset = CARD_INNER_INSET, height = Math.max(0, r.h - inset * 2);
-        c.fillRect(r.x, r.y + inset + height * (1 - durability), r.w, height * durability);
-        c.restore();
-      }
+      drawDurabilityBand();
     } else this.box(c, r, fill, null, cardRadius);
     c.strokeStyle = options.border || (rarity ? RARITY_BORDERS[petal.rarity] : CARD_STYLE.colors.emptyBorder);
     c.lineWidth = options.borderWidth ?? (rarity ? CARD_STYLE.borderWidth : CARD_STYLE.emptyBorderWidth);
@@ -1132,31 +1138,62 @@ export class CanvasUI {
     const snapshotPlayer = s.snapshot?.players?.find((player) => player.id === s.id),
       runtime = s.player?.petals?.[slot] || snapshotPlayer?.petals?.[slot];
     if (!runtime || runtime.type !== petal.type || runtime.rarity !== petal.rarity) return state;
-    const hp = Number(runtime.hp), maxHp = Number(runtime.maxHp);
-    if (Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0)
-      state.durability = clamp(hp / maxHp, 0, 1);
-    const reload = Number(petalStats(petal.type, petal.rarity)?.reload) *
-        (1 - talentState(s.profile).reloadBonus),
-      now = Number.isFinite(this.now) ? this.now : performance.now();
-    if (!(reload > 0)) return state;
+    const durability = Number(runtime.cardDurability);
+    if (Number.isFinite(durability))
+      state.durability = this.smoothDurability(bank, slot, petal,
+        clamp(durability, 0, 1), s, runtime.cardDurabilityDiscrete === true);
+    else {
+      const hp = Number(runtime.hp), maxHp = Number(runtime.maxHp);
+      if (Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0)
+        state.durability = this.smoothDurability(bank, slot, petal,
+          clamp(hp / maxHp, 0, 1), s);
+    }
+    const reload = Number(runtime.reloadDuration) ||
+        Number(petalStats(petal.type, petal.rarity)?.reload) *
+          (1 - talentState(s.profile).reloadBonus),
+      now = Number.isFinite(this.now) ? this.now : performance.now(),
+      key = `${bank}:${slot}:${petal.type}:${petal.rarity}`;
     this.reloadClocks ||= new Map();
-    const key = `${bank}:${slot}:${petal.type}:${petal.rarity}`;
-    if (runtime.ready !== false) {
+    if (runtime.reloadCooldown === null || runtime.reloadCooldown === undefined) {
       this.reloadClocks.delete(key);
       return state;
     }
-    const cooldown = Number(runtime.cooldown);
-    if (Number.isFinite(cooldown)) {
-      const old = this.reloadClocks.get(key);
-      if (!old || Math.abs(cooldown - old.raw) > UI_MOTION.reloadSyncThresholdMs / 1000 || cooldown > old.raw + UI_MOTION.reloadIncreaseThresholdMs / 1000)
-        this.reloadClocks.set(key, { raw: cooldown, at: now });
-      const clock = this.reloadClocks.get(key), remaining = Math.max(0, clock.raw - (now - clock.at) / 1000);
-      state.reloadProgress = 1 - clamp(remaining / reload, 0, 1);
-    } else state.reloadProgress = 0;
+    const cooldown = Number(runtime.reloadCooldown);
+    if (!(reload > 0) || !Number.isFinite(cooldown)) {
+      this.reloadClocks.delete(key);
+      state.reloadProgress = 0;
+      return state;
+    }
+    const old = this.reloadClocks.get(key);
+    if (!old || Math.abs(cooldown - old.raw) > UI_MOTION.reloadSyncThresholdMs / 1000 ||
+        cooldown > old.raw + UI_MOTION.reloadIncreaseThresholdMs / 1000)
+      this.reloadClocks.set(key, { raw: cooldown, at: now });
+    const clock = this.reloadClocks.get(key),
+      remaining = Math.max(0, clock.raw - (now - clock.at) / 1000);
+    state.reloadProgress = 1 - clamp(remaining / reload, 0, 1);
     return state;
   }
   slotDurability(s, bank, slot, petal) {
     return this.slotCardState(s, bank, slot, petal).durability;
+  }
+  smoothDurability(bank, slot, petal, target, s, discrete = false) {
+    if (!(target >= 0)) return target;
+    this.durabilityClocks ||= new Map();
+    const key = `${bank}:${slot}:${petal.type}:${petal.rarity}`,
+      now = Number.isFinite(this.now) ? this.now : performance.now();
+    let state = this.durabilityClocks.get(key);
+    if (!state || discrete) {
+      this.durabilityClocks.set(key, { value: target, at: now });
+      return target;
+    }
+    const dt = Math.min(UI_MOTION.maxFrameDtMs, Math.max(0, now - state.at)),
+      time = s.prefs.motion ? UI_MOTION.reducedDurabilityTimeMs : UI_MOTION.durabilityTimeMs;
+    state.at = now;
+    if (time > 0) {
+      state.value += (target - state.value) * (1 - Math.exp(-dt / time));
+      if (Math.abs(state.value - target) < 0.001) state.value = target;
+    } else state.value = target;
+    return clamp(state.value, 0, 1);
   }
   drawEquipment(c, s, w, h) {
     this.bottom = this.bottomLayout(s, w, h);

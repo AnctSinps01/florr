@@ -18,7 +18,8 @@ import { advancePetal, projectPetalOutside } from "../shared/petal-physics.js";
 import { PETAL_ORBIT } from "../shared/config/petals.js";
 import { TICK_SECONDS, DROP_FLIGHT_SECONDS, SNAPSHOT_VIEW_MARGIN,
   TRAINING_DPS_RESET_SECONDS, TRAINING_DPS_MIN_SECONDS, PETAL_COLLISION_STEPS } from "../shared/simulation.js";
-import { FLOWER_RADIUS, PLAYER_HIT_KNOCKBACK_DISTANCE, MOB_AGGRO_MULTIPLIER, PLAYER_BODY_HIT_INTERVAL, mobStats, mobXp } from "../shared/balance.js";
+import { FLOWER_RADIUS, PLAYER_HIT_KNOCKBACK_DISTANCE, MOB_AGGRO_MULTIPLIER, PLAYER_BODY_HIT_INTERVAL,
+  ALLY_RECALL_RADIUS, ALLY_FOLLOW_DISTANCE, ALLY_COMBAT_INTERVAL, ALLY_CONTACT_REACH, mobStats, mobXp } from "../shared/balance.js";
 
 import { mobCircles, resolveMobCrowds } from "../shared/mob-bodies.js";
 
@@ -26,7 +27,7 @@ const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const round = (v) => Math.round(v * 10) / 10;
-const SNAPSHOT_FIELDS = new Set(["id", "type", "mob", "rarity", "x", "y", "vx", "vy", "hp", "maxHp", "radius", "angle", "hurtAt"]);
+const SNAPSHOT_FIELDS = new Set(["id", "type", "mob", "rarity", "x", "y", "vx", "vy", "hp", "maxHp", "radius", "angle", "hurtAt", "egg", "ally", "aggro"]);
 const mobSnapshot = (mob, world) => {
   const extra = MOB_TYPES[mob.type]?.behavior?.snapshot?.(world.contentContext(mob)) || {};
   if (typeof extra !== "object" || Array.isArray(extra))
@@ -130,7 +131,7 @@ export class GameWorld {
   removePlayer(id) {
     this.players.delete(id);
   }
-  rebuildPetals(p, initial = false) {
+  rebuildPetals(p, initial = false, freshSlots = null) {
     const old = p.petals;
     const talents = talentState(p.profile),
       reloadScale = 1 - talents.reloadBonus,
@@ -143,10 +144,11 @@ export class GameWorld {
       const stats = petalStats(item.type, item.rarity);
       const existing = old[i];
       if (
-        !initial &&
         existing &&
         existing.type === item.type &&
-        existing.rarity === item.rarity
+        existing.rarity === item.rarity &&
+        !freshSlots?.has(i) &&
+        (existing.egg || !initial)
       )
         return existing;
       const angle = p.angle + (TAU * rank) / orbitCount;
@@ -154,6 +156,35 @@ export class GameWorld {
         (p.stance === "attack"
           ? PETAL_ORBIT.attack + talents.rangeBonus
           : p.stance === "defend" ? PETAL_ORBIT.defend : PETAL_ORBIT.normal);
+      const egg = PETALS[item.type]?.egg;
+      if (egg) {
+        const count = Math.max(1, Math.floor(egg.count)),
+          reload = stats.reload * reloadScale;
+        return {
+          ...item,
+          slot: i,
+          egg: true,
+          eggCount: count,
+          charges: Array.from({ length: count }, (_, index) => ({
+            index,
+            state: "reload",
+            cooldown: reload,
+            popTimer: 0,
+            mobId: null,
+            x: p.x,
+            y: p.y,
+          })),
+          hp: stats.hp * petalHpScale,
+          maxHp: stats.hp * petalHpScale,
+          ready: true,
+          cooldown: 0,
+          x: p.x + Math.cos(angle) * orbit,
+          y: p.y + Math.sin(angle) * orbit,
+          vx: 0,
+          vy: 0,
+          hits: new Map(),
+        };
+      }
       return {
         ...item,
         slot: i,
@@ -170,6 +201,15 @@ export class GameWorld {
       };
     });
     this.refreshStats(p);
+    this.releaseOrphanAllies(p);
+  }
+  releaseOrphanAllies(p) {
+    for (const m of [...this.mobs.values()]) {
+      if (!m.ally || m.eggOwner !== p.id) continue;
+      const petal = p.petals[m.eggSlot];
+      if (!petal?.egg || petal.type !== m.eggType || petal.rarity !== m.eggRarity)
+        this.killMob(m, null);
+    }
   }
   refreshStats(p) {
     const growth = playerStatsForLevel(p.profile.level);
@@ -186,7 +226,7 @@ export class GameWorld {
   refreshPetalHealth(p) {
     const scale = 1 + talentState(p.profile).petalHealthBonus;
     for (const petal of p.petals) {
-      if (!petal) continue;
+      if (!petal || petal.egg) continue;
       const ratio = petal.maxHp > 0 ? petal.hp / petal.maxHp : 1,
         maxHp = petalStats(petal.type, petal.rarity).hp * scale;
       petal.maxHp = maxHp;
@@ -286,7 +326,7 @@ export class GameWorld {
         return "没有可用的同类花瓣";
     }
     items[slot] = petal === null ? null : { type: petal, rarity };
-    if (bank === "main") this.rebuildPetals(p);
+    if (bank === "main") this.rebuildPetals(p, false, new Set([slot]));
     this.profile(p);
   }
   movePetal(p, msg) {
@@ -329,7 +369,9 @@ export class GameWorld {
     const destination = this.equipmentBank(p, to.bank);
     source[from.slot] = destination[to.slot] || null;
     destination[to.slot] = item;
-    if (from.bank === "main" || to.bank === "main") this.rebuildPetals(p);
+    if (from.bank === "main" || to.bank === "main")
+      this.rebuildPetals(p, false, new Set([from.bank === "main" ? from.slot : to.slot,
+        to.bank === "main" ? to.slot : from.slot]));
     this.profile(p);
   }
   swap(p, msg) {
@@ -339,7 +381,7 @@ export class GameWorld {
       reserve = p.profile.reserve,
       i = msg.slot;
     [main[i], reserve[i]] = [reserve[i] || null, main[i] || null];
-    this.rebuildPetals(p);
+    this.rebuildPetals(p, false, new Set([i]));
     this.profile(p);
   }
   craft(p, msg) {
@@ -390,7 +432,7 @@ export class GameWorld {
     p.invulnerableUntil = 0;
     this.emit({ type: "notice", text: "在花园重生。背包和经验已保留。" }, p.id);
   }
-  spawnMob(type, rarity, position, { encounterId } = {}) {
+  spawnMob(type, rarity, position, { encounterId, eggOwner, eggSlot, eggCharge, eggType, eggRarity } = {}) {
     let x = position?.x ?? 360 + this.random() * (WORLD.width - 500),
       y = position?.y ?? 160 + this.random() * (WORLD.height - 320);
     const biome = WORLD.biomes.find(b => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
@@ -437,6 +479,13 @@ export class GameWorld {
       lastHit: new Map(),
       trainingDps: MOBS[type].training ? new Map() : null,
       hurtAt: -1,
+      egg: eggOwner !== undefined,
+      ally: eggOwner !== undefined,
+      eggOwner,
+      eggSlot,
+      eggCharge,
+      eggType,
+      eggRarity,
     };
     const bodies = MOB_TYPES[type].behavior?.initialize?.(this.contentContext(m)) || [m];
     if (!Array.isArray(bodies) || !bodies.includes(m)) throw new Error(`mobs/${type}.js: initialize must return the head and its entities`);
@@ -449,6 +498,15 @@ export class GameWorld {
     }
     for (const body of bodies) {
       if (encounterId) body.encounterId = encounterId;
+      if (eggOwner !== undefined) {
+        body.egg = true;
+        body.ally = true;
+        body.eggOwner = eggOwner;
+        body.eggSlot = eggSlot;
+        body.eggCharge = eggCharge;
+        body.eggType = eggType;
+        body.eggRarity = eggRarity;
+      }
       this.mobs.set(body.id, body);
     }
     return m;
@@ -470,9 +528,32 @@ export class GameWorld {
     }
     this.profile(p);
   }
+  returnEgg(m) {
+    if (m.eggOwner === undefined) return;
+    const owner = this.players.get(m.eggOwner),
+      petal = owner?.petals?.[m.eggSlot],
+      charge = petal?.egg ? petal.charges?.[m.eggCharge] : null;
+    if (!owner || !petal?.egg || petal.type !== m.eggType ||
+        petal.rarity !== m.eggRarity ||
+        !charge || charge.state !== "ant") return;
+    charge.state = "reload";
+    charge.mobId = null;
+    charge.popTimer = 0;
+    charge.cooldown = petalStats(petal.type, petal.rarity).reload *
+      (1 - talentState(owner.profile).reloadBonus);
+    charge.x = m.x;
+    charge.y = m.y;
+  }
   killMob(m, killer) {
     if (MOBS[m.type].training) return;
     if (!this.mobs.delete(m.id)) return;
+    this.returnEgg(m);
+    if (m.ally) {
+      this.emit({ type: "kill", id: m.id, x: m.x, y: m.y, mob: m.type,
+        rarity: m.rarity, radius: m.radius, angle: m.angle, egg: true, ally: true,
+        ...mobSnapshot(m, this) });
+      return;
+    }
     MOB_TYPES[m.type].behavior?.beforeDeath?.(this.contentContext(m));
     const contributors = [...m.contributors]
       .filter(([id, at]) => this.players.get(id)?.alive && this.time - at < 15)
@@ -521,7 +602,7 @@ export class GameWorld {
       );
     }
     this.emit({ type: "kill", id: m.id, x: m.x, y: m.y, mob: m.type,
-      rarity: m.rarity, radius: m.radius, angle: m.angle, ...mobSnapshot(m, this) });
+      rarity: m.rarity, radius: m.radius, angle: m.angle, egg: !!m.egg, ...mobSnapshot(m, this) });
     if (MOBS[m.type].boss)
       this.emit({
         type: "notice",
@@ -529,6 +610,7 @@ export class GameWorld {
       });
   }
   damageMob(m, damage, p, kind = "mob") {
+    if (m.ally) return;
     const training = MOBS[m.type].training,
       armor = training ? 0 : mobStats(m.type, m.rarity).armor,
       dealt = Math.max(0, damage - armor);
@@ -568,16 +650,110 @@ export class GameWorld {
     const elapsed = Math.max(TRAINING_DPS_MIN_SECONDS, this.time - state.start);
     return Math.round((state.damage / elapsed) * 10) / 10;
   }
+  simulateAlly(m, dt) {
+    const base = MOBS[m.type],
+      owner = this.players.get(m.eggOwner),
+      speed = base.speed * (1 + m.rarity * 0.035);
+    let target = null,
+      best = (base.aggro * MOB_AGGRO_MULTIPLIER) ** 2;
+    for (const other of this.mobs.values()) {
+      if (other.ally || other.id === m.id || MOB_TYPES[other.type].training) continue;
+      const d = mobCircles(other).reduce((nearest, circle) =>
+        Math.min(nearest, dist2(circle, m)), Infinity);
+      if (d < best) {
+        target = other;
+        best = d;
+      }
+    }
+    const ownerDistance = owner ? dist2(owner, m) : Infinity;
+    let desired = null;
+    if (owner && ownerDistance > ALLY_RECALL_RADIUS ** 2) {
+      desired = Math.atan2(owner.y - m.y, owner.x - m.x);
+      m.aggro = false;
+    } else if (target) {
+      desired = Math.atan2(target.y - m.y, target.x - m.x);
+      m.aggro = true;
+    } else if (owner && ownerDistance > ALLY_FOLLOW_DISTANCE ** 2) {
+      desired = Math.atan2(owner.y - m.y, owner.x - m.x);
+      m.aggro = false;
+    } else {
+      m.aggro = false;
+    }
+    if (desired === null) return;
+    m.angle = desired;
+    m.x = clamp(m.x + Math.cos(desired) * speed * dt, m.radius, WORLD.width - m.radius);
+    m.y = clamp(m.y + Math.sin(desired) * speed * dt, m.radius, WORLD.height - m.radius);
+  }
+  resolveAllyContacts() {
+    const allies = [...this.mobs.values()].filter(m => m.ally);
+    for (let i = 0; i < allies.length; i++) {
+      const a = allies[i];
+      if (!this.mobs.has(a.id)) continue;
+      for (let j = i + 1; j < allies.length; j++) {
+        const b = allies[j];
+        if (!this.mobs.has(b.id)) continue;
+        const reach = a.radius + b.radius,
+          dx = a.x - b.x,
+          dy = a.y - b.y,
+          distance = Math.hypot(dx, dy);
+        if (distance >= reach) continue;
+        const overlap = reach - distance,
+          nx = distance > 1e-8 ? dx / distance : 1,
+          ny = distance > 1e-8 ? dy / distance : 0;
+        a.x += nx * overlap * 0.5;
+        a.y += ny * overlap * 0.5;
+        b.x -= nx * overlap * 0.5;
+        b.y -= ny * overlap * 0.5;
+      }
+    }
+    for (const ally of allies) {
+      if (!this.mobs.has(ally.id)) continue;
+      const allyDamage = mobStats(ally.type, ally.rarity).damage;
+      for (const other of [...this.mobs.values()]) {
+        if (other.ally || other.id === ally.id || MOB_TYPES[other.type].training) continue;
+        if (!this.mobs.has(other.id) || !this.mobs.has(ally.id)) continue;
+        const reach = ally.radius + other.radius,
+          dx = ally.x - other.x,
+          dy = ally.y - other.y,
+          distance = Math.hypot(dx, dy);
+        if (distance > reach + ALLY_CONTACT_REACH) continue;
+        const overlap = Math.max(0, reach - distance),
+          nx = distance > 1e-8 ? dx / distance : 1,
+          ny = distance > 1e-8 ? dy / distance : 0;
+        if (overlap > 0) {
+          ally.x += nx * overlap * 0.5;
+          ally.y += ny * overlap * 0.5;
+          other.x -= nx * overlap * 0.5;
+          other.y -= ny * overlap * 0.5;
+        }
+        if (this.time - (ally.lastAllyHit ?? -Infinity) >= ALLY_COMBAT_INTERVAL) {
+          ally.lastAllyHit = this.time;
+          this.damageMob(other, allyDamage, this.players.get(ally.eggOwner), "ally");
+        }
+        if (!this.mobs.has(other.id) || !this.mobs.has(ally.id)) break;
+        if (this.time - (ally.lastAllyHurt ?? -Infinity) >= ALLY_COMBAT_INTERVAL) {
+          ally.lastAllyHurt = this.time;
+          ally.hp -= mobStats(other.type, other.rarity).damage;
+          ally.hurtAt = this.time;
+          if (ally.hp <= 0) {
+            ally.hp = 0;
+            this.killMob(ally, other);
+            break;
+          }
+        }
+      }
+    }
+  }
   simulatePetals(living, dt) {
     const steps = Math.max(1, Math.floor(PETAL_COLLISION_STEPS) || 1),
-      stepDt = dt / steps;
+      stepDt = dt / steps,
+      obstacles = [...this.mobs.values()].filter(m => !m.ally).flatMap(mobCircles);
     for (const p of living) {
       if (!p.alive) continue;
       for (const petal of p.petals) {
-        if (!petal?.ready) continue;
+        if (!petal?.ready || petal.egg) continue;
         const stats = petalStats(petal.type, petal.rarity);
         for (let step = 0; step < steps && petal.ready && petal.hp > 0; step++) {
-          const obstacles = [...this.mobs.values()].flatMap(mobCircles);
           const hitTick = this.tick * steps + step;
           const contacts = advancePetal(
             petal,
@@ -589,7 +765,7 @@ export class GameWorld {
           projectPetalOutside(petal, obstacles, stats.radius, contacts);
           for (const id of contacts) {
             const mob = this.mobs.get(id);
-            if (!mob || petal.hits.get(id) === hitTick) continue;
+            if (!mob || mob.ally || petal.hits.get(id) === hitTick) continue;
             petal.hits.set(id, hitTick);
             this.damageMob(mob, stats.damage, p);
             const mobDamage = mobStats(mob.type, mob.rarity).damage;
@@ -629,6 +805,7 @@ export class GameWorld {
   }
   resolveBodyContacts(living) {
     for (const m of this.mobs.values()) {
+      if (m.ally) continue;
       for (const p of living) {
         if (!p.alive) continue;
         for (const circle of mobCircles(m)) {
@@ -701,12 +878,50 @@ export class GameWorld {
           ? PETAL_ORBIT.attack + talents.rangeBonus
           : p.stance === "defend" ? PETAL_ORBIT.defend : PETAL_ORBIT.normal;
       let healing = 1;
-      const orbitCount = Math.max(1, p.petals.filter(Boolean).length);
+      const orbitCount = Math.max(1, p.petals.reduce((count, petal) => {
+        if (!petal) return count;
+        if (!petal.egg) return count + 1;
+        return count + petal.charges.filter(charge =>
+          charge.state === "reload" || charge.state === "pop").length;
+      }, 0));
       let orbitIndex = 0;
       for (let i = 0; i < p.petals.length; i++) {
         const petal = p.petals[i];
         if (!petal) continue;
         const stats = equippedStats[i];
+        if (petal.egg) {
+          const spec = PETALS[petal.type].egg,
+            reload = stats.reload * (1 - talents.reloadBonus);
+          for (const charge of petal.charges) {
+            if (charge.state !== "reload" && charge.state !== "pop") continue;
+            const angle = p.angle + (TAU * orbitIndex++) / orbitCount;
+            charge.x = p.x + Math.cos(angle) * radius;
+            charge.y = p.y + Math.sin(angle) * radius;
+            if (charge.state === "reload") {
+              charge.cooldown -= dt;
+              if (charge.cooldown <= 0) {
+                charge.cooldown = 0;
+                charge.state = "pop";
+                charge.popTimer = spec.popDelay;
+              }
+            } else {
+              charge.popTimer -= dt;
+              if (charge.popTimer <= 0) {
+                const mob = this.spawnMob(
+                  spec.mob,
+                  Math.max(0, petal.rarity - 1),
+                  { x: charge.x, y: charge.y },
+                  { eggOwner: p.id, eggSlot: i, eggCharge: charge.index,
+                    eggType: petal.type, eggRarity: petal.rarity },
+                );
+                charge.state = "ant";
+                charge.mobId = mob.id;
+                charge.popTimer = 0;
+              }
+            }
+          }
+          continue;
+        }
         const angle = p.angle + (TAU * orbitIndex++) / orbitCount;
         petal.targetX = p.x + Math.cos(angle) * radius;
         petal.targetY = p.y + Math.sin(angle) * radius;
@@ -757,6 +972,10 @@ export class GameWorld {
     for (const m of this.mobs.values()) {
       const base = MOBS[m.type];
       const behavior = MOB_TYPES[m.type].behavior;
+      if (m.ally) {
+        this.simulateAlly(m, dt);
+        continue;
+      }
       if (behavior?.update?.(this.contentContext(m, { dt, living })) === true) {
         // A type may own movement while poison/contact combat stays generic.
       } else if (base.training || base.speed <= 0) {
@@ -774,7 +993,17 @@ export class GameWorld {
             best = d;
           }
         }
+        for (const other of this.mobs.values()) {
+          if (!other.ally || other.id === m.id) continue;
+          const d = mobCircles(m).reduce((nearest, circle) =>
+            Math.min(nearest, dist2(circle, other)), Infinity);
+          if (d < best) {
+            target = other;
+            best = d;
+          }
+        }
         const previousAngle = m.angle;
+        m.aggro = !!target;
         let speed = base.speed * (1 + m.rarity * 0.035);
         if (target) {
           m.angle = Math.atan2(target.y - m.y, target.x - m.x);
@@ -837,6 +1066,7 @@ export class GameWorld {
     }
     this.simulatePetals(living, dt);
     this.resolveBodyContacts(living);
+    this.resolveAllyContacts();
     for (const p of living) {
       if (!p.alive) { p.vx = p.vy = 0; continue; }
       p.vx = dt > 0 ? (p.x - p.previousX) / dt : 0;
@@ -868,6 +1098,68 @@ export class GameWorld {
         this.spawnEncounter(encounter, true);
     }
   }
+  petalCardSnapshot(item, reloadBonus) {
+    const stats = petalStats(item.type, item.rarity),
+      reloadDuration = Math.max(0, stats.reload * (1 - reloadBonus));
+    if (item.egg) {
+      const reloading = item.charges.filter(charge => charge.state === "reload"),
+        latest = reloading.reduce((best, charge) =>
+          (best === null || charge.cooldown > best.cooldown ? charge : best), null);
+      return {
+        ready: false,
+        cardDurability: (item.eggCount - reloading.length) / item.eggCount,
+        cardDurabilityDiscrete: true,
+        reloadDuration,
+        reloadCooldown: latest ? latest.cooldown : null,
+      };
+    }
+    return {
+      ready: item.ready,
+      cardDurability: item.maxHp > 0 ? clamp(item.hp / item.maxHp, 0, 1) : 0,
+      cardDurabilityDiscrete: false,
+      reloadDuration,
+      reloadCooldown: item.ready ? null : Math.max(0, item.cooldown || 0),
+    };
+  }
+  ringSnapshot(p) {
+    const ring = [];
+    for (let slot = 0; slot < p.petals.length; slot++) {
+      const item = p.petals[slot];
+      if (!item) continue;
+      if (item.egg) {
+        for (const charge of item.charges) if (charge.state === "pop")
+          ring.push({
+            key: `${slot}:${charge.index}`,
+            type: item.type,
+            rarity: item.rarity,
+            slot,
+            ring: true,
+            ready: true,
+            hp: 1,
+            x: round(charge.x),
+            y: round(charge.y),
+            vx: 0,
+            vy: 0,
+          });
+      } else {
+        ring.push({
+          key: `${slot}`,
+          type: item.type,
+          rarity: item.rarity,
+          slot,
+          ring: false,
+          ready: item.ready,
+          hp: round(item.hp),
+          hurtAt: item.hurtAt,
+          x: round(item.x),
+          y: round(item.y),
+          vx: Math.round((item.vx || 0) * 100) / 100,
+          vy: Math.round((item.vy || 0) * 100) / 100,
+        });
+      }
+    }
+    return ring;
+  }
   snapshot(viewer) {
     const visible = (e) => !viewer || mobCircles(e).some(circle =>
       dist2(circle, viewer) < (SNAPSHOT_VIEW_MARGIN + (circle.radius || 0)) ** 2);
@@ -878,7 +1170,9 @@ export class GameWorld {
       online: this.players.size,
       players: [...this.players.values()]
         .filter((p) => p.id === viewer?.id || visible(p))
-        .map((p) => ({
+        .map((p) => {
+          const reloadBonus = talentState(p.profile).reloadBonus;
+          return {
           id: p.id,
           name: p.name,
           x: round(p.x),
@@ -894,25 +1188,26 @@ export class GameWorld {
           stance: p.stance,
           alive: p.alive,
           invulnerable: p.invulnerableUntil > this.time,
-          petals: p.petals.map((item) =>
-            item
-              ? {
-                  type: item.type,
-                  rarity: item.rarity,
-                  x: round(item.x),
-                  y: round(item.y),
-                  vx: Math.round((item.vx || 0) * 100) / 100,
-                  vy: Math.round((item.vy || 0) * 100) / 100,
-                  hp: round(item.hp),
-                  maxHp: round(item.maxHp),
-                  ready: item.ready,
-                  cooldown: Math.max(0, Math.round((item.cooldown || 0) * 1000) / 1000),
-                  slot: item.slot,
-                  hurtAt: item.hurtAt,
-                }
-              : null,
-          ),
-        })),
+          petals: p.petals.map((item) => {
+            if (!item) return null;
+            return {
+              type: item.type,
+              rarity: item.rarity,
+              slot: item.slot,
+              x: round(item.x),
+              y: round(item.y),
+              vx: item.egg ? 0 : Math.round((item.vx || 0) * 100) / 100,
+              vy: item.egg ? 0 : Math.round((item.vy || 0) * 100) / 100,
+              hp: item.egg ? 1 : round(item.hp),
+              maxHp: item.egg ? 1 : round(item.maxHp),
+              cooldown: Math.max(0, Math.round((item.cooldown || 0) * 1000) / 1000),
+              hurtAt: item.hurtAt,
+              ...this.petalCardSnapshot(item, reloadBonus),
+            };
+          }),
+          ring: this.ringSnapshot(p),
+          };
+        }),
       mobs: [...this.mobs.values()].filter(visible).map((m) => ({
         id: m.id,
         type: m.type,
@@ -926,6 +1221,9 @@ export class GameWorld {
         radius: round(m.radius),
         angle: Math.round(m.angle * 10000) / 10000,
         hurtAt: m.hurtAt,
+        ...(m.egg ? { egg: true } : {}),
+        ...(m.ally ? { ally: true } : {}),
+        ...(m.aggro ? { aggro: true } : {}),
         ...(MOBS[m.type].training ? { dps: this.trainingDpsFor(m, viewer?.id) } : {}),
         ...mobSnapshot(m, this),
       })),

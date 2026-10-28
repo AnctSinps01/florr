@@ -1,8 +1,8 @@
 import { PETAL_TYPES, MOB_TYPES, PETALS, MOBS } from "/shared/catalog.js";
 
-export function drawPetalModel(ctx, type, rarity, time, definition) {
+export function drawPetalModel(ctx, type, rarity, time, definition, entity = null) {
   const module = PETAL_TYPES[type] || PETAL_TYPES.basic;
-  module.draw(ctx, { type: module.id, rarity }, time, definition || PETALS[module.id]);
+  module.draw(ctx, entity || { type: module.id, rarity }, time, definition || PETALS[module.id]);
 }
 export function drawMobModel(ctx, entity, time, definition) {
   const module = MOB_TYPES[entity.type] || MOB_TYPES.ladybug;

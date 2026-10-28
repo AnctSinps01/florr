@@ -7,6 +7,11 @@ export const PLAYER_HIT_KNOCKBACK_DISTANCE = 6;
 export const MOB_AGGRO_MULTIPLIER = 1.5;
 // 玩家体伤对接触怪物的结算间隔。
 export const PLAYER_BODY_HIT_INTERVAL = 0.25;
+// 蛋孵出的友方单位：召回半径、跟随停止距离、接触战斗间隔。
+export const ALLY_RECALL_RADIUS = 650;
+export const ALLY_FOLLOW_DISTANCE = 72;
+export const ALLY_COMBAT_INTERVAL = 0.6;
+export const ALLY_CONTACT_REACH = 8;
 
 // 每阶稀有度的怪物表。所有 mob 的基础 hp/damage 统一为1，
 // 因此本表的 hp/damage 就是各阶最终值；size 仍是相对基础体型的倍率。

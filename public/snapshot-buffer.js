@@ -102,8 +102,18 @@ export class SnapshotBuffer {
               [pa, pb].every(
                 (p) => p.type === petal.type && p.rarity === petal.rarity,
               );
-            return matching ? pose(petal, pa, pb, t, seconds) : { ...petal };
+            const sampled = matching ? pose(petal, pa, pb, t, seconds) : { ...petal };
+            return sampled;
           });
+        if (entity.ring) {
+          const oldRing = new Map((old?.ring || []).map((item) => [item.key, item])),
+            nextRing = new Map((next?.ring || []).map((item) => [item.key, item]));
+          result.ring = entity.ring.map((item) => {
+            const pa = oldRing.get(item.key),
+              pb = nextRing.get(item.key);
+            return pa && pb ? pose(item, pa, pb, t, seconds) : { ...item };
+          });
+        }
         return result;
       });
       if (key === "mobs") {

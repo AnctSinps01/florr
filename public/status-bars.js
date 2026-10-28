@@ -17,6 +17,7 @@ const visualRatio = (hp, maxHp) => {
 };
 
 const trailStore = new Map();
+const damageNotes = new Map();
 let lastPruneAt = -Infinity;
 
 const prune = (now) => {
@@ -28,21 +29,34 @@ const prune = (now) => {
   for (const [key, state] of trailStore) {
     if (now - state.lastSeen > ttl) trailStore.delete(key);
   }
+  for (const [key, note] of damageNotes) {
+    if (now - note.at > 1000) damageNotes.delete(key);
+  }
 };
 
-const chase = (state, now, chaseMs) => {
+const noteDamage = (key, cause, nowMs) => {
+  if (!key) return;
+  const now = nowValue(nowMs),
+    note = damageNotes.get(key) || { physical: false, poison: false, at: now };
+  if (cause === "poison") note.poison = true;
+  else note.physical = true;
+  note.at = now;
+  damageNotes.set(key, note);
+};
+
+const chase = (state, now, chaseMs, target = state.current) => {
   if (now < state.holdUntil) return;
   const elapsed = Math.max(0, now - Math.max(state.lastTime, state.holdUntil));
   if (!(elapsed > 0)) return;
 
   if (!(chaseMs > 0)) {
-    state.trail = state.current;
+    state.trail = target;
     return;
   }
 
-  state.trail = state.current + (state.trail - state.current) * Math.exp(-elapsed / chaseMs);
+  state.trail = target + (state.trail - target) * Math.exp(-elapsed / chaseMs);
   const snapThreshold = Math.max(0, HEALTH_TRAIL.snapThreshold);
-  if (Math.abs(state.trail - state.current) <= snapThreshold) state.trail = state.current;
+  if (Math.abs(state.trail - target) <= snapThreshold) state.trail = target;
 };
 
 const sample = (key, hp, maxHp, nowMs, reducedMotion = false) => {
@@ -58,13 +72,14 @@ const sample = (key, hp, maxHp, nowMs, reducedMotion = false) => {
       hp: rawHp,
       maxHp: rawMaxHp,
       current,
+      display: current,
       trail: current,
       holdUntil: now,
       lastTime: now,
       lastSeen: now,
     };
     trailStore.set(key, state);
-    return { current: state.current, trail: state.trail };
+    return { current: state.display, trail: state.trail };
   }
 
   // A clock moving backwards must not make the visual trail run in reverse.
@@ -82,38 +97,64 @@ const sample = (key, hp, maxHp, nowMs, reducedMotion = false) => {
     0,
     reducedMotion ? HEALTH_TRAIL.reducedChaseMs : HEALTH_TRAIL.chaseMs,
   );
+  const greenChaseMs = Math.max(
+    0,
+    reducedMotion ? HEALTH_TRAIL.reducedGreenChaseMs : HEALTH_TRAIL.greenChaseMs,
+  );
 
   if (maxChanged) {
     // A max-health change is a new baseline, so a talent or stat change cannot look like damage.
     state.current = current;
+    state.display = current;
     state.trail = current;
     state.holdUntil = time;
+    damageNotes.delete(key);
   } else if (hpChanged) {
-    const previousCurrent = state.current;
+    const previousDisplay = state.display,
+      rawNote = damageNotes.get(key),
+      note = rawNote && now - rawNote.at <= 1000 ? rawNote : null,
+      poisonOnly = !!(note && note.poison && !note.physical);
     state.current = current;
+    damageNotes.delete(key);
     if (hpDropped) {
-      state.trail = Math.max(state.trail, previousCurrent, state.current);
-      state.holdUntil = time + holdMs;
+      if (poisonOnly) {
+        // Tiny poison ticks must not create or extend the red damage trail.
+        if (state.trail <= previousDisplay + HEALTH_TRAIL.snapThreshold) state.trail = state.current;
+      } else {
+        state.trail = Math.max(state.trail, previousDisplay, state.current);
+        state.holdUntil = time + holdMs;
+      }
     } else {
-      // Healing moves the visible value immediately and never leaves the trail below it.
-      state.trail = Math.max(state.trail, state.current);
+      // Healing must not leave the red damage layer above the rising green bar.
+      state.trail = state.display;
     }
   }
   // Regen changes HP too; it must not prevent an earlier damage trail from catching up.
-  if (!maxChanged && !sameTime) chase(state, time, chaseMs);
+  if (!maxChanged && !sameTime) {
+    const elapsed = time - state.lastTime;
+    if (greenChaseMs > 0) {
+      state.display += (state.current - state.display) * (1 - Math.exp(-elapsed / greenChaseMs));
+      const snapThreshold = Math.max(0, HEALTH_TRAIL.snapThreshold);
+      if (Math.abs(state.display - state.current) <= snapThreshold) state.display = state.current;
+    } else state.display = state.current;
+    chase(state, time, chaseMs, state.display);
+  }
 
-  state.trail = Math.max(state.trail, state.current);
+  if (state.display < state.current) state.trail = state.display;
+  else state.trail = Math.max(state.trail, state.display);
   state.hp = rawHp;
   state.maxHp = rawMaxHp;
   state.lastTime = time;
   state.lastSeen = now;
-  return { current: state.current, trail: state.trail };
+  return { current: state.display, trail: state.trail };
 };
 
 export const healthTrails = Object.freeze({
   sample,
+  noteDamage,
   clear() {
     trailStore.clear();
+    damageNotes.clear();
     lastPruneAt = -Infinity;
   },
 });

@@ -35,7 +35,7 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 `definition` 不重复写 `id`；注册器从文件名赋予身份。必需的 `name`、`zh`、`color` 是非空字符串。花瓣 `hp`、`reload`、`radius` 必须为有限正数；怪物只要求 `hp` 为有限正数。两类都必须提供有限且非负的 `damage`；速度、治疗和其他定义数值不能为负数或无穷大。
 
-花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
+花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。可选 `definition.egg={ count, mob, popDelay }` 声明蛋类：`count` 个独立充能、孵化目标 mob ID、reload 结束后的固定 pop 间隔秒；`count` 必须为正整数，`popDelay` 非负。蛋类按未孵化充能占轨道位，孵化出的生物使用低一阶稀有度、相同数值/体型和强制黄色外观；卡面与环上单枚图案由模块的 `draw` 同时处理 `entity.ring`。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
 
 怪物 `definition.drops` 是已注册花瓣 ID 的数组。`spawns` 权重是0至1000的安全整数，0表示不加入该生态的随机池。固定首领和训练对象可以不导出随机权重。不要同时把固定首领放入普通随机池，除非这是明确的设计要求。
 

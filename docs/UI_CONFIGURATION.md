@@ -36,6 +36,7 @@ UI 调参时只编辑 `ui-config.js` 中的导出配置。`CARD_RELOAD_SPIN_N` �
 - 两条射线的角速度分别为 `nω` 和 `(n+1)ω`，其中 `n` 就是 `CARD_RELOAD_SPIN_N`，默认值为 `3`。
 - `CARD_DARKEN_AMOUNT` 默认值为 `42`。暗色底将每个 RGB 通道减去 42，并限制在 `0–255`；存在 alpha 通道时沿用原 alpha。
 - reload 完成后接回实时耐久显示；刚重生通常为满耐久，随后仍按 `hp/maxHp` 变化，不能因 `ready=true` 一直强制满色。
+- 花瓣耐久在槽卡上做本地平滑，`UI_MOTION.durabilityTimeMs=120`（减少动态效果50ms）；蛋类耐久=（`count`−reload中数量）/`count`，按离散档位不连续平滑。reload 统一复用普通卡模式（正常深色底 + 浅色扇区），reload 期间不叠耐久层；耐久层只在没有 reload 扇区时显示。蛋卡转圈只显示最近开始的一枚充能，新充能进入 reload 时覆盖重置。
 
 这两个字段是这套卡片效果的唯一调参入口。不要通过改动花瓣 reload 时长来替代旋转参数调节。
 
@@ -148,7 +149,7 @@ CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
 ## 统一血条与字体
 
 - `STATUS_BAR_STYLE`：全部血条统一黑色空槽/边框、鲜绿当前生命、鲜红延迟受伤残影；经验条为鲜黄。血条不再按稀有度染色，也不在低血时把绿色切成红色。默认绿 `#30ed48`、红 `#ff3b3b`、经验黄 `#ffd52a`。`damageHeightRatio=0.7` 表示红色残影厚度为绿色的70%，在内部垂直居中，长度仍按残影生命量计算。
-- [status-bars.js](<../public/status-bars.js>)：左上HUD、本人/他人主体和mob共用绘制与受伤残影状态。绿色立即跟随权威HP，红色记录刚失去的部分，先停留再追赶。`HEALTH_TRAIL.holdMs=240` 控制停留，`chaseMs=360` 控制追赶；减少动态效果使用单独时长。最大生命变化/新实体初始化不伪造受伤，状态按实体ID区分，重连清理。
+- [status-bars.js](<../public/status-bars.js>)：左上HUD、本人/他人主体和mob共用绘制与受伤残影状态。绿色也做平滑跟随，`HEALTH_TRAIL.greenChaseMs=75` 控制绿条追赶速度；红色记录刚失去的部分，`holdMs=250` 控制停留，`chaseMs=260` 控制追赶（约为绿色的1/3）；减少动态效果使用单独时长。红条露出的宽度是“延迟血量 − 当前血量”的差值，不是血量导数；它会在停留后自己向绿条收缩。红条按伤害种类处理：物理/接触伤害会创建并刷新红层，**毒伤不会新建或延长红层**；治疗时红层不会压在上升的绿条上方。最大生命变化/新实体初始化不伪造受伤，状态按实体ID区分，重连清理。
 - 红绿填充各自两端半圆，不使用矩形裁切制造直角右端；宽度低于内部高度时逐渐缩成小圆，并按 `STATUS_BAR_STYLE.lowFillOpacityPower` 淡出，0时不画填充。
 - `PLAYER_HUD.healthBorderWidth` / `PLAYER_HUD.xpBorderWidth`：左上血条、经验条的黑边线宽可分别调整；`PLAYER_HUD.healthBorderColor` / `xpBorderColor` 可分别改黑边颜色。`PLAYER_STATUS.borderWidth`、`MOB_STATUS.borderWidth`：主体下小条黑边。内部尺寸从外尺寸减去两侧边框推导；玩家小条固定宽度。mob血条宽度为 `clamp(radius × 2 × radiusWidthScale, minWidth, maxWidth)`，当前 60–140；垂直距离为 `offsetY + radius × offsetYScale`，大型 mob 会自动留出更多空间。名字写在上方 `labelGap`，等级写在下方 `levelGap`；训练假人的个人 DPS 再下一行 `dpsGap`，使用 `dpsFontSize`/`dpsColor`。
 - mob统一显示同款血条，名字在**血条上方**左对齐，稀有度名称在**血条下方**右对齐，仅等级文字使用等级色。既有 `showLabel` 仍控制是否绘制标签，例如蜈蚣身体不重复标名字；每节血条仍独立。

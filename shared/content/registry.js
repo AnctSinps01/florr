@@ -52,6 +52,13 @@ export function validateContent(group, id, module) {
         def.xpTable.some(value => !Number.isFinite(value) || value < 0))
       throw new Error(`${where}: definition.xpTable must be a nonempty array of nonnegative multipliers`);
   }
+  if (group === "petals" && def.egg !== undefined) {
+    if (!def.egg || typeof def.egg !== "object" || Array.isArray(def.egg) ||
+        !Number.isSafeInteger(def.egg.count) || def.egg.count <= 0 ||
+        typeof def.egg.mob !== "string" || !ID.test(def.egg.mob) ||
+        !Number.isFinite(def.egg.popDelay) || def.egg.popDelay < 0)
+      throw new Error(`${where}: definition.egg requires integer count>0, mob ID, and nonnegative popDelay`);
+  }
   if (group === "petals") for (const field of ["speedTable", "spinTable"])
     if (def[field] !== undefined &&
         (!Array.isArray(def[field]) || !def[field].length ||
@@ -109,6 +116,8 @@ export async function loadContent(directory = new URL("./", import.meta.url)) {
   const petals = createRegistry("petals", entries.petals), mobs = createRegistry("mobs", entries.mobs);
   for (const [id, mob] of Object.entries(mobs)) for (const drop of mob.definition.drops)
     if (!petals[drop]) throw new Error(`mobs/${id}.js: unknown drop petal ${drop}`);
+  for (const [id, petal] of Object.entries(petals)) if (petal.definition.egg && !mobs[petal.definition.egg.mob])
+    throw new Error(`petals/${id}.js: egg references unknown mob ${petal.definition.egg.mob}`);
   return { petals, mobs, manifest };
 }
 

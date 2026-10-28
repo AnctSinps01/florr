@@ -58,7 +58,7 @@
 
 ## 碰撞、阻尼和吸附
 
-[shared/petal-physics.js](../shared/petal-physics.js)集中配置`PETAL_MOTION`（刚度、阻尼、限速），保留用户调参。解析弹簧积分支持25Hz；主花瓣保存独立实际位置和速度，预期轨道点作牵引及感知中心。非空主槽均匀分配轨道角度，空槽不占位置，冷却中的已装备花瓣仍计入；装备槽编号不变。
+[shared/petal-physics.js](../shared/petal-physics.js)集中配置`PETAL_MOTION`（刚度、阻尼、限速），保留用户调参。解析弹簧积分支持25Hz；主花瓣保存独立实际位置和速度，预期轨道点作牵引及感知中心。非空主槽均匀分配轨道角度，空槽不占位置，冷却中的普通花瓣仍计入；蛋类按未孵化充能占位，已孵化生物不占位。装备槽编号不变。
 
 `PETAL_ATTRACTION.radiusMultiplier`控制围绕预期轨道点的感知圈倍数，`weight`控制力度（0关闭）；显式`range`可覆盖碰撞边界外扩距离。按轨道点到怪物碰撞圆的距离选择最近目标并计算线性衰减，力的方向从实际花瓣指向怪物中心。实际花瓣被拉走不带走感知圈，怪物不受反作用。参数修改需重启。
 
@@ -72,7 +72,7 @@
 
 玩家快照额外含 `highestRarity`，为主副槽最高装备稀有度索引，默认0，供他人等级文字取色，不公开其库存或天赋配置。
 
-玩家、花瓣、怪物快照新增`vx,vy`绘制切线元数据，表示实际运动速度；花瓣快照为`type,rarity,x,y,vx,vy,hp,maxHp,ready,cooldown,slot,hurtAt`，怪物为`id,type,rarity,x,y,vx,vy,hp,maxHp,radius,angle,hurtAt`。角度精度提高至0.0001弧度，避免原0.1弧度量化造成朝向跳动。hurtAt为最近受伤的世界时间，无受伤时-1。花瓣闪白身份由玩家id+slot确定，不能只按花瓣类型。
+玩家、花瓣、怪物快照新增`vx,vy`绘制切线元数据，表示实际运动速度；普通花瓣快照为`type,rarity,x,y,vx,vy,hp,maxHp,ready,cooldown,slot,hurtAt`，并统一带`cardDurability,reloadDuration,reloadCooldown,cardDurabilityDiscrete`供槽卡复用同一套耐久/reload 渲染；蛋类不公开内部 charges，环上可见的蛋通过玩家快照的`ring`数组提供普通可绘制条目。怪物为`id,type,rarity,x,y,vx,vy,hp,maxHp,radius,angle,hurtAt`，另有可选的`aggro`（口器动画）和`egg`（蛋孵出的黄色友方）。角度精度提高至0.0001弧度，避免原0.1弧度量化造成朝向跳动。hurtAt为最近受伤的世界时间，无受伤时-1。花瓣闪白身份由玩家id+slot确定，不能只按花瓣类型。
 
 掉落：`id,type,rarity,x,y,fromX,fromY,born,availableAt`。x/y是最终落点，fromX/fromY是死亡中心，born是出生世界时间。飞行达到`shared/simulation.js`的`DROP_FLIGHT_SECONDS`后方可拾取；归属保护18秒、90秒消失不变。
 

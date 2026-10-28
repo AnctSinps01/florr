@@ -1,4 +1,4 @@
-import { PETALS, RARITIES, petalStats } from "/shared/catalog.js";
+import { PETALS, MOBS, RARITIES, petalStats } from "/shared/catalog.js";
 import { compactStat } from "/shared/format.js";
 import { talentState } from "/shared/talents.js";
 import { gameFont, paintText } from "./typography.js";
@@ -34,9 +34,10 @@ export function drawPetalTooltip(ctx, {
   const talents = talentState(profile),
     reload = stats.reload * (1 - talents.reloadBonus),
     hp = stats.hp * (1 + talents.petalHealthBonus);
+  const egg = PETALS[petal.type].egg;
   const rows = [
     ["伤害", compactStat(stats.damage)],
-    ["耐久", compactStat(hp)],
+    egg ? ["虫卵", `${egg.count} 枚 · ${MOBS[egg.mob]?.zh || egg.mob}`] : ["耐久", compactStat(hp)],
     ["再生时间", `${compactStat(reload)} 秒`],
   ];
   if (stats.heal) rows.push(["治疗", `${compactStat(stats.heal)} / 秒`]);

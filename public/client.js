@@ -149,7 +149,9 @@ function queueMobDeath(e) {
     x: source?.x ?? e.x, y: source?.y ?? e.y,
     radius: source?.radius ?? e.radius ?? MOB_BASE_RADIUS,
     angle: source?.angle ?? e.angle ?? 0, segments: source?.segments ?? e.segments,
-    partIndex: source?.partIndex ?? e.partIndex, partCount: source?.partCount ?? e.partCount };
+    partIndex: source?.partIndex ?? e.partIndex, partCount: source?.partCount ?? e.partCount,
+    egg: source?.egg ?? e.egg, ally: source?.ally ?? e.ally,
+    aggro: source?.aggro ?? e.aggro };
   mobDeaths.set(id, { model, born: now, progress: 0,
     poseTime: prefs.motion ? 0 : sceneTime,
     flash: effects.flashStrength("mob", id, undefined, now) });
@@ -512,6 +514,8 @@ function event(e) {
   }
   if (e.type === "hit") {
     effects.hit(e, performance.now());
+    if (e.kind === "mob" || e.kind === "player")
+      healthTrails.noteDamage(`${e.kind}:${e.id}`, e.cause, performance.now());
     if (prefs.damage && e.kind === "mob") addDamageNumber(e);
     if (e.kind === "player" && e.cause !== "poison") sound("hit");
   }
@@ -1118,9 +1122,9 @@ function line(c, points, color = SCENE_ART.helperLine, lw = SCENE_ART.helperWidt
   c.lineJoin = "round";
   c.stroke();
 }
-function drawPetal(c, type = "basic", rarity = 0, t = 0) {
+function drawPetal(c, type = "basic", rarity = 0, t = 0, entity = null) {
   c.save();
-  try { c.rotate(t); drawPetalModel(c, type, rarity, t); }
+  try { c.rotate(t); drawPetalModel(c, type, rarity, t, null, entity); }
   finally { c.restore(); }
 }
 function flower(c, p, t, self = false) {
@@ -1138,15 +1142,14 @@ function flower(c, p, t, self = false) {
     c.lineWidth = PLAYER_ART.invulnerableWidth;
     c.stroke();
   }
-  for (const [slot, petal] of (p.petals || []).entries()) {
-    if (!petal) continue;
+  for (const [slot, petal] of (p.ring || []).entries()) {
+    if (!petal || petal.ready === false || petal.hp <= 0) continue;
     const flash = effects.flashStrength(
       "petal",
       p.id,
       petal.slot ?? slot,
       frameTime,
     );
-    if ((petal.ready === false || petal.hp <= 0)) continue;
     c.save();
     c.translate(petal.x - p.x, petal.y - p.y);
     if ((petal.rarity || 0) > PLAYER_ART.rarityGlowMin) {
@@ -1156,7 +1159,8 @@ function flower(c, p, t, self = false) {
     effects.drawFlashed(
       c,
       `petal:${petal.type}`,
-      (body) => drawPetal(body, petal.type, petal.rarity, t * PLAYER_ART.petalSpinFactor),
+      (body) => drawPetal(body, petal.type, petal.rarity,
+        t * PLAYER_ART.petalSpinFactor, petal.ring ? { ...petal, ring: true } : petal),
       flash,
       PLAYER_ART.flashBounds,
     );
@@ -1218,7 +1222,8 @@ function deadFlower(c, p, angle) {
   }
 }
 function mob(c, m, t, death = null) {
-  const def = MOBS[m.type] || MOBS.ladybug,
+  const baseDef = MOBS[m.type] || MOBS.ladybug,
+    def = (m.egg || m.ally) ? { ...baseDef, color: MOB_ART.eggColor } : baseDef,
     r = m.radius || MOB_BASE_RADIUS;
   c.save();
   c.translate(m.x, m.y);
@@ -1579,7 +1584,7 @@ function frame(now) {
     visibleMobs.clear();
     for (const m of mobs) visibleMobs.set(m.id, m);
     drops = effects.getDrops(now);
-    const mobObstacles = mobs.flatMap(mobCircles);
+    const mobObstacles = mobs.filter(mob => !mob.ally && !mob.egg).flatMap(mobCircles);
     for (const player of players) {
       if (!player.alive) continue;
       for (const petal of player.petals || []) {
@@ -1637,7 +1642,11 @@ function frame(now) {
       ...[...petalDeaths.values()].map(death => ({ kind: "petal-death", e: death })),
       ...players.filter((p) => p.alive).map((p) => ({ kind: "flower", e: p })),
       ...players.filter((p) => !p.alive).map((p) => ({ kind: "dead-flower", e: p })),
-    ].sort((a, b) => a.e.y - b.e.y);
+    ].sort((a, b) => {
+      // Friendly summons sit under players/mobs so they cannot cover the flower.
+      const ally = (entry) => entry.e.ally === true ? -1 : 0;
+      return ally(a) - ally(b) || a.e.y - b.e.y;
+    });
     for (const { kind, e, death } of entities) {
       const bodyReach = e.segments?.reduce((reach, circle) => Math.max(reach,
         Math.hypot(circle.x - e.x, circle.y - e.y) + circle.radius * 2), 0) || 0;

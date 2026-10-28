@@ -54,7 +54,7 @@ export const definition = {
   speed: 44,
   aggro: 180,
   xp: 25,
-  drops: ["rock", "iris"],
+  drops: ["rock", "iris", "beetleEgg"],
 };
 export const spawns = { desert: 1, forest: 3, jungle: 1 };
 
@@ -66,18 +66,21 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       t = Number.isFinite(time) ? time : 0,
       phase = (entity.x || 0) * ART.phaseX + (entity.y || 0) * ART.phaseY,
       sway = Math.sin(t * ART.swaySpeed + phase) * ART.swayAmp,
-      col = def?.color || ART.fallback;
+      col = def?.color || ART.fallback,
+      egg = entity.egg === true || entity.ally === true,
+      ink = egg ? "#b58c12" : ART.ink,
+      dark = egg ? "#d5ae1f" : ART.dark;
 
-    walkingLegs(c, t, phase, ART.legRoots, ART.legs);
+    walkingLegs(c, t, phase, ART.legRoots, egg ? { ...ART.legs, color: col } : ART.legs);
 
-    oval(c, ART.bodyX, 0, ART.bodyRx, ART.bodyRy, col, ART.ink, ART.edge);
+    oval(c, ART.bodyX, 0, ART.bodyRx, ART.bodyRy, col, ink, ART.edge);
     line(
       c,
       [
         [-12, 0],
         [23, 0],
       ],
-      ART.dark,
+      dark,
       ART.seamWidth,
     );
     oval(
@@ -86,8 +89,8 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       0,
       ART.headRadius,
       ART.headRadius,
-      ART.dark,
-      ART.ink,
+      dark,
+      ink,
       ART.edge,
     );
     simpleAntennae(
@@ -96,7 +99,7 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       ART.antennaSpread,
       ART.antennaLength,
       sway * ART.antennaSwayScale,
-      ART.antenna,
+      egg ? { ...ART.antenna, color: col } : ART.antenna,
     );
   } finally {
     ctx.restore();

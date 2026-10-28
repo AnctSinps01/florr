@@ -38,7 +38,8 @@ export const UI_TEXT_FILL = Object.freeze({
   settings: "#ffffff", right: "#ffffff", slotName: "#ffffff",
 });
 export const HEALTH_TRAIL = Object.freeze({
-  holdMs: 240, chaseMs: 360, reducedHoldMs: 0, reducedChaseMs: 120,
+  holdMs: 250, chaseMs: 260, reducedHoldMs: 0, reducedChaseMs: 120,
+  greenChaseMs: 75, reducedGreenChaseMs: 25,
   snapThreshold: 0.001, stateTtlMs: 15000, pruneIntervalMs: 2000,
 });
 
@@ -128,6 +129,8 @@ export const UI_MOTION = Object.freeze({
   maxFrameDtMs: 50, fallbackFps: 60,
   // reload 网络采样与本地平滑的重新校准阈值。
   reloadSyncThresholdMs: 75, reloadIncreaseThresholdMs: 10,
+  // 花瓣耐久变化平滑；不影响服务端结算。
+  durabilityTimeMs: 120, reducedDurabilityTimeMs: 50,
 });
 
 export const CARD_ICON_CACHE = Object.freeze({
@@ -286,6 +289,7 @@ export const PLAYER_ART = Object.freeze({
 export const MOB_ART = Object.freeze({
   shadowColor: "#294b3526", shadowOffsetX: 2, shadowOffsetYFactor: 0.45,
   shadowRxFactor: 0.94, shadowRyFactor: 0.5, deathMatchRadius: 64,
+  eggColor: "#ffd52a",
   flashBounds: Object.freeze({ x: -50, y: -50, width: 100, height: 100 }),
 });
 
