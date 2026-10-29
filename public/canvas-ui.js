@@ -9,6 +9,7 @@ import {
 } from "/shared/catalog.js";
 import { freePetalCount, projectEquipmentMove } from "/shared/equipment.js";
 import { projectDisplayProfile } from "/ui-state.js";
+import { resolveBodyCount } from "/shared/presentation/multi-body.js";
 import { drawPetalTooltip } from "/petal-tooltip.js";
 import { compactNumber } from "/shared/format.js";
 import { gameFont, paintText } from "/typography.js";
@@ -94,7 +95,7 @@ export class CanvasUI {
           this.setScroll(
             area.key,
             this.scrollTarget[area.key] + e.deltaY,
-            area.key === "inventory" || area.key === "craft",
+            area.key === "inventory" || area.key === "craft" || area.key === "chat",
           );
         } else if (this.hit(p)) e.preventDefault();
       },
@@ -640,7 +641,8 @@ export class CanvasUI {
   drawCardIcon(c, petal, x, y, size) {
     if (!petal) return;
     this.cardIcons ||= new Map();
-    const key = `${petal.type}:${petal.rarity ?? 0}`;
+    const bodyCount = resolveBodyCount(PETALS[petal.type], petal);
+    const key = `${petal.type}:${petal.rarity ?? 0}:${bodyCount}`;
     let icon = this.cardIcons.get(key);
     if (!icon) {
       icon = document.createElement("canvas");
@@ -652,7 +654,7 @@ export class CanvasUI {
       iconCtx.scale(bitmapSize / logicalSize, bitmapSize / logicalSize);
       iconCtx.translate(logicalSize / 2, logicalSize / 2);
       iconCtx.scale(logicalSize / CARD_STYLE.iconReferenceSize, logicalSize / CARD_STYLE.iconReferenceSize);
-      this.drawPetal(iconCtx, petal.type, petal.rarity, 0);
+      this.drawPetal(iconCtx, petal.type, petal.rarity, 0, { ...petal, bodyCount });
       iconCtx.restore();
       if (this.cardIcons.size >= CARD_ICON_CACHE.maxEntries) this.cardIcons.delete(this.cardIcons.keys().next().value);
       this.cardIcons.set(key, icon);
@@ -755,7 +757,7 @@ export class CanvasUI {
       const iconX = r.x + r.w / 2,
         iconY = r.y + r.h * (options.noLabel ? CARD_STYLE.iconCenterY.noLabel : r.w >= CARD_STYLE.largeCardWidth ? CARD_STYLE.iconCenterY.large : CARD_STYLE.iconCenterY.small),
         iconSize = r.w >= CARD_STYLE.largeCardWidth ? r.w : r.w * CARD_STYLE.iconReferenceSize / CARD_STYLE.smallIconReferenceSize;
-      this.drawCardIcon(c, petal, iconX, iconY, iconSize);
+      this.drawCardIcon(c, options.bodyCount === undefined ? petal : { ...petal, bodyCount: options.bodyCount }, iconX, iconY, iconSize);
       if (r.w >= PANEL_ART.cardText.labelMinWidth && !options.noLabel)
         this.text(
           c,
@@ -895,7 +897,9 @@ export class CanvasUI {
       if (hovered?.petal && ["petal", "craftCell", "slot"].includes(hovered.kind) &&
           (hovered.kind === "slot" || hovered.freeCount > 0)) {
         drawPetalTooltip(c, {
-          petal: hovered.petal, anchor: hovered, mouse: this.mousePosition, width, height,
+          petal: hovered.kind === "slot" ? { ...hovered.petal,
+            bodyCount: this.slotCardState(s, hovered.bank, hovered.slot, hovered.petal).bodyCount } : hovered.petal,
+          anchor: hovered, mouse: this.mousePosition, width, height,
           drawPetal: this.drawPetal, profile: s.profile,
           count: hovered.kind === "craftCell" ? hovered.freeCount : null,
         });
@@ -1132,6 +1136,7 @@ export class CanvasUI {
     const snapshotPlayer = s.snapshot?.players?.find((player) => player.id === s.id),
       runtime = s.player?.petals?.[slot] || snapshotPlayer?.petals?.[slot];
     if (!runtime || runtime.type !== petal.type || runtime.rarity !== petal.rarity) return state;
+    state.bodyCount = resolveBodyCount(PETALS[petal.type], runtime);
     const durability = Number(runtime.cardDurability);
     if (Number.isFinite(durability))
       state.durability = this.smoothDurability(bank, slot, petal,
@@ -1790,7 +1795,7 @@ export class CanvasUI {
       const version = JSON.stringify(rows);
       if (version !== this.chatVersion) {
         this.chatVersion = version;
-        this.scroll.chat = this.scrollTarget.chat = Math.max(0, total - logH);
+        this.scrollTarget.chat = Math.max(0, total - logH);
       }
       this.box(c, area, UI_PALETTE.chatLog, UI_PALETTE.chatLogEdge, 8);
       this.region("chatLog", area, { kind: "panel" });

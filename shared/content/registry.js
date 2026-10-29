@@ -49,6 +49,8 @@ export function validateContent(group, id, module) {
         def.xpTable.some(value => !Number.isFinite(value) || value < 0))
       throw new Error(`${where}: definition.xpTable must be a nonempty array of nonnegative multipliers`);
   }
+  if (group === "petals" && def.extend !== undefined && typeof def.extend !== "boolean")
+    throw new Error(`${where}: definition.extend must be boolean`);
   if (group === "petals" && def.egg !== undefined) {
     if (!def.egg || typeof def.egg !== "object" || Array.isArray(def.egg) ||
         !Number.isSafeInteger(def.egg.count) || def.egg.count <= 0 ||

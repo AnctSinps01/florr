@@ -194,6 +194,7 @@ export class GameEffects {
     this.anchorLocal = 0;
     this.lastWorld = 0;
     this.snapshotTime = -Infinity;
+    this.dropClocks = new Map();
     this.flashes = new Map();
     this.snapshotDrops = new Map();
     this.pendingDrops = new Map();
@@ -270,7 +271,9 @@ export class GameEffects {
     for (const drop of snapshot.drops ?? []) {
       if (drop.id == null || this.removedDrops.has(drop.id)) continue;
       const pending = this.pendingDrops.get(drop.id);
-      current.set(drop.id, { ...pending?.drop, ...drop });
+      const merged = { ...this.snapshotDrops.get(drop.id), ...pending?.drop, ...drop };
+      this.rememberDropClock(merged, time, receivedNow);
+      current.set(drop.id, merged);
       this.pendingDrops.delete(drop.id);
     }
     this.snapshotDrops = current;
@@ -278,6 +281,8 @@ export class GameEffects {
     // reaches born, omission means pickup, expiry, visibility change or removal.
     for (const [id, pending] of this.pendingDrops)
       if (time >= pending.drop.born) this.pendingDrops.delete(id);
+    for (const id of this.dropClocks.keys())
+      if (!current.has(id) && !this.pendingDrops.has(id)) this.dropClocks.delete(id);
     const worldNow = this.worldNow(receivedNow);
     for (const [key, record] of this.flashes) {
       if (
@@ -301,6 +306,16 @@ export class GameEffects {
     );
   }
 
+  // The global flash clock never rewinds. A server pause can leave it ahead of
+  // fresh born timestamps, so each drop maps that clock from its own observed
+  // server time instead of interpreting a new card as an already finished flight.
+  rememberDropClock(drop, serverTime, now) {
+    if (!finite(drop.born) || !finite(serverTime)) return;
+    const world = this.worldNow(now), clock = this.dropClocks.get(drop.id);
+    if (!clock || serverTime > clock.server + Math.max(0, world - clock.world))
+      this.dropClocks.set(drop.id, { world, server: serverTime });
+  }
+
   dropSpawn(event, now = this.now()) {
     if (
       event.id == null ||
@@ -315,8 +330,8 @@ export class GameEffects {
       this.pendingDrops.has(event.id)
     )
       return false;
-    // Exact spawn ticks also anchor events arriving before the first state.
-    // If the mapped clock is later than born, preserve the remaining age.
+    // Spawn ticks can anchor the shared clock before the first state; the
+    // drop's own launch clock below does not inherit any shared-clock lead.
     this.anchor(event.born, now);
     // Authoritative state at/after born omitting this ID wins over a late event.
     if (this.snapshotTime >= event.born) return false;
@@ -325,6 +340,11 @@ export class GameEffects {
     // or pass the extracted {id,type:<petal>,...} drop payload directly.
     drop.type =
       event.type === "dropSpawn" ? (event.petal ?? event.dropType) : event.type;
+    // The guard above proves the last authoritative state predates this birth.
+    // Local elapsed time cannot distinguish transport latency from a server/tab
+    // pause, so only an explicit event server time may advance its initial age.
+    const observedTime = finite(event.time) ? event.time : event.born;
+    this.rememberDropClock(drop, Math.max(event.born, observedTime), now);
     this.pendingDrops.set(event.id, { drop, received: now });
     return true;
   }
@@ -335,10 +355,12 @@ export class GameEffects {
     const source = this.snapshotDrops.get(id) || this.pendingDrops.get(id)?.drop || {
       id, x: event.x, y: event.y, type: event.petal, rarity: event.rarity,
     };
-    const pose = dropPose(source, this.worldNow(now), prefs);
+    const pose = this.dropPose(source, this.worldNow(now), prefs),
+      bodyCount = source.bodyCount ?? source.eggCount ?? event.bodyCount ?? event.eggCount;
     if (!finite(pose.x) || !finite(pose.y)) { this.removeDrop(id, now); return false; }
     this.pickupFlights.set(id, {
       id, type: source.type || event.petal, rarity: source.rarity ?? event.rarity ?? 0,
+      ...(bodyCount == null ? {} : { bodyCount }),
       fromX: pose.x, fromY: pose.y, born: now, duration: DROP_DURATION,
     });
     this.removeDrop(id, now);
@@ -387,6 +409,7 @@ export class GameEffects {
     if (id == null) return;
     this.pendingDrops.delete(id);
     this.snapshotDrops.delete(id);
+    this.dropClocks.delete(id);
     this.removedDrops.set(id, now);
   }
 
@@ -394,8 +417,10 @@ export class GameEffects {
     for (const [id, flight] of this.pickupFlights)
       if (now - flight.born >= flight.duration * 1000) this.pickupFlights.delete(id);
     for (const [id, pending] of this.pendingDrops)
-      if (now - pending.received >= EFFECTS.pendingDropTtlMs)
+      if (now - pending.received >= EFFECTS.pendingDropTtlMs) {
         this.pendingDrops.delete(id);
+        this.dropClocks.delete(id);
+      }
     for (const [id, removedAt] of this.removedDrops)
       if (now - removedAt >= EFFECTS.removedDropTtlMs) this.removedDrops.delete(id);
   }
@@ -410,7 +435,11 @@ export class GameEffects {
   }
 
   dropPose(drop, worldNow, prefs) {
-    return dropPose(drop, worldNow, prefs);
+    const clock = this.dropClocks.get(drop.id);
+    const time = clock && finite(worldNow)
+      ? clock.server + Math.max(0, worldNow - clock.world)
+      : worldNow;
+    return dropPose(drop, time, prefs);
   }
 
   /**

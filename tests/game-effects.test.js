@@ -151,13 +151,13 @@ test("dropSpawn before first state immediately renders, survives an older state 
   assert.ok(after.x >= before.x);
 });
 
-test("event after an established clock uses born age instead of a new local animation", () => {
+test("event after an established clock starts at authoritative birth and advances with state", () => {
   const effects = new GameEffects();
   effects.syncSnapshot(snapshot(9.96), 1000);
   effects.dropSpawn({ ...drop, type: "dropSpawn", petal: "rose" }, 1130);
   const payload = effects.getDrops(1130)[0];
   assert.equal(payload.type, "rose");
-  near(effects.dropPose(payload, effects.worldNow(1130)).age, 0.09);
+  near(effects.dropPose(payload, effects.worldNow(1130)).age, 0);
   effects.syncSnapshot(snapshot(10.2, [drop]), 1240);
   near(
     effects.dropPose(effects.getDrops(1240)[0], effects.worldNow(1240)).age,

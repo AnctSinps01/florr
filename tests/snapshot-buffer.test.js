@@ -169,8 +169,8 @@ test("ordinary and multi-charge ring units share the same sampled motion path", 
     const base = s.players[0].ring[0];
     s.players[0].ring = [
       { ...base, key: "0", unitKey: "0", x: time * PLAYER_BASE_SPEED + 68, y: 10 },
-      { ...base, key: "egg:0", unitKey: "egg:0", type: "egg", ring: true, x: time * PLAYER_BASE_SPEED + 24, y: 10 },
-      { ...base, key: "egg:1", unitKey: "egg:1", type: "egg", ring: true, x: time * PLAYER_BASE_SPEED - 24, y: 10 },
+      { ...base, key: "egg:0", unitKey: "egg:0", type: "antEgg", ring: true, x: time * PLAYER_BASE_SPEED + 24, y: 10 },
+      { ...base, key: "egg:1", unitKey: "egg:1", type: "antEgg", ring: true, x: time * PLAYER_BASE_SPEED - 24, y: 10 },
     ];
     return s;
   };
@@ -182,7 +182,7 @@ test("ordinary and multi-charge ring units share the same sampled motion path", 
     const item = units.get(unitKey);
     assert.ok(item);
     assert.ok(Math.abs(item.x - (sampled.players[0].x + offset)) < 1e-7, unitKey);
-    assert.equal(item.type, unitKey === "0" ? "basic" : "egg");
+    assert.equal(item.type, unitKey === "0" ? "basic" : "antEgg");
   }
 });
 

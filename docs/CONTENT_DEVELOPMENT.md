@@ -35,9 +35,23 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 `definition` 不重复写 `id`；注册器从文件名赋予身份。必需的 `name`、`zh`、`color` 是非空字符串。花瓣 `hp`、`reload`、`radius` 必须为有限正数；怪物只要求 `hp` 为有限正数。两类都必须提供有限且非负的 `damage`；速度、治疗和其他定义数值不能为负数或无穷大。基础定义和效果合并后的数值共用 [stat-contract.js](<../shared/content/stat-contract.js>) 的约束。
 
-扩展必须放在对应内容组：`spawns/showLabel/behavior/presentation/encounters` 属于怪物，`effects` 属于花瓣；放错组时注册器报出类型路径，不静默忽略。`effects.bonuses` 只允许返回 `damage,hp,reload,radius,heal,bonusHp,poison,speed,spin` 数值字段，不能替换 egg 等能力配置或注入符号字段。收到的 stats 是冻结浅拷贝，返回结果仍需满足相同正值/非负/有限约束。
+扩展必须放在对应内容组：`spawns/showLabel/behavior/presentation/encounters` 属于怪物，`effects` 属于花瓣；放错组时注册器报出类型路径，不静默忽略。`effects.bonuses` 只允许返回 `damage,hp,reload,radius,heal,bonusHp,poison,speed,spin,pickupRadius` 数值字段，不能替换 egg 等能力配置或注入符号字段。收到的 stats 是冻结浅拷贝，返回结果仍需满足相同正值/非负/有限约束。
 
-花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。可选 `definition.egg={ count, mob, popDelay }` 声明蛋类：`count` 个独立充能、孵化目标 mob ID、reload 结束后的固定 pop 间隔秒；`count` 必须为正整数，`popDelay` 非负。蛋类按未孵化充能占轨道位，环上只在 `pop` 阶段绘制蛋、reload 中不绘制；卡面 charge 由卡槽独立显示。孵化出的生物使用低一阶稀有度、相同数值/体型和强制黄色外观；卡面与环上单枚图案由模块的 `draw` 同时处理 `entity.ring`。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
+花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。可选 `definition.egg={ count, mob, popDelay }` 声明蛋类：`count` 个独立充能、孵化目标 mob ID、reload 结束后的固定 pop 间隔秒；`count` 必须为正整数，`popDelay` 非负。蛋类按未孵化充能占轨道位，环上只在 `pop` 阶段绘制蛋、reload 中不绘制；卡面 charge 由卡槽独立显示。孵化出的生物使用低一阶稀有度，生命/伤害沿用原物种规则，大小统一取 `ALLY_SIZE_TABLE`，并保留强制黄色外观；卡面与环上单枚图案由模块的 `draw` 同时处理 `entity.ring`。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
+
+蚂蚁蛋的正式ID为 `antEgg`，模块为 [antEgg.js](<../shared/content/petals/antEgg.js>)；默认数量只在模块的 `BASE_BODY_COUNT` 配置（当前4），定义通过 `egg.count` 引用。服务端用 [multi-body.js](<../shared/presentation/multi-body.js>) 的 `resolveBodyCount(stats)` 创建充能，卡面、提示窗与缓存使用同一解析入口；运行时 `entity.bodyCount / eggCount` 可覆盖卡面的定义默认值，库存堆叠 `entity.count` 不参与主体数解析。后续数量修饰可通过解析属性 `bodyCount` 进入该入口，具体天赋及充能增减生命周期仍需对应任务实现。卡槽快照发布实际 `charges.length` 为 `bodyCount`。
+
+多主体花瓣卡面统一复用 `drawRadialBodies / radialBodyLayout`：单主体居中，多主体从正上方 `-π/2` 起按 `2π/n` 绕中心等分；数量增大时根据邻距和模块私有边界等比缩放，不改为行列网格。蚂蚁蛋碰撞半径当前13、环上图案圆半径10、默认卡面单圆半径5；甲虫蛋保留原单枚大小，也使用该通用入口。卡面缓存键包含实际主体数，装备和拖动卡读取运行时数量，掉卡/拾卡沿用相同图案与数量维度。
+
+功能花瓣可通过非负 `pickupRadius` 提供拾取**半径**加成。基础拾取半径在 [balance 配置](<../shared/config/balance.js>) 的 `PLAYER_PICKUP_RADIUS`（当前95）维护；各主槽加成相加，副槽不生效，与现有移速/公转被动一样在 reload 期间保留。新增 [磁铁](<../shared/content/petals/magnet.js>) 用自己的 `effects.bonuses` 计算 `definition.pickupRadius + definition.pickupRadiusPerRarity × rarity`，等级为0–7，不乘生命/伤害的指数倍率；当前基础项160、每阶增量120，八阶分别增加160、280、400、520、640、760、880、1000单位。两项配置均要求非负有限数值。敌对甲虫的掉落池包含磁铁，每张从四项中均匀抽取（磁铁单抽25%，不是每只必掉）；甲虫自然刷新于沙漠、森林和丛林，友方甲虫死亡不掉落。放大范围仍遵守掉落归属、可拾取时间和过期守卫，沿用原拾卡动画与可靠事件投递。
+
+`definition.extend` 是可选布尔能力，默认允许延展；`false` 表示进攻/延展时仍取 `PETAL_ORBIT.normal`，不应用延伸天赋，普通与防御位仍按既有规则处理。轨道半径按每片声明选择，普通花瓣和多充能蛋共用同一计算路径，不在世界循环添加类型ID判断。磁铁声明 `extend:false`，碰撞与实际运动仍沿用普通花瓣的共享流程。
+
+普通花瓣和蛋的每个物理充能共用轨道运动前馈。服务端每帧向 [petal-physics.js](<../shared/petal-physics.js>) 提供目标位置及可选 `target.motion={startX,startY,startVx,startVy,endVx,endVy}`，在名义轨道的世界轴误差空间积分原弹簧，包含花主体平移、切向和向心运动。`PETAL_MOTION` 的刚度300、阻尼8保持现值；提供运动帧时，`maxSpeed=1200` 只限制额外追赶速度及位移，不截断正常公转；没有运动帧的旧调用保留原世界速度上限。帧首和帧末使用同一本帧环距及槽位相位，因此延展、收拢或重排由弹簧误差处理，不作为瞬时携带位移。运动帧只在本次 update 的临时 Map 中传递，不持久化、不加入快照；ring继续发布真实世界速度。吸附仍以名义轨道点感知，实际总位移经过完整范围查询、原扫掠碰撞和防穿透投影。
+
+所有友方共用 [balance 配置](<../shared/config/balance.js>) 的 `ALLY_SIZE_TABLE`，按友方自身稀有度索引（蛋孵化后已经低一阶），不再读取敌对表的当前阶 size。初值独立复制当前八阶尺寸，后续可单独调整；超出表范围沿用最后一项。半径由 `resolveAllyRadius` / `allyRadius` 统一解析：友方默认最低阶半径为 `MOB_BASE_RADIUS × BASE_MOB_SIZE × ALLY_SIZE_TABLE[0]`，公共基础倍率 `BASE_MOB_SIZE` 当前为1；物种声明了私有 `definition.baseSize` 时，沿用其最低阶绝对半径，不重新解释字段单位。最终半径为 `最低阶半径 × (ALLY_SIZE_TABLE[rarity] / ALLY_SIZE_TABLE[0])`，不读取敌对稀有度表。生命、伤害和护甲继续沿用原物种规则，敌对大小解析保持原样。
+
+友方半径在统一生成入口、类型 `behavior.initialize` 之前确定；多节初始化必须沿用该半径计算节距，不得生成后再单独缩放。碰撞、快照、绘制和死亡动画均消费实体的同一个 `radius`，客户端不重复乘友方表；蛋本体和卡片仍用花瓣自身尺寸。
 
 怪物 `definition.drops` 是已注册花瓣 ID 的数组。`spawns` 权重是0至1000的安全整数，0表示不加入该生态的随机池。固定首领和训练对象可以不导出随机权重。不要同时把固定首领放入普通随机池，除非这是明确的设计要求。
 
@@ -57,6 +71,8 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 - 图案需要保持在引擎约定的白闪绘制边界内，当前怪物通用边界为 `[-50,-50,100,100]`。更大图案应先扩展明确的引擎契约，而不是被裁掉后继续加画。
 
 所有实际碰撞体都是圆形。腿、触角、爪和阴影不是额外碰撞箱，不能通过图案轮廓改变碰撞。蜈蚣每节是独立圆形实体，使用恒定节距和圆形碰撞共同约束。
+
+怪物之间（包括友方）的挤推按碰撞圆 `radius²` 分配权重：重叠量为δ时，A退让 `δ × rB² / (rA² + rB²)`，B退让 `δ × rA² / (rA² + rB²)`；等径各让一半，大体型承担更少退让。固定对象不移动。分离沿圆心连线进行，先计算各方在世界边界内能够完成的位移，再将被墙截去的份额补给另一方的剩余容量；双方无空间时保持有界，不新增冲量或切向滑动。多节按各节半径计算，链头驱动与固定节距保留；服务器碰撞与客户端既有链条呈现共用同一对圆修正规则。玩家接触分离和受伤击退仍由各自已有流程处理。
 
 模块可以导入低层 [drawing.js](<../shared/content/drawing.js>)，以及不依赖内容目录的 [balance 配置/纯解析](<../shared/config/balance.js>)，不能反向导入 [catalog.js](<../shared/catalog.js>)、按类型查目录的 [balance 适配](<../shared/balance.js>) 或注册器。这会产生“目录加载类型、类型反过来加载目录”的循环。跨类型效果通过引擎传入的上下文接口取得，不要在模块顶层读取全局目录。
 
@@ -137,7 +153,7 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
 }
 ```
 
-这个怪物沿用通用移动、按体型半径计算的索敌、接触伤害、独立生命与掉落。移动速度默认使用全局 `MOB_BASE_SPEED`；`definition.speed` 可提供全等级固定的私有绝对值覆盖。权重只写在自己的文件，地图不维护一份重复的怪物清单。额外行为在本类型的 `behavior` 中通过上下文实现；例如可用 `spawnMob` 召唤已注册怪物。只有缺少弹体等共享机制时，才单独设计引擎接口，不在客户端或世界主循环加一段 `type === "dewBug"` 特判。
+这个怪物沿用通用移动、固定 `MOB_AGGRO_RADIUS=207.36` 世界单位的索敌距离、接触伤害、独立生命与掉落。敌对 mob 与友方单位使用相同索敌距离，与种类、稀有度和体型无关；索敌中心与蜈蚣仅逻辑头触发 aggro 的规则保持原样。移动速度默认使用全局 `MOB_BASE_SPEED`；`definition.speed` 可提供全等级固定的私有绝对值覆盖。权重只写在自己的文件，地图不维护一份重复的怪物清单。额外行为在本类型的 `behavior` 中通过上下文实现；例如可用 `spawnMob` 召唤已注册怪物。只有缺少弹体等共享机制时，才单独设计引擎接口，不在客户端或世界主循环加一段 `type === "dewBug"` 特判。
 
 ## 特殊行为与上下文
 

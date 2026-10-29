@@ -9,6 +9,7 @@ import {
   petalStats,
 } from "/shared/catalog.js";
 import { freePetalCount } from "/shared/equipment.js";
+import { resolveBodyCount } from "/shared/presentation/multi-body.js";
 import { createUIState, PANEL_IDS } from "/ui-state.js";
 import { PendingCommands, CraftReceipts, requestProfileSync } from "/commands.js";
 import { rarityColor } from "/shared/rarities.js";
@@ -1694,8 +1695,9 @@ function frame(now) {
         PARTICLES.pickupRarityGlowRy, color + PARTICLES.pickupGlowAlpha, null);
       ctx.rotate(pose.angle);
       ctx.scale(pose.scale, pose.scale);
-      effects.drawCard(ctx, `${d.type}:${d.rarity ?? 0}`, color,
-        body => drawPetal(body, d.type, d.rarity, 0));
+      const bodyCount = resolveBodyCount(PETALS[d.type], d);
+      effects.drawCard(ctx, `${d.type}:${d.rarity ?? 0}:${bodyCount}`, color,
+        body => drawPetal(body, d.type, d.rarity, 0, { ...d, bodyCount }));
       ctx.restore();
     }
     // Pickup cards belong below every flower, including their petals.
@@ -1705,8 +1707,9 @@ function frame(now) {
       ctx.translate(flight.x, flight.y);
       ctx.rotate(flight.angle);
       ctx.scale(flight.scale, flight.scale);
-      effects.drawCard(ctx, `${flight.type}:${flight.rarity ?? 0}`, rarityColor(flight.rarity),
-        body => drawPetal(body, flight.type, flight.rarity, 0));
+      const bodyCount = resolveBodyCount(PETALS[flight.type], flight);
+      effects.drawCard(ctx, `${flight.type}:${flight.rarity ?? 0}:${bodyCount}`, rarityColor(flight.rarity),
+        body => drawPetal(body, flight.type, flight.rarity, 0, { ...flight, bodyCount }));
       ctx.restore();
     }
     const entities = [

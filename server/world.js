@@ -15,13 +15,14 @@ import { normalizeTalents, talentState, talentUnlockError, TALENT_NODES } from "
 import { playerStatsForLevel } from "../shared/progression.js";
 
 import { advancePetal } from "../shared/petal-physics.js";
+import { resolveBodyCount } from "../shared/presentation/multi-body.js";
 import { freePetalCount, projectEquipmentMove } from "../shared/equipment.js";
 import { SpatialIndex } from "../shared/spatial-index.js";
 import { PETAL_ORBIT } from "../shared/config/petals.js";
 import { TICK_SECONDS, DROP_FLIGHT_SECONDS, SNAPSHOT_VIEW_MARGIN,
   TRAINING_DPS_RESET_SECONDS, TRAINING_DPS_MIN_SECONDS, PETAL_COMBAT_HITS } from "../shared/simulation.js";
-import { FLOWER_RADIUS, PLAYER_BASE_SPEED, PLAYER_HIT_KNOCKBACK_DISTANCE, MOB_AGGRO_RADIUS_MULTIPLIER, MOB_BASE_SPEED,
-  PLAYER_BODY_HIT_INTERVAL, ALLY_RECALL_RADIUS, ALLY_FOLLOW_DISTANCE, ALLY_MOB_COMBAT_STEPS, mobStats, mobXp } from "../shared/balance.js";
+import { FLOWER_RADIUS, PLAYER_PICKUP_RADIUS, PLAYER_BASE_SPEED, PLAYER_HIT_KNOCKBACK_DISTANCE, MOB_AGGRO_RADIUS, MOB_BASE_SPEED,
+  PLAYER_BODY_HIT_INTERVAL, ALLY_RECALL_RADIUS, ALLY_FOLLOW_DISTANCE, ALLY_MOB_COMBAT_STEPS, mobStats, allyRadius, mobXp } from "../shared/balance.js";
 
 import { mobCircles, resolveMobCrowds } from "../shared/mob-bodies.js";
 
@@ -162,7 +163,7 @@ export class GameWorld {
         return existing;
       const egg = PETALS[item.type]?.egg;
       if (egg) {
-        const count = Math.max(1, Math.floor(egg.count)),
+        const count = resolveBodyCount(stats),
           reload = stats.reload * reloadScale;
         return {
           ...item,
@@ -465,7 +466,7 @@ export class GameWorld {
       homeY: y,
       hp: stats.hp,
       maxHp: stats.hp,
-      radius: stats.radius,
+      radius: eggOwner !== undefined ? allyRadius(type, rarity) : stats.radius,
       angle: this.random() * TAU,
       walkAngle: this.random() * TAU,
       walkUntil: 0,
@@ -683,7 +684,7 @@ export class GameWorld {
       owner = this.players.get(m.eggOwner),
       speed = base.speed ?? MOB_BASE_SPEED;
     let target = null,
-      best = (m.radius * MOB_AGGRO_RADIUS_MULTIPLIER) ** 2;
+      best = MOB_AGGRO_RADIUS ** 2;
     for (const { mob: other, circle } of spatial.index.queryCircle(m.x, m.y, Math.sqrt(best))) {
       if (other.ally || other.id === m.id || !this.mobs.has(other.id)) continue;
       const d = dist2(circle, m);
@@ -730,7 +731,7 @@ export class GameWorld {
       }
     }
   }
-  simulatePetals(living, dt, spatial = this.rebuildMobIndex()) {
+  simulatePetals(living, dt, spatial = this.rebuildMobIndex(), orbitMotions = null) {
     const hits = Math.max(1, Math.floor(PETAL_COMBAT_HITS) || 1);
     const query = (x, y, radius) => spatial.index.queryCircle(x, y, radius)
       .filter(({ mob }) => !mob.ally && this.mobs.has(mob.id))
@@ -744,7 +745,7 @@ export class GameWorld {
           const unitKey = petalUnitKey(petal, body);
           // Every physical unit advances once, then shares that contact set.
           const contacts = advancePetal(body,
-            { x: body.targetX, y: body.targetY }, query, stats.radius, dt);
+            { x: body.targetX, y: body.targetY, motion: orbitMotions?.get(body) }, query, stats.radius, dt);
           const targets = [...contacts].map(id => this.mobs.get(id))
             .filter(mob => mob && !mob.ally);
           combat:
@@ -849,7 +850,8 @@ export class GameWorld {
   update(dt = TICK_SECONDS) {
     this.time += dt;
     this.tick++;
-    const living = [...this.players.values()].filter((p) => p.alive);
+    const living = [...this.players.values()].filter((p) => p.alive),
+      orbitMotions = new Map();
     for (const p of living) {
       p.previousX = p.x;
       p.previousY = p.y;
@@ -860,6 +862,7 @@ export class GameWorld {
       const equippedStats = p.petals.map(item => item ? petalStats(item.type, item.rarity) : null),
         talents = talentState(p.profile),
         petalHpScale = 1 + talents.petalHealthBonus,
+        pickupRadius = PLAYER_PICKUP_RADIUS + equippedStats.reduce((sum, stats) => sum + (stats?.pickupRadius || 0), 0),
         speed = PLAYER_BASE_SPEED + equippedStats.reduce((sum, stats) => sum + (stats?.speed || 0), 0);
       p.x = clamp(
         p.x + p.input.x * speed * dt,
@@ -875,10 +878,27 @@ export class GameWorld {
         equippedStats.reduce((sum, stats) => sum + (stats?.spin || 0), 0) +
         talents.spinBonus;
       p.angle = (p.angle + spin * dt) % TAU;
-      const radius =
-        p.stance === "attack"
-          ? PETAL_ORBIT.attack + talents.rangeBonus
-          : p.stance === "defend" ? PETAL_ORBIT.defend : PETAL_ORBIT.normal;
+      const startVx = p.vx || 0, startVy = p.vy || 0,
+        endVx = dt > 0 ? (p.x - p.previousX) / dt : startVx,
+        endVy = dt > 0 ? (p.y - p.previousY) / dt : startVy;
+      const setOrbitTarget = (body, angle, radius) => {
+        const offsetX = Math.cos(angle) * radius, offsetY = Math.sin(angle) * radius,
+          startAngle = angle - spin * dt,
+          startOffsetX = Math.cos(startAngle) * radius,
+          startOffsetY = Math.sin(startAngle) * radius;
+        body.targetX = p.x + offsetX;
+        body.targetY = p.y + offsetY;
+        // Both endpoints use the current radius/slot phase: changing stance or
+        // slot layout becomes spring error rather than an instantaneous carry.
+        orbitMotions.set(body, {
+          startX: p.previousX + startOffsetX,
+          startY: p.previousY + startOffsetY,
+          startVx: startVx - spin * startOffsetY,
+          startVy: startVy + spin * startOffsetX,
+          endVx: endVx - spin * offsetY,
+          endVy: endVy + spin * offsetX,
+        });
+      };
       let healing = 1;
       const orbitCount = Math.max(1, p.petals.reduce((count, petal) => {
         if (!petal) return count;
@@ -891,13 +911,16 @@ export class GameWorld {
         const petal = p.petals[i];
         if (!petal) continue;
         const stats = equippedStats[i];
+        const radius =
+          p.stance === "attack" && stats.extend !== false
+            ? PETAL_ORBIT.attack + talents.rangeBonus
+            : p.stance === "defend" ? PETAL_ORBIT.defend : PETAL_ORBIT.normal;
         if (petal.egg) {
           const spec = PETALS[petal.type].egg;
           for (const charge of petal.charges) {
             if (charge.state !== "reload" && charge.state !== "pop") continue;
             const angle = p.angle + (TAU * orbitIndex++) / orbitCount;
-            charge.targetX = p.x + Math.cos(angle) * radius;
-            charge.targetY = p.y + Math.sin(angle) * radius;
+            setOrbitTarget(charge, angle, radius);
             if (charge.state === "reload") {
               charge.x = p.x;
               charge.y = p.y;
@@ -916,8 +939,7 @@ export class GameWorld {
           continue;
         }
         const angle = p.angle + (TAU * orbitIndex++) / orbitCount;
-        petal.targetX = p.x + Math.cos(angle) * radius;
-        petal.targetY = p.y + Math.sin(angle) * radius;
+        setOrbitTarget(petal, angle, radius);
         if (!petal.ready) {
           petal.x = p.x;
           petal.y = p.y;
@@ -943,7 +965,7 @@ export class GameWorld {
           continue;
         if (drop.owner && drop.owner !== p.id && drop.publicAt > this.time)
           continue;
-        if (dist2(p, drop) < 95 ** 2) {
+        if (dist2(p, drop) < pickupRadius ** 2) {
           const key = keyOf(drop.type, drop.rarity);
           p.profile.inventory[key] = (p.profile.inventory[key] || 0) + 1;
           this.drops.delete(drop.id);
@@ -984,7 +1006,7 @@ export class GameWorld {
         m.angle = 0;
       } else {
         let target = null,
-          best = (m.radius * MOB_AGGRO_RADIUS_MULTIPLIER) ** 2;
+          best = MOB_AGGRO_RADIUS ** 2;
         const range = Math.sqrt(best);
         for (const circle of mobCircles(m)) {
           for (const p of playerIndex.queryCircle(circle.x, circle.y, range)) {
@@ -1071,7 +1093,7 @@ export class GameWorld {
     }
     // Constraints/crowds move circles collectively; refresh before petal queries.
     const combatSpatial = this.rebuildMobIndex();
-    this.simulatePetals(living, dt, combatSpatial);
+    this.simulatePetals(living, dt, combatSpatial, orbitMotions);
     this.resolveBodyContacts(living);
     for (const p of living) {
       if (!p.alive) { p.vx = p.vy = 0; continue; }
@@ -1106,6 +1128,7 @@ export class GameWorld {
         latest = reloading.reduce((best, charge) =>
           (best === null || charge.cooldown > best.cooldown ? charge : best), null);
       return {
+        bodyCount: item.charges.length,
         ready: false,
         cardDurability: (item.eggCount - reloading.length) / item.eggCount,
         cardDurabilityDiscrete: true,

@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { GameWorld } from "../server/world.js";
 import { PETALS, petalStats } from "../shared/catalog.js";
-import { mobStats, mobXp, MOB_AGGRO_RADIUS_MULTIPLIER } from "../shared/balance.js";
+import { mobStats, mobXp, MOB_AGGRO_RADIUS } from "../shared/balance.js";
 import { PETAL_COMBAT_HITS } from "../shared/simulation.js";
 import { talentState } from "../shared/talents.js";
 
 // These regression cases are saved only; no execution is authorized this round.
-function fixture(type = "egg", { rarity = 0, talents = [] } = {}) {
+function fixture(type = "antEgg", { rarity = 0, talents = [] } = {}) {
   const events = [], world = new GameWorld({ random: () => 0.5,
     onEvent: event => events.push(event) });
   world.mobs.clear();
@@ -27,7 +27,7 @@ function pop(petal, stats, index = 0, overrides = {}) {
 }
 
 test("reload initializes every egg's real durability using current definition and talents", () => {
-  for (const type of ["egg", "beetleEgg"]) {
+  for (const type of ["antEgg", "beetleEgg"]) {
     const { world, player, petal, stats } = fixture(type, {
       rarity: 2, talents: ["root", "petalHealth1", "reload1"],
     });
@@ -129,7 +129,7 @@ test("ring publishes per-unit HP and velocity while slots retain discrete charge
 });
 
 test("ordinary petals and pop units use the same circular obstacle projection", () => {
-  for (const type of ["basic", "egg"]) {
+  for (const type of ["basic", "antEgg"]) {
     const { world, player, petal, stats } = fixture(type);
     const body = petal.egg ? pop(petal, stats, 0, { hp: 10000 }) : petal;
     Object.assign(body, { hp: 10000, x: 1400, y: 1000, vx: 100, vy: 0,
@@ -147,7 +147,7 @@ test("training mobs damage flowers and remain hostile ally targets", () => {
   const charge = pop(petal, stats, 0, { popTimer: 0 });
   world.simulatePetals([player], 0);
   const ally = world.mobs.get(charge.mobId);
-  const range = ally.radius * MOB_AGGRO_RADIUS_MULTIPLIER;
+  const range = MOB_AGGRO_RADIUS;
   const dummy = world.spawnMob("dummy", 0, { x: ally.x + range / 2, y: ally.y });
   const oldX = ally.x;
   world.simulateAlly(ally, 0.01);
@@ -163,6 +163,29 @@ test("training mobs damage flowers and remain hostile ally targets", () => {
   assert.ok(player.hp < flowerHp);
 });
 
+test("hostile and allied aggro boundaries stay fixed across rarity and body size", () => {
+  for (const allied of [false, true]) for (const rarity of [0, 7]) for (const radius of [2, 60]) {
+    const { world, player } = fixture();
+    world.encounters = [];
+    world.spawnTimer = Infinity;
+    const mob = world.spawnMob("ant", rarity, { x: 1000, y: 1000 },
+      allied ? { eggOwner: player.id } : {});
+    mob.radius = radius;
+    mob.walkUntil = 100;
+    const target = allied
+      ? world.spawnMob("dummy", 0, { x: 1000, y: 1000 })
+      : player;
+    for (const offset of [-1, 1]) {
+      target.x = mob.x + MOB_AGGRO_RADIUS + offset;
+      target.y = mob.y;
+      if (allied) world.simulateAlly(mob, 0);
+      else world.update(0);
+      assert.equal(mob.aggro, offset < 0,
+        `${allied ? "ally" : "hostile"} rarity ${rarity}, radius ${radius}, offset ${offset}`);
+    }
+  }
+});
+
 test("spatial target candidates refresh after moving an entity", () => {
   const { world, player, petal, stats } = fixture();
   const charge = pop(petal, stats, 0, { popTimer: 0 });
@@ -170,7 +193,7 @@ test("spatial target candidates refresh after moving an entity", () => {
   const ally = world.mobs.get(charge.mobId);
   const dummy = world.spawnMob("dummy", 0, { x: 5000, y: 5000 });
   const spatial = world.rebuildMobIndex();
-  dummy.x = ally.x + ally.radius * MOB_AGGRO_RADIUS_MULTIPLIER / 2;
+  dummy.x = ally.x + MOB_AGGRO_RADIUS / 2;
   dummy.y = ally.y;
   world.refreshMobIndex(spatial, dummy);
   world.simulateAlly(ally, 0, spatial);

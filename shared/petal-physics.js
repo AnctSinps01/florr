@@ -237,9 +237,46 @@ function springAxis(position, velocity, target, dt, stiffness, damping) {
   ];
 }
 
+function hasTargetMotion(target, dt) {
+  const frame = target.motion;
+  return dt > 0 && frame && ["startX", "startY", "startVx", "startVy", "endVx", "endVy"]
+    .every(field => Number.isFinite(frame[field]));
+}
+
+// Evolve world-axis error in a translating/accelerating orbit frame. The frame
+// carries normal translation and circular motion; only extra error is capped.
+// Attraction is a spring offset, never part of the frame's carried displacement.
+function movingTargetDelta(body, target, dt, options, offsetX = 0, offsetY = 0) {
+  const frame = target.motion;
+  const errorX = body.x - frame.startX, errorY = body.y - frame.startY;
+  const [x, vx] = springAxis(errorX, body.vx - frame.startVx, offsetX,
+    dt, options.stiffness, options.damping);
+  const [y, vy] = springAxis(errorY, body.vy - frame.startVy, offsetY,
+    dt, options.stiffness, options.damping);
+  let relativeVx = vx, relativeVy = vy;
+  const speed = Math.hypot(relativeVx, relativeVy);
+  if (speed > options.maxSpeed) {
+    relativeVx *= options.maxSpeed / speed;
+    relativeVy *= options.maxSpeed / speed;
+  }
+  let dx = x - errorX, dy = y - errorY;
+  const length = Math.hypot(dx, dy), maximum = options.maxSpeed * dt;
+  if (length > maximum && length > 0) {
+    dx *= maximum / length;
+    dy *= maximum / length;
+  }
+  return {
+    dx: target.x - frame.startX + dx,
+    dy: target.y - frame.startY + dy,
+    vx: frame.endVx + relativeVx,
+    vy: frame.endVy + relativeVy,
+  };
+}
+
 export function petalMotionDelta(body, target, dt, options = PETAL_MOTION) {
   body.vx ||= 0;
   body.vy ||= 0;
+  if (hasTargetMotion(target, dt)) return movingTargetDelta(body, target, dt, options);
   const k = options.stiffness;
   const [x, vx] = springAxis(body.x, body.vx, target.x, dt, k, options.damping);
   const [y, vy] = springAxis(body.y, body.vy, target.y, dt, k, options.damping);
@@ -285,7 +322,7 @@ export function advancePetal(
   const attraction = options.attraction || PETAL_ATTRACTION;
   const reach =
     options.maxSpeed * dt + radius + attractionGap(radius, attraction) + 2;
-  const nearby = candidatesAround(obstacles, body, reach);
+  let nearby = candidatesAround(obstacles, body, reach);
   projectPetalOutside(body, nearby, radius, contacts);
   const pull = petalAttraction(
     body,
@@ -295,11 +332,19 @@ export function advancePetal(
     options.stiffness,
     target,
   );
-  const k = options.stiffness,
-    motion = petalMotionDelta(body, {
+  const k = options.stiffness, moving = hasTargetMotion(target, dt);
+  const motion = moving
+    ? movingTargetDelta(body, target, dt, options, k ? pull.x / k : 0, k ? pull.y / k : 0)
+    : petalMotionDelta(body, {
       x: target.x + (k ? pull.x / k : 0),
       y: target.y + (k ? pull.y / k : 0),
     }, dt, options);
+  if (moving) {
+    // Frame transport can exceed the relative catch-up limit. Query from the
+    // projected start for the full sweep, including all subsequent slide paths.
+    nearby = candidatesAround(obstacles, body,
+      Math.hypot(motion.dx, motion.dy) + radius + PETAL_MOTION.skin + 2);
+  }
   body.vx = motion.vx;
   body.vy = motion.vy;
   sweep(body, motion.dx, motion.dy, nearby, radius, contacts);

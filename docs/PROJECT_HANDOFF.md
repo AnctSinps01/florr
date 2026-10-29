@@ -14,6 +14,8 @@
 
 ## 最新补充：状态条、经验与天赋
 
+- 2026-10-29 花瓣跟随改为名义轨道运动帧内的相对误差积分：刚度300、阻尼8保留，1200只限制额外追赶；普通/蛋充能共用平移、公转和向心前馈，扩收环仍由弹簧处理，总位移继续扫掠碰撞。掉卡出生与拾卡事件均可靠投递；每张掉卡按权威时刻单独映射年龄，避免全局特效钟超前时直接跳过飞行，保留原曲线/缓存/拾卡淡出。ant翅膀与口器共用原快慢speed和相位。已补运动、掉卡、迁移与径向卡面回归源码，仅静态审阅，未执行测试、浏览器/应用检查或服务操作。
+
 - 2026-10-28 体检第一至第四部分修复见 [修复记录](<CODE_HEALTH_FIXES_2026-10-28.md>)；[原报告](<CODE_HEALTH_REVIEW_2026-10-28.md>) 保留历史证据，不再代表当前未修清单。训练假人伤害和敌对性是用户明确要求，旧 B03/B04 判断已撤销。
 - 蚁穴 antHole 与 queen 是普通自然小怪，已删除 boss 与固定 encounters，不再原位定点重生或显示首领红点；当前数值、类型 ID 与画法保留。训练假人仍不死、不动，但伤害花盘、花瓣和友方，并被友方正常索敌。
 - 普通花瓣与每枚 pop 蛋共用 active unit 身份、运动和圆形战斗；蛋有真实 HP/伤害，击碎只回充该枚，不孵化；正常活到计时结束才生成友方。ring 是唯一位置/速度/受伤与死亡模型源，槽位只保留卡面元数据，蛋槽卡继续按充能数量离散显示。
@@ -58,7 +60,7 @@
 | 低层绘图辅助 | [drawing.js](<../shared/content/drawing.js>) |
 | 花瓣效果属性计算 | [petal-stats.js](<../shared/content/petal-stats.js>) |
 | 聚合目录、地图、稀有度和合成规则 | [catalog.js](<../shared/catalog.js>) |
-| 花盘半径、击退、mob 成长与按体型半径的索敌倍率 | [balance.js](<../shared/balance.js>) |
+| 花盘半径、击退、mob 成长与两阵营固定索敌距离 | [balance.js](<../shared/balance.js>) |
 | 花瓣弹簧、感知与单向吸附 | [petal-physics.js](<../shared/petal-physics.js>) |
 | 共享圆形几何与碰撞 | [mob-bodies.js](<../shared/mob-bodies.js>) |
 | 卡片、槽位、布局、输入与动画通用配置 | [ui-config.js](<../public/ui-config.js>) |
@@ -80,9 +82,9 @@
 - 蜈蚣按每个圆形节段独立处理生命、伤害、命中、死亡与掉落；恒定连接距离为相邻半径之和，所有节段仍参与圆形碰撞。只有逻辑头 aggro，其余节沿前节保持距离。`partIndex` / `partCount` 保持出生图案，断链只改变 `chainIndex` 等行为身份。
 - 螃蟹的身体前后较窄、横向较宽；前钳在 −X 面，步足向后扫动并交替运动。仙人掌和蚁穴等静止对象不随机转向。
 - 白闪沿模型轮廓显示；伤害数字只显示 mob（含蜈蚣节段），不显示花盘和花瓣受伤。拾取/掉落卡共用缓存，避免逐帧重复画图案或实时模糊。
-- 感知以花瓣预期轨道点为中心，向怪物施力的是实际花瓣，不反向拖动怪物或感知圆。按非空主槽分配轨道；reload 中的普通花瓣仍占轨道位，蛋类按未孵化充能占位，已孵化生物不占位；环上只在 `pop` 阶段绘制蛋，reload 中不绘制，卡面 charge 单独显示。蛋类结束后等待 `definition.egg.popDelay`（默认0.7秒）孵出低一阶同类生物并强制黄色；蛋卡耐久=（`count` − reload中数量）/`count`，即pop中或对应ant存活才计耐久，蚂蚁蛋4枚圆形、甲虫蛋1枚椭圆。
+- 感知以花瓣预期轨道点为中心，向怪物施力的是实际花瓣，不反向拖动怪物或感知圆。按非空主槽分配轨道；reload 中的普通花瓣仍占轨道位，蛋类按未孵化充能占位，已孵化生物不占位；环上只在 `pop` 阶段绘制蛋，reload 中不绘制，卡面 charge 单独显示。蛋类结束后等待 `definition.egg.popDelay`（默认0.7秒）孵出低一阶同类生物并强制黄色；蛋卡耐久=（`count` − reload中数量）/`count`，即pop中或对应ant存活才计耐久，蚂蚁蛋ID已迁移为 `antEgg`，默认数量由模块的 `BASE_BODY_COUNT` 维护（当前4），实际主体数由共享解析器读取，卡面从顶部绕中心等分；甲虫蛋默认1枚椭圆，同样使用通用径向入口。旧库存和主副槽 `egg` 在资料加载时迁移并合并同阶拥有量。
 - 击败超级 mob 时向所有玩家发送聊天公告，文字使用超级稀有度颜色；传说蚁穴和蚁后不再发送 boss 击败提示。玩家死亡时清除其全部友方蚂蚁。
-- 蛋孵出的单位是友方：不与玩家或玩家花瓣碰撞/伤害，和 mob 敌对并索敌，索敌范围与同级 mob 相同；远离玩家超过 `ALLY_RECALL_RADIUS` 时召回，没有目标时也向玩家靠拢。友方与 mob 每 tick 按接触对结算 `ALLY_MOB_COMBAT_STEPS`（默认1）次，一个 mob 可被多个友方围攻，一个友方也可被多个 mob 同时攻击。友方死亡不给经验、不掉落，只让对应蛋充能重新 reload。
+- 蛋孵出的单位是友方：不与玩家或玩家花瓣碰撞/伤害，和 mob 敌对并索敌，索敌距离同敌对 mob，固定为 `MOB_AGGRO_RADIUS=207.36` 世界单位，与种类、稀有度和体型无关；远离玩家超过 `ALLY_RECALL_RADIUS` 时召回，没有目标时也向玩家靠拢。友方与 mob 每 tick 按接触对结算 `ALLY_MOB_COMBAT_STEPS`（默认1）次，一个 mob 可被多个友方围攻，一个友方也可被多个 mob 同时攻击。友方死亡不给经验、不掉落，只让对应蛋充能重新 reload。
 - 出生安全圈禁用，出生/复活不加额外无敌。训练假人不死、不移动，但接触会正常伤害玩家，并让花瓣损耗和 reload。小地图保持正方形，世界等比例显示。
 - 背包快捷键为 Z、合成为 C、设置为 Esc；不要根据旧 README 中曾出现的 B/H/O 恢复键位。
 
@@ -104,7 +106,7 @@
 
 | 位置 | 交接时数值 |
 | --- | --- |
-| [balance.js](<../shared/balance.js>) | 花盘半径20；玩家基础移速 `PLAYER_BASE_SPEED=165`；受击击退 **6**；索敌距离 = `mob 体型半径 × MOB_AGGRO_RADIUS_MULTIPLIER`（8）；所有移动 mob 默认速度 `MOB_BASE_SPEED=60`，`definition.speed` 可私有覆盖；mob 血量/伤害按 `MOB_RARITY_TABLE` 的每阶表取值（所有 mob 基础 hp/damage 已统一为1，表值即最终值，普通到超级各一行）；半径 = `baseSize × (该阶size / 普通阶size)`，`baseSize` 默认 `MOB_BASE_SIZE`，mob 私有 `definition.baseSize` 可覆盖最低阶大小、不改变比例；mob 不保存私有 radius；`MOB_ARMOR_TABLE` 提供按阶固定护甲，mob 私有 `definition.armor` 可覆盖；毒伤不吃护甲；mob 经验使用 `definition.xp × MOB_XP_TABLE`，mob 私有 `definition.xpTable` 可覆盖；`MOB_GROWTH` 仅作超范围兼容 |
+| [balance.js](<../shared/balance.js>) | 花盘半径20；玩家基础移速 `PLAYER_BASE_SPEED=165`；受击击退 **6**；索敌距离固定为 `MOB_AGGRO_RADIUS=207.36` 世界单位，敌对 mob 与友方单位相同，与种类、稀有度和体型无关；所有移动 mob 默认速度 `MOB_BASE_SPEED=60`，`definition.speed` 可私有覆盖；mob 血量/伤害按 `MOB_RARITY_TABLE` 的每阶表取值（所有 mob 基础 hp/damage 已统一为1，表值即最终值，普通到超级各一行）；半径 = `baseSize × (该阶size / 普通阶size)`，`baseSize` 默认 `MOB_BASE_SIZE`，mob 私有 `definition.baseSize` 可覆盖最低阶大小、不改变比例；mob 不保存私有 radius；`MOB_ARMOR_TABLE` 提供按阶固定护甲，mob 私有 `definition.armor` 可覆盖；毒伤不吃护甲；mob 经验使用 `definition.xp × MOB_XP_TABLE`，mob 私有 `definition.xpTable` 可覆盖；`MOB_GROWTH` 仅作超范围兼容 |
 | [petal-physics.js](<../shared/petal-physics.js>) | 吸附 `radiusMultiplier=4.5`、`weight=56`；其他弹簧和接触参数也按当前源码保留 |
 | [ui-config.js](<../public/ui-config.js>) | `CARD_RELOAD_SPIN_N=3`、`CARD_DARKEN_AMOUNT=42`；有卡边框2.6，空卡边框1.6，内边距派生为1+2.6/2=2.3 |
 

@@ -52,7 +52,7 @@ export const definition = {
   hp: 1,
   damage: 1,
   xp: 25,
-  drops: ["rock", "iris", "beetleEgg"],
+  drops: ["rock", "iris", "beetleEgg", "magnet"],
 };
 export const spawns = { desert: 1, forest: 3, jungle: 1 };
 

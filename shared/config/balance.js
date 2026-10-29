@@ -2,15 +2,18 @@
 // 此配置层不依赖内容目录，类型模块可安全导入常量及按定义解析器。
 
 export const FLOWER_RADIUS = 20;
+// 玩家基础拾取距离；功能花瓣在此基础上叠加半径加成。
+export const PLAYER_PICKUP_RADIUS = 95;
 export const PLAYER_BASE_SPEED = 160;
 export const PLAYER_HIT_KNOCKBACK_DISTANCE = 6;
-export const MOB_AGGRO_RADIUS_MULTIPLIER = 12;
+// 敌对与友方共用的固定索敌距离（世界单位），不随体型或稀有度变化。
+export const MOB_AGGRO_RADIUS = 570;
 // 所有 mob 的默认移速；definition.speed 可提供同等级固定的私有绝对值。
 export const MOB_BASE_SPEED = 128;
 // 玩家体伤对接触怪物的结算间隔。
 export const PLAYER_BODY_HIT_INTERVAL = 0.25;
 // 蛋孵出的友方单位：召回半径、跟随停止距离、每tick每对接触的战斗次数。
-export const ALLY_RECALL_RADIUS = 700;
+export const ALLY_RECALL_RADIUS = 550;
 export const ALLY_FOLLOW_DISTANCE = 72;
 export const ALLY_MOB_COMBAT_STEPS = 1;
 
@@ -18,7 +21,7 @@ export const ALLY_MOB_COMBAT_STEPS = 1;
 // 因此本表的 hp/damage 就是各阶最终值；size 仍是相对基础体型的倍率。
 // 索引对应 RARITIES：0 普通 … 7 超级。
 export const BASE_MOB_SIZE = 1;
-// 统一基础半径：同稀有度的所有 mob 都使用同一尺寸。
+// 归一化半径基准；敌对与友方分别取自己的 size 表，物种可覆盖基础大小。
 export const MOB_BASE_RADIUS = 24;
 //  71   82  100  132  210 354 570 924
 //   1 1.15 1.41 1.85    3   5   8  13  *0.72
@@ -34,6 +37,12 @@ export const MOB_RARITY_TABLE = Object.freeze([
   Object.freeze({ hp: 14580000, damage: 7290, size: 5.76 }),
   Object.freeze({ hp: 437400000, damage: 21870, size: 9.36 }),
 ]);
+// 友方单位独立的逐阶 size 表，顺序同 RARITIES；与敌对表分别调参。
+// 先沿用当前体型，仅替换友方的尺寸来源，不改变 hp/damage/armor。
+export const ALLY_SIZE_TABLE = Object.freeze([
+  0.72, 0.83, 0.95, 1.08, 1.23, 1.41, 1.64, 1.95,
+]);
+
 // 最低阶（普通）半径；mob 可用 definition.baseSize 单独覆盖这个值。
 export const MOB_BASE_SIZE = MOB_BASE_RADIUS * BASE_MOB_SIZE * MOB_RARITY_TABLE[0].size;
 
@@ -85,6 +94,18 @@ export const resolveMobStats = (base, rarity = 0) => {
     radius: baseSize * sizeRatio,
     armor: armorAt(base.armor, level),
   };
+};
+
+// baseSize 沿用物种既有的最低阶半径语义；未声明时使用公共
+// 基础倍率 1 和友方普通阶大小。整个解析不读取敌对稀有度表。
+export const resolveAllyRadius = (base, rarity = 0) => {
+  const level = Math.max(0, Number.isFinite(rarity) ? Math.floor(rarity) : 0);
+  const size = ALLY_SIZE_TABLE[Math.min(level, ALLY_SIZE_TABLE.length - 1)];
+  const defaultBaseSize = MOB_BASE_RADIUS * BASE_MOB_SIZE * ALLY_SIZE_TABLE[0];
+  const baseSize = Number.isFinite(base.baseSize) && base.baseSize > 0
+    ? base.baseSize
+    : defaultBaseSize;
+  return baseSize * (size / ALLY_SIZE_TABLE[0]);
 };
 
 export const resolveMobXp = (base, rarity = 0) => {

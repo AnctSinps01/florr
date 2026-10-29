@@ -219,6 +219,10 @@ UI/纯绘图变更刷新页面生效；经验、天赋定义、服务端结算�
 - `CLIENT_TIMING` / `AUDIO`：客户端刷新、插值、网络重试、输入和纯代码音效。
 - 绘制路径点、形状坐标和循环索引仍留在场景代码中；只有可调颜色、尺寸、时长、阈值和动画参数进入配置。
 
+掉卡与拾卡仍共用缓存卡面及原预存曲线。掉卡年龄由每张卡首次观察的权威服务器时刻加本地经过时间映射，不直接减去可能超前的全局白闪时钟；新出生事件没有明确服务器观察时间时从自身 `born` 起飞，不根据本地停顿推测已飞时间。后续快照可向前校正、不倒退或重播，晚可见的已落地卡不重新起飞；拾卡从同一修正后的当前位置接续并沿用原淡出。
+
+多主体卡面通过 [multi-body.js](<../shared/presentation/multi-body.js>) 从正上方开始按主体数绕中心等分，数量较多时在类型私有边界内缩放。`bodyCount / eggCount` 是主体数，库存 `count` 是堆叠数，两者不能混用；图案缓存键包含实际主体数，装备槽、拖动卡、提示窗与掉/拾卡都传递该维度。
+
 旧导出 `CARD_RELOAD_SPIN_N`、`CARD_DARKEN_AMOUNT` 等保持兼容。修改 UI 值只需刷新页面，不影响服务端 tick 或存档。
 
 共享玩法配置统一放在 [`../shared/config/`](../shared/config/)：`balance.js`、`simulation.js`、`progression.js`、`talents.js`、`rarities.js`、`petals.js`、`craft.js`。实际值只维护一份；balance 配置是无目录依赖的常量与按 definition 解析层，[兼容适配](<../shared/balance.js>) 才按 type 查询目录。生物和花瓣的绘制常量放在各自类型文件顶部，属于类型私有配置，不放进 UI 配置或共享目录。

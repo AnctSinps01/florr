@@ -18,17 +18,16 @@ const ART = Object.freeze({
   wingRx: 12,
   wingRy: 6,
   wingAngle: 0.32,
-  wingFlutter: 0.06,
-  wingSpeed: 9,
+  wingFlutter: 0.11,
   abdomenX: 7,
   abdomenRadius: 12,
   headX: -7,
   headRadius: 15,
   innerRadius: 5.5,
   headInnerRadius: 8.5,
-  mouthWidth: 5.6,
-  mouthCenterX: -12,
-  mouthCenterY: 17,
+  mouthWidth: 5.1,
+  mouthCenterX: -13,
+  mouthCenterY: 18,
   mouthRadius: 24,
   mouthArc: 1.0,
   mouthSwing: 0.05,
@@ -46,7 +45,7 @@ export const definition = {
   hp: 1,
   damage: 1,
   xp: 18,
-  drops: ["egg", "leaf"],
+  drops: ["antEgg", "leaf"],
 };
 export const spawns = { garden: 2, desert: 2, forest: 1, antHell: 2 };
 
@@ -59,9 +58,11 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
       egg = entity.egg === true || entity.ally === true,
       body = egg ? ART.allyInk : ART.ink,
       inner = egg ? ART.allyInner : ART.inner,
+      speed = entity.aggro ? ART.fastSpeed : ART.slowSpeed,
+      pulse = Math.sin(t * speed),
       open = (entity.aggro ? ART.fastOpen : ART.slowOpen) *
-        (0.5 + 0.5 * Math.sin(t * (entity.aggro ? ART.fastSpeed : ART.slowSpeed))),
-      flutter = Math.sin(t * ART.wingSpeed) * ART.wingFlutter;
+        (0.5 + 0.5 * pulse),
+      flutter = pulse * ART.wingFlutter;
 
     // 所有局部坐标、线宽和翅膀最后统一乘这个小数；碰撞圆不跟着变。
     c.scale(ART.shapeScale, ART.shapeScale);

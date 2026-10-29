@@ -43,7 +43,7 @@ npm run start:flowrix
 
 ## 花间操作与规则
 
-可调的主体与怪物成长参数集中在 [shared/balance.js](shared/balance.js)：当前 `FLOWER_RADIUS=20`、玩家基础移速 `PLAYER_BASE_SPEED=165`、击退参数为 `6`，索敌距离 = `mob 体型半径 × MOB_AGGRO_RADIUS_MULTIPLIER`（当前8），所有移动 mob 默认速度 `MOB_BASE_SPEED=60`，`definition.speed` 可提供全等级固定的私有绝对值；怪物血量、伤害直接按 `MOB_RARITY_TABLE` 每阶取值（所有 mob 的基础 hp/damage 已统一为1）；半径 = `baseSize × (该阶size / 普通阶size)`，`baseSize` 默认全局 `MOB_BASE_SIZE`，单个 mob 可用 `definition.baseSize` 覆盖最低阶大小但不改变各阶比例；mob 不再保存私有 radius。出生地训练假人同样按该表展示 8 阶体型。怪物默认按 `MOB_ARMOR_TABLE` 获得固定点数护甲，单个怪物可用 `definition.armor` 私有表覆盖；伤害不超过护甲时完全无伤，毒伤不受护甲影响。怪物经验按基础 `xp × MOB_XP_TABLE[稀有度]` 结算，单个怪物可用 `definition.xpTable` 私有倍率表覆盖。改后重启服务器并刷新网页。花瓣弹簧与感知参数仍在 [shared/petal-physics.js](shared/petal-physics.js)，不覆盖手动调参。
+可调的主体与怪物成长参数集中在 [shared/balance.js](shared/balance.js)：当前 `FLOWER_RADIUS=20`、玩家基础移速 `PLAYER_BASE_SPEED=165`、击退参数为 `6`，索敌距离固定为 `MOB_AGGRO_RADIUS=207.36` 世界单位，敌对 mob 与友方单位相同，与种类、稀有度和体型无关，所有移动 mob 默认速度 `MOB_BASE_SPEED=60`，`definition.speed` 可提供全等级固定的私有绝对值；怪物血量、伤害直接按 `MOB_RARITY_TABLE` 每阶取值（所有 mob 的基础 hp/damage 已统一为1）；半径 = `baseSize × (该阶size / 普通阶size)`，`baseSize` 默认全局 `MOB_BASE_SIZE`，单个 mob 可用 `definition.baseSize` 覆盖最低阶大小但不改变各阶比例；mob 不再保存私有 radius。出生地训练假人同样按该表展示 8 阶体型。怪物默认按 `MOB_ARMOR_TABLE` 获得固定点数护甲，单个怪物可用 `definition.armor` 私有表覆盖；伤害不超过护甲时完全无伤，毒伤不受护甲影响。怪物经验按基础 `xp × MOB_XP_TABLE[稀有度]` 结算，单个怪物可用 `definition.xpTable` 私有倍率表覆盖。改后重启服务器并刷新网页。花瓣弹簧与感知参数仍在 [shared/petal-physics.js](shared/petal-physics.js)，不覆盖手动调参。
 
 - WASD／方向键移动，M切换鼠标跟随；左键／Space进攻，右键／Shift防御。Z打开背包，C打开合成，X打开天赋，Esc打开设置；对应面板再次触发可关闭。旧的默认操作提示不再常驻。背包默认按花瓣种类堆叠各稀有度，可切回展开模式。卡片只以右上倾斜的xN显示未装备数量，1不标注；展开模式的0库存卡立即补位，堆叠模式保留全已装备种类的灰色占位。
 - 数字键1–9切换前九组主副槽，第10组按 **0**；数字小键盘也支持，长按和聊天／输入法组合态不会误切。手机短竖滑滚背包，长按约180ms后拖卡。Enter聊天。
@@ -59,7 +59,7 @@ npm run start:flowrix
 - 花瓣和怪物受伤短暂沿模型轮廓闪白；花瓣耐久耗尽时复用 mob 的淡出、放大和轻微模糊动画。掉落从死亡中心用约0.26秒快速旋转散开、减速归正，落定后可自动拾取。
 - 背包和装备卡片直接使用稀有度原色；背包和合成不保留卡片选中态或白边。装备卡片下方以本色显示剩余耐久，上方以同色暗版显示已消耗，reload 使用暗底和旋转扇区动画，完成后接回实时耐久。槽位卡拖起但未释放时仍挂在原槽上，耐久与 reload 继续按原槽动态；松手后才处理换位、卸下或归位。背包卡可直接装备到空槽，没有空位则回弹原位；堆叠卡不产生透视错位，取走高等级最后一张会露出仍可用的低等级卡。拖卡采用软跟随，落点按实际指针判断。副槽是主槽整体缩小版，点击槽位或数字键交换主副槽并带飞行动画；点击空槽也会把对面的卡换回来。
 - 伤害数字仅显示怪物（包括独立蜈蚣节段）受到的伤害，从受伤实体中心出现；同一受伤对象和伤害类型在固定窗口累加，窗口结束后锁值。字号随伤害增长、沿随机微偏竖直的抛物线淡出，淡出阶段放大。物理红字、毒伤紫字；参数在 [public/client.js](public/client.js) 的 `DAMAGE_TEXT`。
-- 蛋孵出的单位是友方：不与玩家或玩家花瓣计算碰撞/伤害，和 mob 敌对并自动索敌，索敌范围与同级 mob 相同；偏离玩家超过 `ALLY_RECALL_RADIUS` 时优先召回，没有目标时也向玩家靠拢。友方与 mob 每 tick 按接触对结算 `ALLY_MOB_COMBAT_STEPS`（默认1）次，一个 mob 可被多个友方围攻，一个友方也可被多个 mob 同时攻击；死亡不给经验、不掉落，只让对应蛋充能重新 reload。
+- 蛋孵出的单位是友方：不与玩家或玩家花瓣计算碰撞/伤害，和 mob 敌对并自动索敌，索敌距离同敌对 mob，固定为 `MOB_AGGRO_RADIUS=207.36` 世界单位，与种类、稀有度和体型无关；偏离玩家超过 `ALLY_RECALL_RADIUS` 时优先召回，没有目标时也向玩家靠拢。友方与 mob 每 tick 按接触对结算 `ALLY_MOB_COMBAT_STEPS`（默认1）次，一个 mob 可被多个友方围攻，一个友方也可被多个 mob 同时攻击；死亡不给经验、不掉落，只让对应蛋充能重新 reload。
 - 击败超级 mob 会在聊天里向所有玩家播报，文字使用超级稀有度颜色；传说蚁穴和蚁后不再弹击败提示。玩家死亡时所属友方蚂蚁一并清除，避免死亡期间仍有召唤物存活。
 - 出生点附近散落 8 个训练假人，对应普通到超级 8 个等级：自身无限生命、不动、无奖励；接触会正常造成伤害，花瓣也照常损耗耐久和冷却。假人会显示**当前玩家自己的 DPS**（从首次命中开始计算，6秒不受伤后重置），不同玩家互不影响；高等级假人按 `MOB_RARITY_TABLE.size` 展示体型。
 - 当前共有22种花瓣、19种 mob 类型和8阶稀有度（普通到超级）；19种 mob 含训练 dummy、首领和蜈蚣类型，蜈蚣按类型计数而不是按节数拆算。类型定义与绘图按独立内容模块维护，见下方开发入口。

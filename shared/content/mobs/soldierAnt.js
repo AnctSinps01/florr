@@ -51,7 +51,7 @@ export const definition = {
   hp: 1,
   damage: 1,
   xp: 30,
-  drops: ["egg", "heavy", "fang"],
+  drops: ["antEgg", "heavy", "fang"],
 };
 export const spawns = { antHell: 4 };
 

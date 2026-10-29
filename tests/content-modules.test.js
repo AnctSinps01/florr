@@ -79,7 +79,7 @@ test("content registry preserves all existing independent types and original ord
   assert.ok(Object.keys(loaded.petals).length >= 21);
   assert.ok(Object.keys(loaded.mobs).length >= 19);
   assert.deepEqual(Object.keys(loaded.petals).slice(0, 9),
-    ["basic", "light", "rock", "rose", "stinger", "leaf", "cactus", "egg", "iris"]);
+    ["basic", "light", "rock", "rose", "stinger", "leaf", "cactus", "antEgg", "iris"]);
   assert.deepEqual(Object.keys(loaded.mobs).slice(0, 9),
     ["dummy", "ladybug", "bee", "ant", "beetle", "spider", "cactus", "scorpion", "queen"]);
 });

@@ -57,7 +57,7 @@
 
 ### B05 · P2 · 蛋卡提示的“伤害”不对应实际结算
 
-**位置：**[提示窗伤害行](<E:/Codes/web/florr/public/petal-tooltip.js#L33>)、[蚂蚁蛋定义](<E:/Codes/web/florr/shared/content/petals/egg.js#L19>)、[甲虫蛋定义](<E:/Codes/web/florr/shared/content/petals/beetleEgg.js#L19>)、[跳过蛋本体攻击](<E:/Codes/web/florr/server/world.js#L724>)、[孵化阶级](<E:/Codes/web/florr/server/world.js#L891>)、[友方攻击数值](<E:/Codes/web/florr/server/world.js#L703>)。
+**位置：**[提示窗伤害行](<E:/Codes/web/florr/public/petal-tooltip.js#L33>)、[蚂蚁蛋定义](<E:/Codes/web/florr/shared/content/petals/antEgg.js#L23>)、[甲虫蛋定义](<E:/Codes/web/florr/shared/content/petals/beetleEgg.js#L19>)、[跳过蛋本体攻击](<E:/Codes/web/florr/server/world.js#L724>)、[孵化阶级](<E:/Codes/web/florr/server/world.js#L891>)、[友方攻击数值](<E:/Codes/web/florr/server/world.js#L703>)。
 
 **触发：**查看两种蛋卡的属性提示。
 

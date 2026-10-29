@@ -42,6 +42,9 @@ export function cleanName(value) {
         .slice(0, 18) || "小花"
     : "小花";
 }
+// Historical IDs are migrated at the save boundary, never registered as content aliases.
+const savedPetalType = type => type === "egg" ? "antEgg" : type;
+
 export function validateProfile(raw) {
   const p = freshProfile(cleanName(raw?.name));
   if (!raw || typeof raw !== "object") return p;
@@ -57,7 +60,8 @@ export function validateProfile(raw) {
   p.kills = Math.max(0, Math.min(1e9, Math.floor(Number(raw.kills) || 0)));
   p.inventory = {};
   for (const [key, count] of Object.entries(raw.inventory || {})) {
-    const [type, r] = key.split(":");
+    const [savedType, r] = key.split(":");
+    const type = savedPetalType(savedType);
     const rarity = Number(r);
     if (
       Object.hasOwn(PETALS, type) &&
@@ -66,8 +70,14 @@ export function validateProfile(raw) {
       rarity < RARITIES.length &&
       Number.isFinite(count) &&
       count > 0
-    )
-      p.inventory[key] = Math.min(1e6, Math.floor(count));
+    ) {
+      const canonicalKey = type === "antEgg" ? `${type}:${rarity}` : key;
+      // Renamed inventories can legitimately exceed the former per-key cap
+      // after merging. Keep that sum stable on every later validation pass.
+      const maximum = type === "antEgg" ? Number.MAX_SAFE_INTEGER : 1e6;
+      p.inventory[canonicalKey] = Math.min(maximum,
+        (p.inventory[canonicalKey] || 0) + Math.min(maximum, Math.floor(count)));
+    }
   }
   p.loadout = [];
   p.reserve = [];
@@ -77,15 +87,16 @@ export function validateProfile(raw) {
     for (let i = 0; i < result.length; i++) {
       const item = items?.[i];
       if (!item) continue;
-      const key = `${item.type}:${item.rarity}`;
+      const type = savedPetalType(item.type);
+      const key = `${type}:${item.rarity}`;
       if (
-        typeof item.type === "string" &&
-        Object.hasOwn(PETALS, item.type) &&
+        typeof type === "string" &&
+        Object.hasOwn(PETALS, type) &&
         Number.isInteger(item.rarity) &&
         item.rarity >= 0 &&
         item.rarity < RARITIES.length &&
         (p.inventory[key] || 0) > (equippedCounts(p)[key] || 0)
-      ) result[i] = { type: item.type, rarity: item.rarity };
+      ) result[i] = { type, rarity: item.rarity };
     }
   };
   readBank(raw.loadout, "loadout");

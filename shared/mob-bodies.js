@@ -130,6 +130,46 @@ export function finishMobBody(mob, dt) {
   }
 }
 
+// Maximum distance along a ray that keeps the complete circle inside the world.
+function circleTravel(circle, dx, dy, bounds) {
+  let available = Infinity;
+  if (Number.isFinite(bounds?.width) && dx !== 0) {
+    const edge = dx > 0 ? bounds.width - circle.radius : circle.radius;
+    available = Math.min(available, Math.max(0, (edge - circle.x) / dx));
+  }
+  if (Number.isFinite(bounds?.height) && dy !== 0) {
+    const edge = dy > 0 ? bounds.height - circle.radius : circle.radius;
+    available = Math.min(available, Math.max(0, (edge - circle.y) / dy));
+  }
+  return available;
+}
+
+// Correct a pair along a unit normal: positive correction moves A along it
+// and B against it; negative correction reverses both directions. Collision
+// and link callers choose their normal accordingly. Fixed circles never move.
+export function moveCirclePair(a, b, nx, ny, correction, bounds, fixedA = false, fixedB = false) {
+  if (!Number.isFinite(correction) || correction === 0 || (fixedA && fixedB)) return 0;
+  const sign = Math.sign(correction), total = Math.abs(correction);
+  nx *= sign; ny *= sign;
+  // Normalize first so squaring a large radius cannot overflow the weights.
+  const largest = Math.max(a.radius, b.radius);
+  const massA = (a.radius / largest) ** 2, massB = (b.radius / largest) ** 2;
+  const shareA = fixedA ? 0 : fixedB ? 1 : massB / (massA + massB);
+  const shareB = fixedB ? 0 : fixedA ? 1 : massA / (massA + massB);
+  const capA = fixedA ? 0 : circleTravel(a, nx, ny, bounds);
+  const capB = fixedB ? 0 : circleTravel(b, -nx, -ny, bounds);
+  let movedA = Math.min(total * shareA, capA), movedB = Math.min(total * shareB, capB);
+  // A wall can consume either body's share. Transfer only the missing amount
+  // into the other body's remaining room, without changing the collision normal.
+  let remaining = Math.max(0, total - movedA - movedB);
+  const extraA = Math.min(remaining, Math.max(0, capA - movedA));
+  movedA += extraA; remaining -= extraA;
+  movedB += Math.min(remaining, Math.max(0, capB - movedB));
+  if (movedA > 0) { a.x += nx * movedA; a.y += ny * movedA; }
+  if (movedB > 0) { b.x -= nx * movedB; b.y -= ny * movedB; }
+  return movedA + movedB;
+}
+
 // Grid bounds select candidates; actual collision tests always use circles.
 export function resolveMobCrowds(mobs, bounds, isFixed, onContact = null) {
   const records = mobs.flatMap(mob => mobCircles(mob).map(circle => ({ mob, circle })));
@@ -140,10 +180,6 @@ export function resolveMobCrowds(mobs, bounds, isFixed, onContact = null) {
     y0: Math.floor((circle.y - circle.radius) / cellSize),
     y1: Math.floor((circle.y + circle.radius) / cellSize),
   });
-  const move = (circle, x, y) => {
-    circle.x = clamp(circle.x + x, circle.radius, bounds.width - circle.radius);
-    circle.y = clamp(circle.y + y, circle.radius, bounds.height - circle.radius);
-  };
   const byId = new Map(mobs.map(mob => [mob.id, mob]));
   const links = mobs.filter(mob => mob.chainId !== undefined && mob.chainPrev)
     .sort((a, b) => a.chainIndex - b.chainIndex);
@@ -157,10 +193,9 @@ export function resolveMobCrowds(mobs, bounds, isFixed, onContact = null) {
     const error = distance - rest;
     const nx = distance > 1e-6 ? dx / distance : -Math.cos(lead.angle);
     const ny = distance > 1e-6 ? dy / distance : -Math.sin(lead.angle);
-    // The head supplies movement; the following circles share positional correction.
-    const leadShare = !lead.chainPrev || isFixed(lead) ? 0 : 0.5;
-    move(lead, nx * error * leadShare, ny * error * leadShare);
-    move(body, -nx * error * (1 - leadShare), -ny * error * (1 - leadShare));
+    // The head supplies movement; movable followers share correction by area.
+    moveCirclePair(lead, body, nx, ny, error, bounds,
+      !lead.chainPrev || isFixed(lead), isFixed(body));
     return Math.abs(error);
   };
   for (let iteration = 0; iteration < iterations; iteration++) {
@@ -185,12 +220,9 @@ export function resolveMobCrowds(mobs, bounds, isFixed, onContact = null) {
           const sameChain = mob.chainId && mob.chainId === other.mob.chainId;
           const fixed = isFixed(mob) || (sameChain && !mob.chainPrev);
           const otherFixed = isFixed(other.mob) || (sameChain && !other.mob.chainPrev);
-          const share = fixed ? 0 : otherFixed ? 1 : 0.5;
-          const otherShare = otherFixed ? 0 : fixed ? 1 : 0.5;
           const overlap = reach - distance;
           if (!fixed || !otherFixed) maxError = Math.max(maxError, overlap);
-          move(circle, nx * overlap * share, ny * overlap * share);
-          move(other.circle, -nx * overlap * otherShare, -ny * overlap * otherShare);
+          moveCirclePair(circle, other.circle, nx, ny, overlap, bounds, fixed, otherFixed);
         }
       const updated = cells(circle);
       for (let x = updated.x0; x <= updated.x1; x++) for (let y = updated.y0; y <= updated.y1; y++) {

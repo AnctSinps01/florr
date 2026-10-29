@@ -1,6 +1,7 @@
 import { PETALS, MOBS, RARITIES, petalStats } from "/shared/catalog.js";
 import { compactStat } from "/shared/format.js";
 import { talentState } from "/shared/talents.js";
+import { resolveBodyCount } from "/shared/presentation/multi-body.js";
 import { gameFont, paintText } from "./typography.js";
 import { PETAL_TOOLTIP } from "./ui-config.js";
 
@@ -41,7 +42,7 @@ export function drawPetalTooltip(ctx, {
     ["再生时间", `${compactStat(reload)} 秒`],
   ];
   if (egg) {
-    rows.push(["虫卵", `${egg.count} 枚 · 每枚独立耐久`]);
+    rows.push(["虫卵", `${resolveBodyCount(stats, petal)} 枚 · 每枚独立耐久`]);
     rows.push(["孵化", `${RARITIES[Math.max(0, rarity - 1)].zh} ${MOBS[egg.mob]?.zh || egg.mob}`]);
   }
   if (stats.heal) rows.push(["治疗", `${compactStat(stats.heal)} / 秒`]);
@@ -49,6 +50,7 @@ export function drawPetalTooltip(ctx, {
   if (stats.poison) rows.push(["毒伤", `${compactStat(stats.poison)} / 秒 · 3 秒`]);
   if (stats.speed) rows.push(["移速加成", `+${compactStat(stats.speed)} 单位 / 秒`]);
   if (stats.spin) rows.push(["公转速度加成", `+${compactStat(stats.spin)} 弧度 / 秒`]);
+  if (stats.pickupRadius) rows.push(["拾取半径加成", `+${compactStat(stats.pickupRadius)} 单位`]);
 
   const panelWidth = PETAL_TOOLTIP.panelWidth, padding = PETAL_TOOLTIP.padding,
     lineHeight = PETAL_TOOLTIP.lineHeight, headerHeight = PETAL_TOOLTIP.headerHeight;

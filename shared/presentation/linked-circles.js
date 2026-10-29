@@ -1,4 +1,4 @@
-import { fitLink } from "../mob-bodies.js";
+import { fitLink, moveCirclePair } from "../mob-bodies.js";
 
 const TAU = Math.PI * 2;
 const finite = Number.isFinite;
@@ -45,18 +45,12 @@ export function reconcileCircleChains({ entities, previous, next, t, bounds }) {
     }
     if (!links.length) continue;
     const followers = new Set(links.map(link => link.body));
-    const move = (circle, dx, dy) => {
-      circle.x += dx; circle.y += dy;
-      if (finite(bounds?.width)) circle.x = clamp(circle.x, circle.radius, bounds.width - circle.radius);
-      if (finite(bounds?.height)) circle.y = clamp(circle.y, circle.radius, bounds.height - circle.radius);
-    };
     const solveLink = ({ lead, body, length }) => {
       const dx = body.x - lead.x, dy = body.y - lead.y;
       const distance = Math.hypot(dx, dy), error = distance - length;
       const angle = distance > 1e-8 ? Math.atan2(dy, dx) : (lead.angle || 0) + Math.PI;
-      const share = followers.has(lead) ? 0.5 : 0;
-      move(lead, Math.cos(angle) * error * share, Math.sin(angle) * error * share);
-      move(body, -Math.cos(angle) * error * (1 - share), -Math.sin(angle) * error * (1 - share));
+      moveCirclePair(lead, body, Math.cos(angle), Math.sin(angle), error, bounds,
+        !followers.has(lead), !followers.has(body));
       return Math.abs(error);
     };
     // Nonadjacent circles can intersect during a tight turn even when each link is valid.
@@ -71,11 +65,9 @@ export function reconcileCircleChains({ entities, previous, next, t, bounds }) {
         if (overlap <= 1e-6) continue;
         const movableA = followers.has(a), movableB = followers.has(b);
         if (!movableA && !movableB) continue;
-        let angle = distance > 1e-8 ? Math.atan2(dy, dx) : ((a.angle || 0) + TAU / 4);
-        const shareA = movableA ? (movableB ? 0.5 : 1) : 0;
-        const shareB = movableB ? (movableA ? 0.5 : 1) : 0;
-        move(a, -Math.cos(angle) * overlap * shareA, -Math.sin(angle) * overlap * shareA);
-        move(b, Math.cos(angle) * overlap * shareB, Math.sin(angle) * overlap * shareB);
+        const angle = distance > 1e-8 ? Math.atan2(dy, dx) : ((a.angle || 0) + TAU / 4);
+        moveCirclePair(a, b, -Math.cos(angle), -Math.sin(angle), overlap, bounds,
+          !movableA, !movableB);
         error = Math.max(error, overlap);
       }
       if (error < 1e-4) break;
