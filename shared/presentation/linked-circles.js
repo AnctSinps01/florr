@@ -1,6 +1,5 @@
 import { fitLink, moveCirclePair } from "../mob-bodies.js";
 
-const TAU = Math.PI * 2;
 const finite = Number.isFinite;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const sameLink = (lead, body) => lead && body && lead.chainId === body.chainId &&
@@ -53,23 +52,13 @@ export function reconcileCircleChains({ entities, previous, next, t, bounds }) {
         !followers.has(lead), !followers.has(body));
       return Math.abs(error);
     };
-    // Nonadjacent circles can intersect during a tight turn even when each link is valid.
-    for (let iteration = 0; iteration < 160; iteration++) {
+    // Only adjacent joint length is reconstructed. Nonadjacent contacts retain
+    // their sampled soft response instead of being projected apart on screen.
+    for (let iteration = 0; iteration < 32; iteration++) {
       let error = 0;
       for (const link of links) error = Math.max(error, solveLink(link));
       for (let index = links.length - 1; index >= 0; index--)
         error = Math.max(error, solveLink(links[index]));
-      for (let i = 0; i < chain.length; i++) for (let j = i + 1; j < chain.length; j++) {
-        const a = chain[i], b = chain[j], dx = b.x - a.x, dy = b.y - a.y;
-        const distance = Math.hypot(dx, dy), overlap = a.radius + b.radius - distance;
-        if (overlap <= 1e-6) continue;
-        const movableA = followers.has(a), movableB = followers.has(b);
-        if (!movableA && !movableB) continue;
-        const angle = distance > 1e-8 ? Math.atan2(dy, dx) : ((a.angle || 0) + TAU / 4);
-        moveCirclePair(a, b, -Math.cos(angle), -Math.sin(angle), overlap, bounds,
-          !movableA, !movableB);
-        error = Math.max(error, overlap);
-      }
       if (error < 1e-4) break;
     }
     for (const { lead, body } of links) body.angle = Math.atan2(lead.y - body.y, lead.x - body.x);

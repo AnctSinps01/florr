@@ -4,6 +4,7 @@ import { GameWorld } from "../server/world.js";
 import { PETALS, petalStats } from "../shared/catalog.js";
 import { mobStats, mobXp, MOB_AGGRO_RADIUS } from "../shared/balance.js";
 import { PETAL_COMBAT_HITS } from "../shared/simulation.js";
+import { CONTACT_MOTION } from "../shared/contact-forces.js";
 import { talentState } from "../shared/talents.js";
 
 // These regression cases are saved only; no execution is authorized this round.
@@ -128,15 +129,17 @@ test("ring publishes per-unit HP and velocity while slots retain discrete charge
   assert.equal(Object.hasOwn(ordinary.petal, "hits"), false);
 });
 
-test("ordinary petals and pop units use the same circular obstacle projection", () => {
+test("ordinary petals and pop units share gradual force-driven circular contacts", () => {
   for (const type of ["basic", "antEgg"]) {
     const { world, player, petal, stats } = fixture(type);
     const body = petal.egg ? pop(petal, stats, 0, { hp: 10000 }) : petal;
     Object.assign(body, { hp: 10000, x: 1400, y: 1000, vx: 100, vy: 0,
       targetX: 1450, targetY: 1000 });
     const mob = world.spawnMob("dummy", 0, { x: 1400, y: 1000 });
-    world.simulatePetals([player], 0.01);
-    assert.ok(Math.hypot(body.x - mob.x, body.y - mob.y) >= mob.radius + stats.radius - 1e-6);
+    world.simulatePetals([player], CONTACT_MOTION.maxStep);
+    const separation = Math.hypot(body.x - mob.x, body.y - mob.y);
+    assert.ok(separation > 0 && separation < mob.radius + stats.radius,
+      "one force substep must move a coincident unit gradually, without projecting it to the surface");
     assert.ok(Number.isFinite(body.vx) && Number.isFinite(body.vy));
     assert.ok(body.hp < 10000);
   }

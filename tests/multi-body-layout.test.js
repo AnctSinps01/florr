@@ -5,25 +5,25 @@ import * as antEgg from "../shared/content/petals/antEgg.js";
 import * as beetleEgg from "../shared/content/petals/beetleEgg.js";
 import { GameWorld } from "../server/world.js";
 
-const geometry = { orbitRadius: 8.2, bodyRadius: 5.7, maxRadius: 14, gap: 0.1 };
+const geometry = { orbitRadius: 7 };
 const near = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - expected) < epsilon,
   `${actual} should be near ${expected}`);
 
-test("multi-body cards center one body and divide the circle starting at the top", () => {
-  assert.deepEqual(radialBodyLayout(1, geometry), [{ x: 0, y: 0, angle: -Math.PI / 2, scale: 1 }]);
+test("multi-body cards center one body and preserve the configured orbit for every count", () => {
+  assert.deepEqual(radialBodyLayout(1, geometry), [{ x: 0, y: 0, angle: -Math.PI / 2 }]);
   for (const count of [2, 3, 4, 5, 8, 20]) {
     const poses = radialBodyLayout(count, geometry);
     assert.equal(poses.length, count);
     near(poses[0].x, 0); near(poses[0].y, -geometry.orbitRadius);
     for (let i = 0; i < poses.length; i++) {
-      const pose = poses[i], next = poses[(i + 1) % poses.length];
-      near(pose.angle, -Math.PI / 2 + Math.PI * 2 * i / count);
-      assert.ok(Math.hypot(pose.x, pose.y) + geometry.bodyRadius * pose.scale <= geometry.maxRadius + 1e-9);
-      assert.ok(Math.hypot(next.x - pose.x, next.y - pose.y) + 1e-9 >=
-        geometry.bodyRadius * (pose.scale + next.scale) + geometry.gap);
+      near(poses[i].angle, -Math.PI / 2 + Math.PI * 2 * i / count);
+      near(Math.hypot(poses[i].x, poses[i].y), geometry.orbitRadius);
     }
   }
-  assert.ok(radialBodyLayout(20, geometry)[0].scale < radialBodyLayout(4, geometry)[0].scale);
+  for (const orbitRadius of [0, 0.1, 100]) {
+    const poses = radialBodyLayout(20, { orbitRadius });
+    for (const pose of poses) near(Math.hypot(pose.x, pose.y), orbitRadius);
+  }
 });
 
 test("body count resolves actual snapshot then definition and never treats inventory count as bodies", () => {
@@ -44,27 +44,33 @@ function recordingContext() {
   return { ctx, calls };
 }
 
-test("egg card draw consumes resolved count and every ring charge remains a single body", () => {
-  for (const module of [antEgg, beetleEgg]) for (const count of [1, 3, 6]) {
-    const card = recordingContext();
-    module.draw(card.ctx, { bodyCount: count, count: 100 }, 0);
-    // Each body paints its outline and one highlight with ellipse().
-    assert.equal(card.calls.filter(call => call[0] === "ellipse").length, count * 2);
-    const ring = recordingContext();
-    module.draw(ring.ctx, { ring: true, bodyCount: count }, 0);
-    assert.equal(ring.calls.filter(call => call[0] === "ellipse").length, 2);
-    const configured = { ...module.definition, egg: { ...module.definition.egg, count } };
-    const defaults = recordingContext();
-    module.draw(defaults.ctx, { count: 100 }, 0, configured);
-    assert.equal(defaults.calls.filter(call => call[0] === "ellipse").length, count * 2);
+test("egg cards preserve body artwork size for every count and ring charges remain single bodies", () => {
+  for (const module of [antEgg, beetleEgg]) {
+    const baseline = recordingContext();
+    module.draw(baseline.ctx, { bodyCount: 1 }, 0);
+    const outline = baseline.calls.find(call => call[0] === "ellipse");
+    for (const count of [1, 3, 6, 20]) {
+      const card = recordingContext();
+      module.draw(card.ctx, { bodyCount: count, count: 100 }, 0);
+      // Each body paints its outline and one highlight with ellipse().
+      const ellipses = card.calls.filter(call => call[0] === "ellipse");
+      assert.equal(ellipses.length, count * 2);
+      for (let i = 0; i < ellipses.length; i += 2)
+        assert.deepEqual(ellipses[i].slice(3, 5), outline.slice(3, 5));
+      assert.equal(card.calls.some(call => call[0] === "scale"), false,
+        "layout must not shrink artwork when bodies overlap");
+      const ring = recordingContext();
+      module.draw(ring.ctx, { ring: true, bodyCount: count }, 0);
+      assert.equal(ring.calls.filter(call => call[0] === "ellipse").length, 2);
+      const configured = { ...module.definition, egg: { ...module.definition.egg, count } };
+      const defaults = recordingContext();
+      module.draw(defaults.ctx, { count: 100 }, 0, configured);
+      assert.equal(defaults.calls.filter(call => call[0] === "ellipse").length, count * 2);
+    }
   }
   const ring = recordingContext();
   antEgg.draw(ring.ctx, { ring: true }, 0);
   assert.ok(ring.calls.some(call => call[0] === "ellipse" && call[3] === 10 && call[4] === 10));
-  const card = recordingContext();
-  antEgg.draw(card.ctx, {}, 0);
-  assert.ok(card.calls.some(call => call[0] === "ellipse" && call[3] === 5 && call[4] === 5));
-  assert.ok(card.calls.filter(call => call[0] === "scale").every(call => call[1] === 1 && call[2] === 1));
 });
 
 test("radial drawing restores the canvas even when an individual body painter throws", () => {

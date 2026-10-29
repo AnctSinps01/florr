@@ -4,10 +4,8 @@ import { drawRadialBodies, resolveBodyCount } from "../../presentation/multi-bod
 const ART = Object.freeze({
   borderColor: "#64745a",
   strokeWidth: 1.6,
-  cardRadius: 5,
-  cardOrbitRadius: 8.2,
-  cardMaxRadius: 14,
-  cardGap: 0.1,
+  cardRadius: 6.3,
+  cardOrbitRadius: 6.3,
   ringRadius: 10,
   bodyStroke: 1.4,
   highlight: "#faf2dc",
@@ -43,9 +41,6 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
     }
     drawRadialBodies(ctx, resolveBodyCount(def, entity), {
       orbitRadius: ART.cardOrbitRadius,
-      bodyRadius: ART.cardRadius + ART.bodyStroke / 2,
-      maxRadius: ART.cardMaxRadius,
-      gap: ART.cardGap,
     }, c => {
       ellipse(c, 0, 0, ART.cardRadius, ART.cardRadius, def.color, ART.borderColor, ART.bodyStroke);
       ellipse(c, -1.2, -1.4, 1.2, 1.5, ART.highlight, null);

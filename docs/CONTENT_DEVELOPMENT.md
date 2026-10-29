@@ -39,15 +39,17 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。可选 `definition.egg={ count, mob, popDelay }` 声明蛋类：`count` 个独立充能、孵化目标 mob ID、reload 结束后的固定 pop 间隔秒；`count` 必须为正整数，`popDelay` 非负。蛋类按未孵化充能占轨道位，环上只在 `pop` 阶段绘制蛋、reload 中不绘制；卡面 charge 由卡槽独立显示。孵化出的生物使用低一阶稀有度，生命/伤害沿用原物种规则，大小统一取 `ALLY_SIZE_TABLE`，并保留强制黄色外观；卡面与环上单枚图案由模块的 `draw` 同时处理 `entity.ring`。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
 
+花瓣可选 `definition.contactWeight` 覆盖 [接触配置](<../shared/config/contact.js>) 的 `CONTACT_MOTION.petalWeight`（默认1）。该值为非负有限的接触权重系数，有效权重为 `radius² × contactWeight`；八阶使用同一个系数，不乘生命/伤害的稀有度倍率、不按阶查表。系数越大，花瓣自身退让越少、mob分担越多；0表示花瓣只被推、不推动mob。省略字段才使用全局值，不能填null或无效数值，也不能通过 `effects.bonuses` 按阶覆盖。例如在某花瓣的基础 `definition` 中加入 `contactWeight: 3` 即可让该类型所有等级都使用三倍接触权重。
+
 蚂蚁蛋的正式ID为 `antEgg`，模块为 [antEgg.js](<../shared/content/petals/antEgg.js>)；默认数量只在模块的 `BASE_BODY_COUNT` 配置（当前4），定义通过 `egg.count` 引用。服务端用 [multi-body.js](<../shared/presentation/multi-body.js>) 的 `resolveBodyCount(stats)` 创建充能，卡面、提示窗与缓存使用同一解析入口；运行时 `entity.bodyCount / eggCount` 可覆盖卡面的定义默认值，库存堆叠 `entity.count` 不参与主体数解析。后续数量修饰可通过解析属性 `bodyCount` 进入该入口，具体天赋及充能增减生命周期仍需对应任务实现。卡槽快照发布实际 `charges.length` 为 `bodyCount`。
 
-多主体花瓣卡面统一复用 `drawRadialBodies / radialBodyLayout`：单主体居中，多主体从正上方 `-π/2` 起按 `2π/n` 绕中心等分；数量增大时根据邻距和模块私有边界等比缩放，不改为行列网格。蚂蚁蛋碰撞半径当前13、环上图案圆半径10、默认卡面单圆半径5；甲虫蛋保留原单枚大小，也使用该通用入口。卡面缓存键包含实际主体数，装备和拖动卡读取运行时数量，掉卡/拾卡沿用相同图案与数量维度。
+多主体花瓣卡面统一复用 `drawRadialBodies / radialBodyLayout`：单主体居中，多主体从正上方 `-π/2` 起按 `2π/n` 绕中心等分。图案只调主体自身半径（或自身形状尺寸）与中心距离；模块按自身尺寸绘制，通用排布只接收 `{orbitRadius}` 并平移至各中心，不限制外边界、不设置最小间隙，也不因数量或重叠自动缩放。蚂蚁蛋卡面使用模块的 `cardRadius / cardOrbitRadius`，保留当前手调值；甲虫蛋保留自身椭圆尺寸，也使用该通用入口。卡面缓存键包含实际主体数，装备和拖动卡读取运行时数量，掉卡/拾卡沿用相同图案与数量维度。
 
 功能花瓣可通过非负 `pickupRadius` 提供拾取**半径**加成。基础拾取半径在 [balance 配置](<../shared/config/balance.js>) 的 `PLAYER_PICKUP_RADIUS`（当前95）维护；各主槽加成相加，副槽不生效，与现有移速/公转被动一样在 reload 期间保留。新增 [磁铁](<../shared/content/petals/magnet.js>) 用自己的 `effects.bonuses` 计算 `definition.pickupRadius + definition.pickupRadiusPerRarity × rarity`，等级为0–7，不乘生命/伤害的指数倍率；当前基础项160、每阶增量120，八阶分别增加160、280、400、520、640、760、880、1000单位。两项配置均要求非负有限数值。敌对甲虫的掉落池包含磁铁，每张从四项中均匀抽取（磁铁单抽25%，不是每只必掉）；甲虫自然刷新于沙漠、森林和丛林，友方甲虫死亡不掉落。放大范围仍遵守掉落归属、可拾取时间和过期守卫，沿用原拾卡动画与可靠事件投递。
 
 `definition.extend` 是可选布尔能力，默认允许延展；`false` 表示进攻/延展时仍取 `PETAL_ORBIT.normal`，不应用延伸天赋，普通与防御位仍按既有规则处理。轨道半径按每片声明选择，普通花瓣和多充能蛋共用同一计算路径，不在世界循环添加类型ID判断。磁铁声明 `extend:false`，碰撞与实际运动仍沿用普通花瓣的共享流程。
 
-普通花瓣和蛋的每个物理充能共用轨道运动前馈。服务端每帧向 [petal-physics.js](<../shared/petal-physics.js>) 提供目标位置及可选 `target.motion={startX,startY,startVx,startVy,endVx,endVy}`，在名义轨道的世界轴误差空间积分原弹簧，包含花主体平移、切向和向心运动。`PETAL_MOTION` 的刚度300、阻尼8保持现值；提供运动帧时，`maxSpeed=1200` 只限制额外追赶速度及位移，不截断正常公转；没有运动帧的旧调用保留原世界速度上限。帧首和帧末使用同一本帧环距及槽位相位，因此延展、收拢或重排由弹簧误差处理，不作为瞬时携带位移。运动帧只在本次 update 的临时 Map 中传递，不持久化、不加入快照；ring继续发布真实世界速度。吸附仍以名义轨道点感知，实际总位移经过完整范围查询、原扫掠碰撞和防穿透投影。
+普通花瓣和蛋的每个物理充能共用轨道运动前馈。服务端每帧向 [petal-physics.js](<../shared/petal-physics.js>) 提供目标位置及可选 `target.motion={startX,startY,startVx,startVy,endVx,endVy}`，在名义轨道的世界轴误差空间积分原弹簧，包含花主体平移、切向和向心运动。`PETAL_MOTION` 的刚度300、阻尼8保持现值；提供运动帧时，`maxSpeed=1200` 只限制额外追赶速度及位移，不截断正常公转；没有运动帧的旧调用保留原世界速度上限。帧首和帧末使用同一本帧环距及槽位相位，因此延展、收拢或重排由弹簧误差处理，不作为瞬时携带位移。运动帧只在本次 update 的临时 Map 中传递，不持久化、不加入快照；ring继续发布真实世界速度。吸附仍以名义轨道点感知，实际总位移经过完整候选范围查询；接触由共享强力逐步解开，扫掠只守卫高速穿过整圆，不把已重叠条目投影到表面。无接触时保留整步解析弹簧，有接触候选时按接触配置细分并插值同一运动帧。
 
 所有友方共用 [balance 配置](<../shared/config/balance.js>) 的 `ALLY_SIZE_TABLE`，按友方自身稀有度索引（蛋孵化后已经低一阶），不再读取敌对表的当前阶 size。初值独立复制当前八阶尺寸，后续可单独调整；超出表范围沿用最后一项。半径由 `resolveAllyRadius` / `allyRadius` 统一解析：友方默认最低阶半径为 `MOB_BASE_RADIUS × BASE_MOB_SIZE × ALLY_SIZE_TABLE[0]`，公共基础倍率 `BASE_MOB_SIZE` 当前为1；物种声明了私有 `definition.baseSize` 时，沿用其最低阶绝对半径，不重新解释字段单位。最终半径为 `最低阶半径 × (ALLY_SIZE_TABLE[rarity] / ALLY_SIZE_TABLE[0])`，不读取敌对稀有度表。生命、伤害和护甲继续沿用原物种规则，敌对大小解析保持原样。
 
@@ -72,7 +74,17 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 所有实际碰撞体都是圆形。腿、触角、爪和阴影不是额外碰撞箱，不能通过图案轮廓改变碰撞。蜈蚣每节是独立圆形实体，使用恒定节距和圆形碰撞共同约束。
 
-怪物之间（包括友方）的挤推按碰撞圆 `radius²` 分配权重：重叠量为δ时，A退让 `δ × rB² / (rA² + rB²)`，B退让 `δ × rA² / (rA² + rB²)`；等径各让一半，大体型承担更少退让。固定对象不移动。分离沿圆心连线进行，先计算各方在世界边界内能够完成的位移，再将被墙截去的份额补给另一方的剩余容量；双方无空间时保持有界，不新增冲量或切向滑动。多节按各节半径计算，链头驱动与固定节距保留；服务器碰撞与客户端既有链条呈现共用同一对圆修正规则。玩家接触分离和受伤击退仍由各自已有流程处理。
+所有已有实体碰撞对采用 [contact-forces.js](<../shared/contact-forces.js>) 的强接触力，不按整份重叠量直接挪至相切；允许短暂压缩，再逐帧推开。跨类型参数只在 [contact.js](<../shared/config/contact.js>) 的 `CONTACT_MOTION` 调节：`stiffness` 为接触刚度，`normalDamping` 只抵制接近方向速度，`drag` 衰减独立推速，`maxImpulse / maxSpeed` 限制异常响应，`petalWeight` 为全等级共用的花瓣接触权重系数，`maxStep` 用于花瓣接触子步。它们不修改轨道弹簧或吸附配置。
+
+`accumulateCircleContact(a,b,{radiusA,radiusB,fixedA,fixedB,bounds,dt,velocityA,velocityB})` 只累计 `pushVx/pushVy`，不改位置。每对圆每步只注入一次响应，随后 `integrateContactMotion` 按指数衰减积分独立推速；不能在关节循环内重复注力。`velocityA/B` 是可选的真实总世界速度；默认 `body.vx/vy` 表示本步控制/约束速度，再加独立推速，不能用上帧快照速度重复反馈。mob之间（包括友方）的冲量按 `radius²` 逆权重分配：A分担 `rB²/(rA²+rB²)`，B分担 `rA²/(rA²+rB²)`，等径均分、大体型较少。固定对象不动；按当前推速预测本步墙边容量，受限份额转给另一方，积分后清被墙挡住的外向推速，不在墙内储能。
+
+可选 `weightA/weightB` 是半径平方的额外系数，默认都为1；使用系数后以有效权重代替上述 `r²` 分担。`boundsA/boundsB` 默认继承 `bounds`，可单独为null以免限制允许跨地图边缘的花瓣。`dt` 控制本次采样的响应强度，`integrationDtA/integrationDtB` 默认等于dt，只用于预测各自下一次实际积分的墙边容量；mob反冲延后到世界步时，必须传世界步长，不能用花瓣子步高估容量。
+
+花瓣对敌方mob采用双向接触力，普通花瓣、蛋的每枚pop充能及蜈蚣各独立节共用同一流程；固定/训练对象不动。世界为 `advancePetal` 的第七参数传 `{weight, bounds, obstacleStep, onObstacleImpulse}`，分别提供解析后的 `contactWeight`、mob边界、mob下一次统一积分步长与真实碰撞圆推速回调。没有回调的独立静态障碍调用仍视为固定物。花瓣反冲进入自身世界速度，mob反冲累加到真实圆的 `pushVx/pushVy`，留给下一世界步统一积分一次，不能在每个花瓣子步里再次积分mob。查询速度只叠加本花瓣阶段新增的反冲，避免把已进入实际速度的旧推速再次反馈。
+
+花盘对敌方mob仍使用单向障碍受力，不新增与友方、其它花盘或其它花瓣的碰撞。花盘在花瓣模拟前积分接触位移，并将该平移计入目标运动帧；伤害仍使用本步采样过的接触，且跳过已被花瓣击杀的mob。原受伤击退距离转换为独立推速冲量，逐帧释放，死亡/重生清残留推速。快照只发布积分后的实际世界速度，不发布私有推速。
+
+多节按各节半径单独受力。相邻节距仍是连接关节的硬约束，链头驱动保留；关节迭代与碰撞力完全分离。非邻接节段不再被服务端或客户端硬挤开；客户端保留真实软压缩，只重建相邻节距，不以绘图投影替代权威接触力。
 
 模块可以导入低层 [drawing.js](<../shared/content/drawing.js>)，以及不依赖内容目录的 [balance 配置/纯解析](<../shared/config/balance.js>)，不能反向导入 [catalog.js](<../shared/catalog.js>)、按类型查目录的 [balance 适配](<../shared/balance.js>) 或注册器。这会产生“目录加载类型、类型反过来加载目录”的循环。跨类型效果通过引擎传入的上下文接口取得，不要在模块顶层读取全局目录。
 
@@ -153,7 +165,11 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
 }
 ```
 
-这个怪物沿用通用移动、固定 `MOB_AGGRO_RADIUS=207.36` 世界单位的索敌距离、接触伤害、独立生命与掉落。敌对 mob 与友方单位使用相同索敌距离，与种类、稀有度和体型无关；索敌中心与蜈蚣仅逻辑头触发 aggro 的规则保持原样。移动速度默认使用全局 `MOB_BASE_SPEED`；`definition.speed` 可提供全等级固定的私有绝对值覆盖。权重只写在自己的文件，地图不维护一份重复的怪物清单。额外行为在本类型的 `behavior` 中通过上下文实现；例如可用 `spawnMob` 召唤已注册怪物。只有缺少弹体等共享机制时，才单独设计引擎接口，不在客户端或世界主循环加一段 `type === "dewBug"` 特判。
+这个怪物沿用通用移动、由 `MOB_AGGRO_RADIUS` 配置的固定世界单位索敌距离、接触伤害、独立生命与掉落。敌对 mob 与友方单位使用相同索敌距离，与种类、稀有度和体型无关；索敌中心与蜈蚣仅逻辑头触发 aggro 的规则保持原样。
+
+通用仇恨使用 [balance配置](<../shared/config/balance.js>) 的 `MOB_TARGET_LOCK_SECONDS`（当前3秒）。首次从范围内的合法候选随机选择，并锁到本次截止时间；期间即使其他目标更近也不切换、不延长截止。到期有其他候选时随机换一个，只有原目标则继续并开始新一轮锁定。目标死亡、离开范围、断线或变为不合法阵营时立即重选；友方远离主人需要召回时优先召回并清锁。候选按实体去重，不按碰撞圆重复加权；训练假人仍是友方合法目标，静止物种不因此开始移动。仇恨目标及截止时间只存于服务端运行态，不加入快照或存档。
+
+移动速度默认使用全局 `MOB_BASE_SPEED`；`definition.speed` 可提供全等级固定的私有绝对值覆盖。权重只写在自己的文件，地图不维护一份重复的怪物清单。额外行为在本类型的 `behavior` 中通过上下文实现；例如可用 `spawnMob` 召唤已注册怪物。只有缺少弹体等共享机制时，才单独设计引擎接口，不在客户端或世界主循环加一段 `type === "dewBug"` 特判。
 
 ## 特殊行为与上下文
 

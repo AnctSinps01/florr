@@ -64,16 +64,18 @@ test("a newly split chain does not interpolate a link from its former root", () 
   assert.deepEqual(entities.map(entity => entity.partIndex), [3, 4]);
 });
 
-test("same-chain nonadjacent circles separate without breaking adjacent links", () => {
+test("chain presentation keeps adjacent links without hiding nonadjacent soft contacts", () => {
   const entities = [circle("head", 0, 500, 500), circle("body", 1, 560, 500),
     circle("tail", 2, 500, 500)];
+  const before = structuredClone(entities);
   reconcileCircleChains({ entities, previous: new Map(), next: new Map(), t: 0.5, bounds });
-  for (let i = 0; i < entities.length; i++) for (let j = i + 1; j < entities.length; j++)
-    assert.ok(separation(entities[i], entities[j]) >= 60 - 0.01, `circles ${i}/${j} intersect`);
   near(separation(entities[0], entities[1]), 60, 0.01);
   near(separation(entities[1], entities[2]), 60, 0.01);
-  near(entities[0].x, 500);
-  near(entities[0].y, 500);
+  near(separation(entities[0], entities[2]), 0, 0.01);
+  for (let i = 0; i < entities.length; i++) {
+    near(entities[i].x, before[i].x);
+    near(entities[i].y, before[i].y);
+  }
 });
 
 test("world-edge link reconstruction preserves both boundaries and circular distance", () => {

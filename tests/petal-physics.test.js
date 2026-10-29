@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   advancePetal,
-  projectPetalOutside,
   resolvePetalContact,
   PETAL_ATTRACTION,
   petalAttraction,
@@ -11,6 +10,8 @@ import {
 import { GameWorld } from "../server/world.js";
 import { freshProfile } from "../server/store.js";
 import { petalStats } from "../shared/catalog.js";
+import { PETAL_ORBIT } from "../shared/config/petals.js";
+import { CONTACT_MOTION } from "../shared/contact-forces.js";
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -64,23 +65,20 @@ test("configured attraction range scales with petal radius without moving the mo
   assert.equal(pull.y, 0);
 });
 
-test("contact cancels inward normal velocity and preserves all tangential velocity", () => {
+test("contact adds a finite normal impulse without changing position or tangential velocity", () => {
   const mob = { id: "m", x: 0, y: 0, radius: 30 };
-  const body = { x: 37, y: 0, vx: -80, vy: 57 };
-  const contacts = new Set();
-  resolvePetalContact(body, mob, 8, contacts);
-  assert.ok(distance(body, mob) >= 38);
-  assert.equal(body.vx, 0);
+  const body = { x: 37, y: 0, vx: -80, vy: 57 }, contacts = new Set();
+  resolvePetalContact(body, mob, 8, contacts, CONTACT_MOTION.maxStep);
+  assert.equal(body.x, 37); assert.equal(body.y, 0);
+  assert.ok(body.vx > -80);
   assert.equal(body.vy, 57);
   assert.ok(contacts.has("m"));
-  const n = Math.SQRT1_2;
-  const diagonal = { x: 25, y: 25, vx: -80 * n - 57 * n, vy: -80 * n + 57 * n };
-  resolvePetalContact(diagonal, mob, 8);
-  assert.ok(Math.abs(diagonal.vx * n + diagonal.vy * n) < 1e-10);
-  assert.ok(Math.abs(-diagonal.vx * n + diagonal.vy * n - 57) < 1e-10);
+  const untouched = { x: 37, y: 0, vx: -80, vy: 57 };
+  resolvePetalContact(untouched, mob, 8, new Set(), 0);
+  assert.deepEqual(untouched, { x: 37, y: 0, vx: -80, vy: 57 });
 });
 
-test("a target inside a monster pulls the petal around its surface without penetrating", () => {
+test("strong attraction compresses contact without reaching the monster center", () => {
   const mob = { id: "m", x: 0, y: 0, radius: 30 },
     body = { x: -50, y: -35, vx: 0, vy: 0 };
   const target = { x: 12, y: 0 };
@@ -89,10 +87,8 @@ test("a target inside a monster pulls the petal around its surface without penet
     lastAngle = null;
   for (let i = 0; i < 360; i++) {
     const hit = advancePetal(body, target, [mob], 8, 1 / 120);
-    assert.ok(
-      distance(body, mob) >= 38 - 1e-6,
-      `penetration at ${i}: ${distance(body, mob)}`,
-    );
+    assert.ok(distance(body, mob) > mob.radius / 2, `excessive compression at ${i}`);
+    assert.ok([body.x, body.y, body.vx, body.vy].every(Number.isFinite));
     if (hit.size) {
       contacts++;
       const angle = Math.atan2(body.y, body.x);
@@ -120,20 +116,23 @@ test("swept contact prevents a fast petal crossing a whole monster in one tick",
     damping: 0,
   });
   assert.ok(contacts.has("m"));
-  assert.ok(body.x <= -38);
-  assert.ok(Math.abs(body.vx) < 1e-8);
+  assert.ok(body.x < 0);
+  assert.ok(body.vx < 1200);
+  assert.ok([body.x, body.y, body.vx, body.vy].every(Number.isFinite));
 });
 
-test("neighboring inflated hitboxes do not trap a petal inside either monster", () => {
-  const mobs = [
-    { id: "a", x: 0, y: 0, radius: 30 },
-    { id: "b", x: 60, y: 0, radius: 30 },
-  ];
-  const body = { x: 30, y: 0, vx: 0, vy: 25 },
-    contacts = new Set();
-  projectPetalOutside(body, mobs, 8, contacts);
-  assert.ok(mobs.every((m) => distance(body, m) >= 38 - 1e-6));
-  assert.ok(contacts.size === 2);
+test("pre-existing overlaps move outward gradually and zero time never projects", () => {
+  const mob = { id: "a", x: 0, y: 0, radius: 30 };
+  const body = { x: 20, y: 0, vx: 0, vy: 0 }, target = { x: 20, y: 0 };
+  const options = { ...PETAL_MOTION, stiffness: 0, damping: 0,
+    attraction: { range: 0, weight: 0 } };
+  const before = { ...body };
+  assert.ok(advancePetal(body, target, [mob], 8, 0, options).has(mob.id));
+  assert.equal(body.x, before.x); assert.equal(body.vx, before.vx);
+  advancePetal(body, target, [mob], 8, CONTACT_MOTION.maxStep / 4, options);
+  assert.ok(body.x > 20 && body.x < 38);
+  for (let i = 0; i < 100; i++) advancePetal(body, target, [mob], 8, CONTACT_MOTION.maxStep, options);
+  assert.ok(body.x > 38);
 });
 
 test("analytic spring gives matching 25Hz and 100Hz free trajectories", () => {
@@ -157,19 +156,18 @@ function fixture() {
   player.y = 1500;
   player.angle = 0;
   const petal = player.petals[0];
-  petal.x = 1868;
+  petal.x = player.x + PETAL_ORBIT.normal;
   petal.y = 1500;
   return { world, player, petal };
 }
 
-test("world combat deals damage while a ready petal remains outside the monster hitbox", () => {
+test("world combat deals damage during finite soft compression", () => {
   const { world, player, petal } = fixture(),
     mob = world.spawnMob("cactus", 0, { x: 1880, y: 1500 });
-  const r = petalStats("rock", 0).radius;
   for (let i = 0; i < 15; i++) {
     world.input(player, { x: 0, y: 0, stance: "neutral" });
     world.update(1 / 30);
-    assert.ok(!petal.ready || distance(petal, mob) >= mob.radius + r - 1e-6);
+    assert.ok([petal.x, petal.y, petal.vx, petal.vy].every(Number.isFinite));
   }
   assert.ok(mob.hp < mob.maxHp, "surface contact must still deal damage");
   assert.ok(petal.hp < petal.maxHp, "surface contact must consume durability");
@@ -180,7 +178,7 @@ test("stance changes pull petals out gradually instead of teleporting to the att
   world.input(player, { x: 0, y: 0, stance: "attack" });
   world.update(1 / 30);
   const first = distance(player, petal);
-  assert.ok(first > 68 && first < 90, `first radius ${first}`);
+  assert.ok(first > PETAL_ORBIT.normal && first < PETAL_ORBIT.attack, `first radius ${first}`);
   for (let i = 0; i < 30; i++) {
     world.input(player, { x: 0, y: 0, stance: "attack" });
     world.update(1 / 30);
@@ -196,5 +194,5 @@ test("respawn clears old petal momentum and initializes the new orbit", () => {
   world.respawn(player);
   assert.equal(player.petals[0].vx, 0);
   assert.equal(player.petals[0].vy, 0);
-  assert.ok(Math.abs(distance(player, player.petals[0]) - 68) < 1e-7);
+  assert.ok(Math.abs(distance(player, player.petals[0]) - PETAL_ORBIT.normal) < 1e-7);
 });

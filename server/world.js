@@ -21,10 +21,11 @@ import { SpatialIndex } from "../shared/spatial-index.js";
 import { PETAL_ORBIT } from "../shared/config/petals.js";
 import { TICK_SECONDS, DROP_FLIGHT_SECONDS, SNAPSHOT_VIEW_MARGIN,
   TRAINING_DPS_RESET_SECONDS, TRAINING_DPS_MIN_SECONDS, PETAL_COMBAT_HITS } from "../shared/simulation.js";
-import { FLOWER_RADIUS, PLAYER_PICKUP_RADIUS, PLAYER_BASE_SPEED, PLAYER_HIT_KNOCKBACK_DISTANCE, MOB_AGGRO_RADIUS, MOB_BASE_SPEED,
-  PLAYER_BODY_HIT_INTERVAL, ALLY_RECALL_RADIUS, ALLY_FOLLOW_DISTANCE, ALLY_MOB_COMBAT_STEPS, mobStats, allyRadius, mobXp } from "../shared/balance.js";
+import { FLOWER_RADIUS, PLAYER_PICKUP_RADIUS, PLAYER_BASE_SPEED, PLAYER_HIT_KNOCKBACK_DISTANCE, PLAYER_RESPAWN_INVULNERABILITY_SECONDS, MOB_AGGRO_RADIUS, MOB_TARGET_LOCK_SECONDS, MOB_BASE_SPEED,
+  PLAYER_BODY_HIT_INTERVAL, ALLY_RECALL_RADIUS, ALLY_FOLLOW_DISTANCE, ALLY_MOB_COMBAT_STEPS, NATURAL_SPAWN_RARITY_CHANCES, mobStats, allyRadius, mobXp } from "../shared/balance.js";
 
 import { mobCircles, resolveMobCrowds } from "../shared/mob-bodies.js";
+import { accumulateCircleContact, integrateContactMotion, CONTACT_MOTION } from "../shared/contact-forces.js";
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -121,6 +122,8 @@ export class GameWorld {
       hp: 100,
       maxHp: 100,
       alive: true,
+      vx: 0, vy: 0,
+      pushVx: 0, pushVy: 0,
       angle: this.random() * TAU,
       stance: "neutral",
       input: { x: 0, y: 0 },
@@ -422,12 +425,15 @@ export class GameWorld {
     p.x = WORLD.spawn.x;
     p.y = WORLD.spawn.y;
     p.alive = true;
+    p.vx = p.vy = p.pushVx = p.pushVy = 0;
+    p.previousX = p.x;
+    p.previousY = p.y;
     p.input = { x: 0, y: 0 };
     p.stance = "neutral";
     this.rebuildPetals(p, false,
       new Set(p.profile.loadout.map((_, slot) => slot)));
     p.hp = p.maxHp;
-    p.invulnerableUntil = 0;
+    p.invulnerableUntil = this.time + PLAYER_RESPAWN_INVULNERABILITY_SECONDS;
     this.emit({ type: "notice", text: "在花园重生。背包和经验已保留。" }, p.id);
   }
   spawnMob(type, rarity, position, { encounterId, eggOwner, eggSlot, eggCharge, eggType, eggRarity } = {}) {
@@ -444,14 +450,22 @@ export class GameWorld {
         (x - WORLD.spawn.x) / (WORLD.width - WORLD.spawn.x),
         (y - WORLD.spawn.y) / (WORLD.height - WORLD.spawn.y),
       ), 0, 1);
-      const roll = this.random();
-      rarity = clamp(
-        biome.rarityBase +
-          (roll > 0.94 ? 3 : roll > 0.78 ? 2 : roll > 0.45 ? 1 : 0) +
-          (distance > 0.8 ? 1 : 0),
-        0,
-        RARITIES.length - 1,
-      );
+      const { ultra, super: superChance } = NATURAL_SPAWN_RARITY_CHANCES;
+      const highTierChance = ultra + superChance;
+      let roll = this.random();
+      if (roll < superChance) rarity = RARITIES.length - 1;
+      else if (roll < highTierChance) rarity = RARITIES.length - 2;
+      else {
+        // 将剩余抽样区间重新映射到 0～1，保持原地区条件分布。
+        roll = (roll - highTierChance) / (1 - highTierChance);
+        rarity = clamp(
+          biome.rarityBase +
+            (roll > 0.94 ? 3 : roll > 0.78 ? 2 : roll > 0.45 ? 1 : 0) +
+            (distance > 0.8 ? 1 : 0),
+          0,
+          RARITIES.length - 1,
+        );
+      }
     }
     if (!MOB_TYPES[type]) throw new Error(`Unknown mob type: ${type}`);
     const stats = mobStats(type, rarity);
@@ -679,21 +693,32 @@ export class GameWorld {
     for (const record of current) spatial.index.update(record.circle, record);
     spatial.records.set(mob, current);
   }
+  selectAggroTarget(m, candidates) {
+    const previous = m.aggroTarget;
+    if (previous && candidates.has(previous) && this.time < m.aggroTargetUntil)
+      return previous;
+    const choices = [...candidates];
+    if (choices.length > 1 && candidates.has(previous))
+      choices.splice(choices.indexOf(previous), 1);
+    const target = choices.length === 1 ? choices[0]
+      : choices.length ? choices[Math.floor(this.random() * choices.length)] : null;
+    m.aggroTarget = target;
+    m.aggroTargetUntil = target ? this.time + MOB_TARGET_LOCK_SECONDS : 0;
+    return target;
+  }
   simulateAlly(m, dt, spatial = this.rebuildMobIndex()) {
     const base = MOBS[m.type],
       owner = this.players.get(m.eggOwner),
-      speed = base.speed ?? MOB_BASE_SPEED;
-    let target = null,
-      best = MOB_AGGRO_RADIUS ** 2;
-    for (const { mob: other, circle } of spatial.index.queryCircle(m.x, m.y, Math.sqrt(best))) {
-      if (other.ally || other.id === m.id || !this.mobs.has(other.id)) continue;
-      const d = dist2(circle, m);
-      if (d < best) {
-        target = other;
-        best = d;
+      speed = base.speed ?? MOB_BASE_SPEED,
+      ownerDistance = owner ? dist2(owner, m) : Infinity,
+      candidates = new Set();
+    if (!(owner && ownerDistance > ALLY_RECALL_RADIUS ** 2)) {
+      for (const { mob: other, circle } of spatial.index.queryCircle(m.x, m.y, MOB_AGGRO_RADIUS)) {
+        if (other.ally || other.id === m.id || !this.mobs.has(other.id)) continue;
+        if (dist2(circle, m) < MOB_AGGRO_RADIUS ** 2) candidates.add(other);
       }
     }
-    const ownerDistance = owner ? dist2(owner, m) : Infinity;
+    const target = this.selectAggroTarget(m, candidates);
     let desired = null;
     if (owner && ownerDistance > ALLY_RECALL_RADIUS ** 2) {
       desired = Math.atan2(owner.y - m.y, owner.x - m.x);
@@ -733,9 +758,27 @@ export class GameWorld {
   }
   simulatePetals(living, dt, spatial = this.rebuildMobIndex(), orbitMotions = null) {
     const hits = Math.max(1, Math.floor(PETAL_COMBAT_HITS) || 1);
+    const pushBefore = new Map();
     const query = (x, y, radius) => spatial.index.queryCircle(x, y, radius)
       .filter(({ mob }) => !mob.ally && this.mobs.has(mob.id))
-      .map(({ mob, circle }) => circle === mob ? circle : { ...circle, id: mob.id });
+      .map(({ mob, circle }) => {
+        const pushX = circle.pushVx || 0, pushY = circle.pushVy || 0;
+        if (!pushBefore.has(circle)) pushBefore.set(circle, { x: pushX, y: pushY });
+        const before = pushBefore.get(circle);
+        return { id: mob.id, x: circle.x, y: circle.y, radius: circle.radius,
+          pushVx: pushX, pushVy: pushY, contactBody: circle,
+          fixed: !!MOBS[mob.type].training || MOBS[mob.type].speed <= 0,
+          // Snapshot velocities already contain this tick's integrated motion.
+          // Only impulses added during this petal phase belong on top of them.
+          vx: (circle.vx || 0) + pushX - before.x,
+          vy: (circle.vy || 0) + pushY - before.y };
+      });
+    const onObstacleImpulse = (obstacle, dx, dy) => {
+      if (obstacle.fixed || !this.mobs.has(obstacle.id)) return;
+      const circle = obstacle.contactBody;
+      circle.pushVx = (circle.pushVx || 0) + dx;
+      circle.pushVy = (circle.pushVy || 0) + dy;
+    };
     for (const p of living) {
       if (!p.alive) continue;
       for (const petal of p.petals) {
@@ -745,7 +788,8 @@ export class GameWorld {
           const unitKey = petalUnitKey(petal, body);
           // Every physical unit advances once, then shares that contact set.
           const contacts = advancePetal(body,
-            { x: body.targetX, y: body.targetY, motion: orbitMotions?.get(body) }, query, stats.radius, dt);
+            { x: body.targetX, y: body.targetY, motion: orbitMotions?.get(body) }, query, stats.radius, dt,
+            undefined, { weight: stats.contactWeight, bounds: WORLD, obstacleStep: dt, onObstacleImpulse });
           const targets = [...contacts].map(id => this.mobs.get(id))
             .filter(mob => mob && !mob.ally);
           combat:
@@ -805,45 +849,60 @@ export class GameWorld {
       }
     }
   }
-  resolveBodyContacts(living) {
+  collectBodyContacts(living, dt = 0) {
+    const contacts = [];
     for (const m of this.mobs.values()) {
       if (m.ally) continue;
       for (const p of living) {
         if (!p.alive) continue;
         for (const circle of mobCircles(m)) {
           if (dist2(circle, p) >= (circle.radius + FLOWER_RADIUS) ** 2) continue;
-          if (this.time - p.lastBodyHit >= PLAYER_BODY_HIT_INTERVAL) {
-            p.lastBodyHit = this.time;
-            this.damageMob(m, p.bodyDamage || 0, p, "body");
-            if (!this.mobs.has(m.id)) break;
-          }
-          const angle = Math.atan2(p.y - circle.y, p.x - circle.x);
-          const overlap = circle.radius + FLOWER_RADIUS - Math.sqrt(dist2(circle, p));
-          p.x = clamp(p.x + Math.cos(angle) * overlap * 0.7,
-            FLOWER_RADIUS, WORLD.width - FLOWER_RADIUS);
-          p.y = clamp(p.y + Math.sin(angle) * overlap * 0.7,
-            FLOWER_RADIUS, WORLD.height - FLOWER_RADIUS);
-          if (m.lastHit.get(p.id) === this.tick || p.invulnerableUntil > this.time) continue;
-          const damage = mobStats(m.type, m.rarity).damage * (p.stance === "defend" ? 0.6 : 1);
-          p.hp -= damage;
-          if (damage > 0) {
-            p.x = clamp(p.x + Math.cos(angle) * PLAYER_HIT_KNOCKBACK_DISTANCE,
-              FLOWER_RADIUS, WORLD.width - FLOWER_RADIUS);
-            p.y = clamp(p.y + Math.sin(angle) * PLAYER_HIT_KNOCKBACK_DISTANCE,
-              FLOWER_RADIUS, WORLD.height - FLOWER_RADIUS);
-          }
-          m.lastHit.set(p.id, this.tick);
-          this.emit({ type: "hit", x: p.x, y: p.y, damage: round(damage), kind: "player", id: p.id });
-          if (p.hp <= 0) {
-            p.hp = 0; p.alive = false; p.deathTime = this.time;
-            p.input = { x: 0, y: 0 };
-            p.vx = p.vy = 0;
-            p.previousX = p.x;
-            p.previousY = p.y;
-            this.clearPlayerAllies(p);
-            this.emit({ type: "death", id: p.id });
-          }
+          // Preserve the original one-way obstacle relationship. Only the flower
+          // receives contact motion; friendly mobs remain outside this pair set.
+          const contact = accumulateCircleContact(p, circle, {
+            radiusA: FLOWER_RADIUS, radiusB: circle.radius, fixedB: true,
+            bounds: WORLD, dt,
+            velocityA: {
+              x: (dt > 0 ? (p.x - p.previousX) / dt : 0) + (p.pushVx || 0),
+              y: (dt > 0 ? (p.y - p.previousY) / dt : 0) + (p.pushVy || 0),
+            },
+            velocityB: { x: circle.vx || 0, y: circle.vy || 0 },
+          });
+          if (contact) contacts.push({ mob: m, player: p, ...contact });
         }
+      }
+    }
+    return contacts;
+  }
+  resolveBodyContacts(living, contacts = null) {
+    // Keep the contacts sampled before motion. A strong response may already
+    // have separated a pair; that must not erase this step's combat contact.
+    for (const { mob: m, player: p, nx, ny } of contacts ?? this.collectBodyContacts(living)) {
+      if (!p.alive || !this.mobs.has(m.id)) continue;
+      if (this.time - p.lastBodyHit >= PLAYER_BODY_HIT_INTERVAL) {
+        p.lastBodyHit = this.time;
+        this.damageMob(m, p.bodyDamage || 0, p, "body");
+        if (!this.mobs.has(m.id)) continue;
+      }
+      if (m.lastHit.get(p.id) === this.tick || p.invulnerableUntil > this.time) continue;
+      const damage = mobStats(m.type, m.rarity).damage * (p.stance === "defend" ? 0.6 : 1);
+      p.hp -= damage;
+      if (damage > 0) {
+        // Exponential drag integrates this impulse to the existing configured
+        // knockback distance, instead of moving that entire distance at once.
+        p.pushVx += nx * PLAYER_HIT_KNOCKBACK_DISTANCE * CONTACT_MOTION.drag;
+        p.pushVy += ny * PLAYER_HIT_KNOCKBACK_DISTANCE * CONTACT_MOTION.drag;
+      }
+      m.lastHit.set(p.id, this.tick);
+      this.emit({ type: "hit", x: p.x, y: p.y, damage: round(damage), kind: "player", id: p.id });
+      if (p.hp <= 0) {
+        p.hp = 0; p.alive = false; p.deathTime = this.time;
+        p.input = { x: 0, y: 0 };
+        p.vx = p.vy = p.pushVx = p.pushVy = 0;
+        p.previousX = p.x;
+        p.previousY = p.y;
+        this.clearPlayerAllies(p);
+        this.emit({ type: "death", id: p.id });
       }
     }
   }
@@ -994,7 +1053,8 @@ export class GameWorld {
       const base = MOBS[m.type];
       const behavior = MOB_TYPES[m.type].behavior;
       if (m.ally) {
-        this.simulateAlly(m, dt, spatial);
+        if (behavior?.update?.(this.contentContext(m, { dt, living })) !== true)
+          this.simulateAlly(m, dt, spatial);
         this.refreshMobIndex(spatial, m);
         continue;
       }
@@ -1005,21 +1065,17 @@ export class GameWorld {
         m.y = m.homeY;
         m.angle = 0;
       } else {
-        let target = null,
-          best = MOB_AGGRO_RADIUS ** 2;
-        const range = Math.sqrt(best);
+        const candidates = new Set();
         for (const circle of mobCircles(m)) {
-          for (const p of playerIndex.queryCircle(circle.x, circle.y, range)) {
-            if (!p.alive) continue;
-            const d = dist2(circle, p);
-            if (d < best) { target = p; best = d; }
+          for (const p of playerIndex.queryCircle(circle.x, circle.y, MOB_AGGRO_RADIUS)) {
+            if (p.alive && dist2(circle, p) < MOB_AGGRO_RADIUS ** 2) candidates.add(p);
           }
-          for (const { mob: other } of spatial.index.queryCircle(circle.x, circle.y, range)) {
+          for (const { mob: other } of spatial.index.queryCircle(circle.x, circle.y, MOB_AGGRO_RADIUS)) {
             if (!other.ally || other.id === m.id || !this.mobs.has(other.id)) continue;
-            const d = dist2(circle, other);
-            if (d < best) { target = other; best = d; }
+            if (dist2(circle, other) < MOB_AGGRO_RADIUS ** 2) candidates.add(other);
           }
         }
+        const target = this.selectAggroTarget(m, candidates);
         const previousAngle = m.angle;
         m.aggro = !!target;
         let speed = base.speed ?? MOB_BASE_SPEED;
@@ -1077,6 +1133,12 @@ export class GameWorld {
     }
     for (const [type, entities] of constraintGroups)
       MOB_TYPES[type].behavior.constraints(this.contentContext(undefined, { entities, allEntities: this.mobs, definition: MOBS[type], dt }));
+    // Control/constraint velocity is separate from persistent contact velocity.
+    // Publish actual world velocity only after contact integration below.
+    for (const m of this.mobs.values()) for (const circle of mobCircles(m)) {
+      circle.vx = dt > 0 ? (circle.x - (circle.previousX ?? circle.x)) / dt : 0;
+      circle.vy = dt > 0 ? (circle.y - (circle.previousY ?? circle.y)) / dt : 0;
+    }
     const allyContacts = new Map();
     resolveMobCrowds([...this.mobs.values()], WORLD,
       m => !!MOBS[m.type].training || MOBS[m.type].speed <= 0,
@@ -1085,16 +1147,38 @@ export class GameWorld {
           mob = ally === a ? b : a;
         if (!ally || !mob || mob.ally) return;
         allyContacts.set(`${ally.id}:${mob.id}`, [ally, mob]);
-      });
+      }, { dt });
     this.resolveAllyCombats(allyContacts);
     for (const m of this.mobs.values()) {
       m.vx = dt > 0 ? (m.x - m.previousX) / dt : 0;
       m.vy = dt > 0 ? (m.y - m.previousY) / dt : 0;
     }
-    // Constraints/crowds move circles collectively; refresh before petal queries.
+    const bodyContacts = this.collectBodyContacts(living, dt);
+    for (const p of living) {
+      const { dx, dy } = integrateContactMotion(p, dt, WORLD, FLOWER_RADIUS);
+      if (dx === 0 && dy === 0) continue;
+      // Contact translation is part of the flower's nominal motion, not an
+      // extra spring error or a hard post-physics correction of its petals.
+      for (const item of p.petals) {
+        if (!item) continue;
+        for (const body of (item.egg ? item.charges : [item])) {
+          const motion = orbitMotions.get(body);
+          if (!motion) continue;
+          body.targetX += dx;
+          body.targetY += dy;
+          if (dt > 0) {
+            motion.endVx += dx / dt;
+            motion.endVy += dy / dt;
+          }
+        }
+      }
+    }
+    // Contact motion and link constraints have finished before petal queries.
     const combatSpatial = this.rebuildMobIndex();
     this.simulatePetals(living, dt, combatSpatial, orbitMotions);
-    this.resolveBodyContacts(living);
+    // Petal reactions stay in mob push velocity for its next world step.
+    // Do not integrate mobs again here or publish pending push as actual motion.
+    this.resolveBodyContacts(living, bodyContacts);
     for (const p of living) {
       if (!p.alive) { p.vx = p.vy = 0; continue; }
       p.vx = dt > 0 ? (p.x - p.previousX) / dt : 0;

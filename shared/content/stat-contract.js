@@ -4,7 +4,7 @@ export const PETAL_STAT_FIELDS = Object.freeze([
 ]);
 const positiveFields = { petals: ["hp", "reload", "radius"], mobs: ["hp"] };
 const nonnegativeFields = {
-  petals: ["damage", "heal", "bonusHp", "poison", "speed", "spin", "pickupRadius", "pickupRadiusPerRarity"],
+  petals: ["damage", "heal", "bonusHp", "poison", "speed", "spin", "pickupRadius", "pickupRadiusPerRarity", "contactWeight"],
   mobs: ["damage", "speed", "xp"],
 };
 

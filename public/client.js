@@ -14,7 +14,6 @@ import { createUIState, PANEL_IDS } from "/ui-state.js";
 import { PendingCommands, CraftReceipts, requestProfileSync } from "/commands.js";
 import { rarityColor } from "/shared/rarities.js";
 import { TALENT_NODES, talentState } from "/shared/talents.js";
-import { projectPetalOutside, PETAL_MOTION } from "/shared/petal-physics.js";
 import { FLOWER_RADIUS, MOB_BASE_RADIUS } from "/shared/balance.js";
 import { compactStat } from "/shared/format.js";
 import { drawExpandedBiomeDetail } from "/expanded-content-art.js";
@@ -159,7 +158,7 @@ function queueMobDeath(e) {
     flash: effects.flashStrength("mob", id, undefined, now) });
   deadMobIds.set(id, now + 2000);
 }
-function updatePetalDeaths(players, now, obstacles) {
+function updatePetalDeaths(players, now) {
   const seen = new Set();
   for (const player of players) {
     player.ring = (player.ring || []).filter(petal => {
@@ -188,15 +187,13 @@ function updatePetalDeaths(players, now, obstacles) {
       // an independent centipede segment or its still-visible death model.
       const circle = visibleMobs.get(death.contact.id) ||
         mobDeaths.get(death.contact.id)?.model || death.contact;
-      const reach = circle.radius + death.radius + PETAL_MOTION.skin;
-      targetX = circle.x + death.nx * reach;
-      targetY = circle.y + death.ny * reach;
+      targetX = circle.x + death.contactOffsetX;
+      targetY = circle.y + death.contactOffsetY;
     }
     const travel = clamp(death.progress / PETAL_DEATH.contactTravelRatio, 0, 1);
     const approach = 1 - (1 - travel) ** 2;
     death.x = lerp(death.startX, targetX, approach);
     death.y = lerp(death.startY, targetY, approach);
-    projectPetalOutside(death, obstacles, death.radius);
   }
 }
 function notePetalDestruction(e) {
@@ -216,13 +213,11 @@ function queuePetalDeath(key, petal, now, event) {
     Number.isFinite(contact?.radius) && contact.radius > 0;
   const targetX = Number.isFinite(event.x) ? event.x : petal.x,
     targetY = Number.isFinite(event.y) ? event.y : petal.y;
-  const dx = targetX - (contact?.x ?? targetX),
-    dy = targetY - (contact?.y ?? targetY), length = Math.hypot(dx, dy);
   petalDeaths.set(key, { petal, x: petal.x, y: petal.y,
     startX: petal.x, startY: petal.y, targetX, targetY,
     contact: hasContact ? { ...contact } : null,
-    nx: length > 1e-8 ? dx / length : 1,
-    ny: length > 1e-8 ? dy / length : 0,
+    contactOffsetX: hasContact ? targetX - contact.x : 0,
+    contactOffsetY: hasContact ? targetY - contact.y : 0,
     radius: petalStats(petal.type, petal.rarity).radius,
     snapshotTick: snapshot?.tick,
     born: now, progress: 0, poseTime: prefs.motion ? 0 : sceneTime });
@@ -791,7 +786,7 @@ function renderInventory() {
   }
 }
 function renderCraft() {
-  let preview = "选择材料", info = "堆叠数量达到5后可移入；每次普通点击+5，Shift 点击移入全部同类同等级材料。",
+  let preview = "选择材料", info = "未装备总数满5可移入；普通点击最多移入5张，余量不足5时全部移入。Shift 点击移入全部同类同等级材料。",
     disabled = true, label = craftRequest ? "正在合成…" : "合成";
   if (craftMaterial) {
     const { type, rarity, count: n, all } = craftMaterial, chance = CRAFT_CHANCE[rarity];
@@ -828,12 +823,13 @@ function stageCraftMaterial(petal, all = false, originRect) {
   const available = craftAvailable(petal.type, petal.rarity);
   if (available < 5) return;
   const same = craftMaterial?.type === petal.type && craftMaterial.rarity === petal.rarity;
-  if (!same && craftMaterial) releaseCraftMaterial();
   const previousCount = same ? craftMaterial.count : 0,
-    nextCount = all
-      ? available
-      : previousCount + 5 <= available ? previousCount + 5 : previousCount;
+    returning = ui?.craftReturningCount?.(petal.type, petal.rarity) || 0,
+    remaining = Math.max(0, available - previousCount - returning),
+    nextCount = all ? available : previousCount + Math.min(5, remaining);
+  if (!all && remaining === 0) return;
   if (same && nextCount === previousCount && craftMaterial.all === !!all) return;
+  if (!same && craftMaterial) releaseCraftMaterial();
   const material = { type: petal.type, rarity: petal.rarity, count: nextCount, all: !!all };
   craftMaterial = material;
   if (nextCount > previousCount) ui?.animateCraftStage?.(material, originRect, nextCount - previousCount);
@@ -1655,21 +1651,9 @@ function frame(now) {
     visibleMobs.clear();
     for (const m of mobs) visibleMobs.set(m.id, m);
     drops = effects.getDrops(now);
-    const mobObstacles = mobs.filter(mob => !mob.ally && !mob.egg).flatMap(mobCircles);
-    for (const player of players) {
-      if (!player.alive) continue;
-      // 环上条目是统一的运动/绘制来源；槽位 petals 只提供装备和冷却状态。
-      // 普通花瓣和多充能花瓣都使用同一时间轴采样与圆形防穿透投影。
-      for (const petal of player.ring || []) {
-        if (petal?.ready && petal.hp > 0)
-          projectPetalOutside(
-            petal,
-            mobObstacles,
-            petalStats(petal.type, petal.rarity).radius,
-          );
-      }
-    }
-    updatePetalDeaths(players, now, mobObstacles);
+    // Ring entries share authoritative soft-contact motion and timeline sampling.
+    // Do not project sampled overlaps away on the client.
+    updatePetalDeaths(players, now);
     renderedPlayer = players.find((p) => p.id === myId) || renderedPlayer;
     if (renderedPlayer) {
       const k = 1 - Math.exp(-dt * CLIENT_TIMING.cameraFollowRate);

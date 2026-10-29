@@ -45,7 +45,7 @@
 
 ## 发送队列与失败处理
 
-[delivery.js](<../server/delivery.js>) 将业务消息与可丢弃视觉消息分开。业务 FIFO 在背压期间保留，资料 dirty 仅在成功入队后清除。命中、死亡模型及升级特效受末尾200条裁剪；掉卡出生 `dropSpawn` 和拾卡 `pickup` 均向拥有者可靠投递，不参与该裁剪，也不因未发送业务积压被丢弃。业务结果、死亡状态通知、聊天和 notice 同样不进入该裁剪通道。
+[delivery.js](<../server/delivery.js>) 将业务消息与可丢弃视觉消息分开。业务 FIFO 在背压期间保留，资料 dirty 仅在成功入队后清除。仅命中与升级特效受末尾200条裁剪；mob死亡 `kill`、掉卡出生 `dropSpawn` 和拾卡 `pickup` 均向相关接收者可靠投递，不参与该裁剪，也不因未发送业务积压被丢弃。`kill` 保留完整模型字段，客户端继续用原死亡模型动画；不能因为事件同时触发资料和掉卡业务排队就将其当粒子丢弃。业务结果、死亡状态通知、聊天和 notice 同样不进入该裁剪通道。
 
 可靠队列头交给 WebSocket 后，直到发送回调成功才释放；只有这一条在飞、没有未发送业务积压且未达背压门槛时，后续视觉消息可以按 WebSocket 顺序继续发送。不能把等待正常异步回调误当作拥堵并丢弃同轮视觉事件。
 
@@ -78,7 +78,7 @@
 - `petals` 是槽位元数据：`type,rarity,slot,hp,maxHp,ready,cooldown,hurtAt` 和 `cardDurability,reloadDuration,reloadCooldown,cardDurabilityDiscrete` 等卡面信息；不再承载运动坐标。
 - `ring` 是唯一可绘制花瓣运动数据：稳定 `key/unitKey`，普通为槽号字符串，多充能为 `slot:index`；包含 `type,rarity,slot,x,y,vx,vy,hp,maxHp,hurtAt,ready`，多充能可带 chargeIndex/ring 标志。
 
-所有 ring 条目共用采样、出生过渡和圆形防穿透投影。已消失成员不从旧快照复活；槽位不再重复采样。白闪身份为 `['petal', ownerId, String(unitKey)]`，不把同槽不同充能混在一起；怪物为 `['mob', id]`。
+所有 ring 条目共用采样和出生过渡，直接显示服务端接触力产生的位置，允许短暂接触压缩，不再做圆形硬挤出；蜈蚣客户端也只重建相邻关节，不将非邻接圆硬投影分离。花盘、mob的 `pushVx/pushVy` 仅在服务端运行态保存，发布的 `vx/vy` 是本步总位移所得真实世界速度。已消失成员不从旧快照复活；槽位不再重复采样。白闪身份为 `['petal', ownerId, String(unitKey)]`，不把同槽不同充能混在一起；怪物为 `['mob', id]`。
 
 `hit` 的 kind 为 mob/player/petal，cause 可为 poison。花瓣命中事件保留 owner/id/slot/x/y/damage，另有 `unitKey,petal,rarity,destroyed`；`destroyed:true` 时附 `contact:{id,x,y,radius}`，标识造成该次击碎的怪物圆（蜈蚣为独立节段）。正常孵化或卸装消失不算死亡。花瓣与花盘不显示伤害数字。其它视觉事件仍为 kill、dropSpawn、pickup、level，聊天为 chat，通知为 notice。
 

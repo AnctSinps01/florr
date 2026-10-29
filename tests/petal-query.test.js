@@ -30,7 +30,8 @@ test("indexed circular candidates preserve swept petal contacts and motion", () 
     touched ||= actual.size > 0;
     for (const obstacle of obstacles)
       assert.ok(Math.hypot(indexed.x - obstacle.x, indexed.y - obstacle.y)
-        >= obstacle.radius + 4 - 1e-6);
+        >= obstacle.radius - 4 - 1e-6,
+      "soft contact must not swallow the whole unit while indexed and linear motion stay equivalent");
   }
   assert.equal(touched, true, "fixture must actually reach a circular contact");
 });

@@ -1,4 +1,5 @@
 // 纯属性解析，可供单张花瓣自己的测试使用，无需加载整个目录。
+import { CONTACT_MOTION } from "../config/contact.js";
 import { PETAL_SPEED_TABLE, PETAL_SPIN_TABLE } from "../config/petals.js";
 import { PETAL_STAT_FIELDS, validateNumericStats } from "./stat-contract.js";
 
@@ -14,6 +15,8 @@ export function resolvePetalStats(module, rarity = 0, scale = 1) {
     ...p,
     damage: p.damage * scale,
     hp: p.hp * scale,
+    // 接触权重仅由定义覆盖，所有稀有度共用，不参与属性成长。
+    contactWeight: p.contactWeight ?? CONTACT_MOTION.petalWeight,
     // 回血复用伤害/耐久的完整稀有度倍率。
     heal: (p.heal || 0) * scale,
     bonusHp: (p.bonusHp || 0) * Math.sqrt(scale),

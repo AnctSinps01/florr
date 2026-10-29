@@ -6,8 +6,12 @@ export const FLOWER_RADIUS = 20;
 export const PLAYER_PICKUP_RADIUS = 95;
 export const PLAYER_BASE_SPEED = 160;
 export const PLAYER_HIT_KNOCKBACK_DISTANCE = 6;
+// 玩家死亡后重生获得的无敌时长（秒），不应用于首次进入游戏。
+export const PLAYER_RESPAWN_INVULNERABILITY_SECONDS = 2;
 // 敌对与友方共用的固定索敌距离（世界单位），不随体型或稀有度变化。
 export const MOB_AGGRO_RADIUS = 570;
+// 有效仇恨目标的锁定秒数；到期后在范围内随机选择其他可用目标。
+export const MOB_TARGET_LOCK_SECONDS = 3;
 // 所有 mob 的默认移速；definition.speed 可提供同等级固定的私有绝对值。
 export const MOB_BASE_SPEED = 128;
 // 玩家体伤对接触怪物的结算间隔。
@@ -16,6 +20,14 @@ export const PLAYER_BODY_HIT_INTERVAL = 0.25;
 export const ALLY_RECALL_RADIUS = 550;
 export const ALLY_FOLLOW_DISTANCE = 72;
 export const ALLY_MOB_COMBAT_STEPS = 1;
+
+// 测试用全图自然刷怪比例：先直接抽取超级/究极，剩余概率沿用原地区规则。
+// 因原地区规则也可能刷出高阶，最终高阶比例可以高于这里的直接抽取比例。
+// 两项取值为 0～1，合计不超过 1；都设为 0 即恢复原来的稀有度分布。
+export const NATURAL_SPAWN_RARITY_CHANCES = Object.freeze({
+  ultra: 0.2, // 究极：20% 直接抽取概率，全图一致。
+  super: 0.2, // 超级：20% 直接抽取概率，全图一致。
+});
 
 // 每阶稀有度的怪物表。所有 mob 的基础 hp/damage 统一为1，
 // 因此本表的 hp/damage 就是各阶最终值；size 仍是相对基础体型的倍率。

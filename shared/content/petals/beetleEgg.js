@@ -7,8 +7,6 @@ const ART = Object.freeze({
   bodyRx: 7.5,
   bodyRy: 10.5,
   cardOrbitRadius: 7.2,
-  cardMaxRadius: 12,
-  cardGap: 0.1,
   bodyStroke: 1.4,
   highlight: "#faf2dc",
   highlightRx: 1.8,
@@ -41,9 +39,6 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
     if (entity.ring === true) drawBody(c);
     else drawRadialBodies(c, resolveBodyCount(def, entity), {
       orbitRadius: ART.cardOrbitRadius,
-      bodyRadius: Math.max(ART.bodyRx, ART.bodyRy) + ART.bodyStroke / 2,
-      maxRadius: ART.cardMaxRadius,
-      gap: ART.cardGap,
     }, drawBody);
   } finally {
     ctx.restore();

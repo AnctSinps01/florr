@@ -108,11 +108,15 @@ CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
 
 槽位吸附会使用固定最小距离与槽宽比例中的较大者，避免不同尺寸槽位的判定不一致。
 
+## 合成材料的显示与加入
+
+同种同稀有度的未装备总数（包含已暂存在展示区的材料）达到5张时，展示卡和下方仍有余量的陈列卡都显示稀有度本色，并允许从下方继续加入；资格不按下方剩余是否满5判断。下方数量扣除暂存和归还动画占位，普通点击加入 `min(5, 下方余量)`，余量为0时不再加入；Shift 点击仍移入全部同类同等级可用材料。例如总共7张，第一次加入5张后下方2张仍是彩色，第二次加入剩余2张，展示区变为7张。实际合成按钮仍按展示区数量和可升级品质判断。
+
 ## UI 动画和帧平滑
 
 ### 花瓣击碎衔接
 
-花瓣收到 `destroyed:true` 后，从当前可见位置继续移到命中怪物的圆形表面，同时播放既有的放大、透明消失效果。目标跟随同一帧采样的怪物圆，残影仍执行共享圆形防穿透；仅表现继续运动，不延后权威耐久归零或增加伤害。普通花瓣与蛋的各枚充能共用此路径。
+花瓣收到 `destroyed:true` 后，从当前可见位置继续移到权威死亡点，同时播放既有的放大、透明消失效果。与怪物绑定时保存死亡点相对接触圆的真实偏移，随同一帧采样圆平移，不重新用半径求表面目标，也不对残影做硬投影；仅表现继续运动，不延后权威耐久归零或增加伤害。普通花瓣与蛋的各枚充能共用此路径。
 
 `PETAL_DEATH.contactTravelRatio=0.5` 表示在现有 `MOB_DEATH.duration` 的前一半完成接触行程（当前为120ms），到达时仍有一半不透明度；取值应大于0、小于1。`MOB_DEATH.duration=240`、`scale=1.45` 保留原值。减少动态效果仍保留必要的接触位移，沿用不放大的淡出方式。残影接替死亡事件之前的旧活单元；后续权威快照中的回充出生不被屏蔽。
 
@@ -221,17 +225,17 @@ UI/纯绘图变更刷新页面生效；经验、天赋定义、服务端结算�
 
 掉卡与拾卡仍共用缓存卡面及原预存曲线。掉卡年龄由每张卡首次观察的权威服务器时刻加本地经过时间映射，不直接减去可能超前的全局白闪时钟；新出生事件没有明确服务器观察时间时从自身 `born` 起飞，不根据本地停顿推测已飞时间。后续快照可向前校正、不倒退或重播，晚可见的已落地卡不重新起飞；拾卡从同一修正后的当前位置接续并沿用原淡出。
 
-多主体卡面通过 [multi-body.js](<../shared/presentation/multi-body.js>) 从正上方开始按主体数绕中心等分，数量较多时在类型私有边界内缩放。`bodyCount / eggCount` 是主体数，库存 `count` 是堆叠数，两者不能混用；图案缓存键包含实际主体数，装备槽、拖动卡、提示窗与掉/拾卡都传递该维度。
+多主体卡面通过 [multi-body.js](<../shared/presentation/multi-body.js>) 从正上方开始按主体数绕中心等分。类型只配置主体自身半径（或形状尺寸）和中心距离；主体按配置原样绘制，允许重叠，没有外边界、最小间隙或自动缩放参数。`bodyCount / eggCount` 是主体数，库存 `count` 是堆叠数，两者不能混用；图案缓存键包含实际主体数，装备槽、拖动卡、提示窗与掉/拾卡都传递该维度。
 
 旧导出 `CARD_RELOAD_SPIN_N`、`CARD_DARKEN_AMOUNT` 等保持兼容。修改 UI 值只需刷新页面，不影响服务端 tick 或存档。
 
-共享玩法配置统一放在 [`../shared/config/`](../shared/config/)：`balance.js`、`simulation.js`、`progression.js`、`talents.js`、`rarities.js`、`petals.js`、`craft.js`。实际值只维护一份；balance 配置是无目录依赖的常量与按 definition 解析层，[兼容适配](<../shared/balance.js>) 才按 type 查询目录。生物和花瓣的绘制常量放在各自类型文件顶部，属于类型私有配置，不放进 UI 配置或共享目录。
+共享玩法配置统一放在 [`../shared/config/`](../shared/config/)：`balance.js`、`simulation.js`、`progression.js`、`talents.js`、`rarities.js`、`petals.js`、[contact.js](<../shared/config/contact.js>)、`craft.js`。实际值只维护一份；balance 配置是无目录依赖的常量与按 definition 解析层，[兼容适配](<../shared/balance.js>) 才按 type 查询目录。生物和花瓣的绘制常量放在各自类型文件顶部，属于类型私有配置，不放进 UI 配置或共享目录。
 
 ## UI 状态、运动和请求归属
 
 - [ui-state.js](<../public/ui-state.js>) 维护面板、连接/死亡、合成反馈、聊天记录、设置页与 Toast；Canvas 消费同一状态，DOM 镜像状态并承接真实输入框的焦点/IME，不反向作为第二份业务状态。`craftMode` 从面板派生，等待状态从当前请求派生。
 - [commands.js](<../public/commands.js>) 按命令与 requestId 管理完成、超时、取消；超时仅同步资料，不自动重试消耗命令，同步失败转重连。客户端与 Canvas 共用 [equipment.js](<../shared/equipment.js>) 的基础可用量和移动投影，拖拽/临时合成预留在 UI 层单独处理。
-- 实际运动、白闪、死亡位置只读 `ring`；`petals` 是槽位卡面数据。普通与多充能条目共用采样/投影，多枚蛋以稳定 key 独立受伤。蛋提示显示真实本体伤害和每枚耐久，卡面仍按充能数量离散显示，孵化或卸装消失不伪造击碎动画。
+- 实际运动、白闪、死亡位置只读 `ring`；`petals` 是槽位卡面数据。普通与多充能条目共用采样和出生过渡，保留权威软接触位置、不再硬投影，多枚蛋以稳定 key 独立受伤。蛋提示显示真实本体伤害和每枚耐久，卡面仍按充能数量离散显示，孵化或卸装消失不伪造击碎动画。
 - Canvas 地图与隐藏小地图均读 `renderedScene`；方形映射、尺寸和颜色仍由既有 UI 配置控制。蚁穴与 queen 已成为普通怪物，不依靠客户端 ID 特判隐藏红点。
 - 白闪探针在真实 overlay `fillRect` 期间读取 canvas 的 `__florrFlashIdentity` / `__florrFlashModel`；`drawImage` 源层提供 `__florrEffect`，调试 ring 提供 owner、key、flashIdentity、flashStrength。不要用缓存宽高猜实体类别。
 

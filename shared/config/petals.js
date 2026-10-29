@@ -10,15 +10,15 @@ export const PETAL_MOTION = Object.freeze({
 
 export const PETAL_ATTRACTION = Object.freeze({
   radiusMultiplier: 4.5,
-  weight: 56,
+  weight: 32,
 });
 
 // 各姿态下的花瓣轨道距离。只有进攻/延展位吃延伸天赋，
 // 普通位和防御位保持固定。
 export const PETAL_ORBIT = Object.freeze({
-  attack: 112,
-  defend: 42,
-  normal: 68,
+  attack: 104,
+  defend: 32,
+  normal: 56,
 });
 
 // 功能加成按稀有度线性增长。单张花瓣可用自己的

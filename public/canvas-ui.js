@@ -131,6 +131,10 @@ export class CanvasUI {
         this.drag.petal.type === type && this.drag.petal.rarity === rarity) free--;
     return Math.max(0, free);
   }
+  craftAvailableCount(type, rarity, state = this.displayState()) {
+    const override = state.craftAvailable?.type === type && state.craftAvailable.rarity === rarity;
+    return override ? state.craftAvailable.count : this.freeCount(type, rarity, state);
+  }
   move(from, to, origin = null, onSettled = null) {
     if (this.pendingMove) {
       if (origin) this.returnCard(origin.petal, origin.x, origin.y, from);
@@ -1363,8 +1367,7 @@ export class CanvasUI {
       const [type, str] = key.split(":"), rarity = Number(str);
       if (total <= 0 || !PETALS[type] || !RARITIES[rarity]) continue;
       if (!byType.has(type)) byType.set(type, []);
-      const free = s.craftAvailable?.type === type && s.craftAvailable.rarity === rarity
-          ? s.craftAvailable.count : this.freeCount(type, rarity, s),
+      const free = this.craftAvailableCount(type, rarity, s),
         staged = s.craftMaterial?.type === type && s.craftMaterial.rarity === rarity ? s.craftMaterial.count : 0,
         visible = Math.max(0, free - this.returningCount(type, rarity) -
           (this.craftReturningCount?.(type, rarity) || 0) - staged);
@@ -1508,6 +1511,7 @@ export class CanvasUI {
       gridHeader = 8, types = Object.keys(PETALS),
       contentHeight = types.length * (size + gap) - gap + 4,
       selection = s.craftMaterial, free = selection?.count || 0,
+      selectionAvailable = selection ? this.craftAvailableCount(selection.type, selection.rarity, s) : 0,
       chance = selection ? CRAFT_CHANCE[selection.rarity] : undefined,
       result = s.ui.craftResult;
     this.compactPanel(c, "craft", { x, y, w: pw, h: ph });
@@ -1529,7 +1533,7 @@ export class CanvasUI {
         performance.now() - transfer.born < transfer.duration ? transfer.count : 0), 0) : 0;
     const previewCount = Math.max(0, free - entering);
     this.card(c, previewCount > 0 ? selection : null, preview, { empty: true, noLabel: true, count: previewCount,
-      fill: !selection || previewCount === 0 ? UI_PALETTE.previewIdle : free < 5 || chance === undefined ? UI_PALETTE.previewReady : RARITIES[selection.rarity].color });
+      fill: !selection || previewCount === 0 ? UI_PALETTE.previewIdle : selectionAvailable < 5 ? UI_PALETTE.previewReady : RARITIES[selection.rarity].color });
     this.text(c, selection ? RARITIES[selection.rarity].zh + " " + PETALS[selection.type].zh : "选择材料",
       dataX, y + 39, 11, INK, 700, "left", dataWidth);
     this.text(c, "暂存 × " + free, dataX, y + 60, 11, INK, 600, "left", dataWidth);
@@ -1562,12 +1566,11 @@ export class CanvasUI {
         const type = types[row], cy = area.y + 2 + row * (size + gap) - scroll;
         for (let rarity = 0; rarity < count; rarity++) {
           const petal = { type, rarity }, key = type + ":" + rarity,
-            override = s.craftAvailable?.type === type && s.craftAvailable.rarity === rarity,
-            available = override ? s.craftAvailable.count : this.freeCount(type, rarity, s),
+            available = this.craftAvailableCount(type, rarity, s),
             staged = selection?.type === type && selection.rarity === rarity ? selection.count : 0,
             n = Math.max(0, available - staged - this.craftReturningCount(type, rarity)),
             cr = { x: area.x + gridOffset + rarity * (size + gap), y: cy, w: size, h: size },
-            ready = n >= 5 && CRAFT_CHANCE[rarity] !== undefined;
+            ready = available >= 5;
           this.craftTargets.set(key, { ...cr, clip: area });
           if (cy + size < area.y || cy > area.y + area.h) continue;
           this.card(c, n > 0 ? petal : null, cr, { count: n, noLabel: true, empty: true,
@@ -1575,7 +1578,7 @@ export class CanvasUI {
             border: n > 0 && !ready ? CARD_STYLE.colors.emptyBorder : undefined,
             borderWidth: n > 0 && !ready ? CARD_STYLE.emptyBorderWidth : undefined });
           this.region("craft-cell-" + type + "-" + rarity, cr, { kind: "craftCell", petal,
-            freeCount: n, clip: area, disabled: n === 0 || s.craftPending || s.dead || !s.connected || !this.shown("craftWindow") });
+            freeCount: n, clip: area, disabled: !ready || n === 0 || s.craftPending || s.dead || !s.connected || !this.shown("craftWindow") });
         }
       }
     });

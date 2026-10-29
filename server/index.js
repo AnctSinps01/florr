@@ -10,9 +10,9 @@ import { ReliableDelivery, CommandReceipts, commandFingerprint } from "./deliver
 import { commandResult, isProfileCommand, isValidRequestId, COMMAND_REPLAY_TOKEN_LIMIT } from "../shared/protocol.js";
 import { WORLD, CONTENT_MANIFEST } from "../shared/catalog.js";
 import { browserManifestSource } from "../shared/content/registry.js";
-// Card spawn/pickup events own a flight's lifecycle and must survive profile
-// backpressure and the expendable visual batch limit.
-const visualTypes = new Set(["hit", "kill", "level"]);
+// Spawn, pickup and death events own visible entity lifecycles. Keep them in
+// reliable batches so profile backpressure cannot erase a flight or a corpse.
+const visualTypes = new Set(["hit", "level"]);
 const contentManifestSource = browserManifestSource(CONTENT_MANIFEST);
 import {
   TICK_RATE,

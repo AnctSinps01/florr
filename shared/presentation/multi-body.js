@@ -9,30 +9,28 @@ export function resolveBodyCount(definition = {}, entity = {}) {
   return 1;
 }
 
-// Unit centers start at twelve o'clock. Scale each unit uniformly when the
-// requested count would overlap neighbors or leave the type's artwork bounds.
-export function radialBodyLayout(count, { orbitRadius, bodyRadius, maxRadius, gap = 0 }) {
+// Unit centers start at twelve o'clock. Artwork owns each body's radius;
+// layout uses the configured orbit distance directly, including overlaps.
+export function radialBodyLayout(count, { orbitRadius }) {
   if (!positiveCount(count)) throw new RangeError("body count must be a positive safe integer");
-  if (![orbitRadius, bodyRadius, maxRadius, gap].every(Number.isFinite) ||
-      orbitRadius < 0 || bodyRadius <= 0 || maxRadius <= 0 || gap < 0)
-    throw new RangeError("radial body layout requires valid nonnegative geometry");
-  const orbit = count === 1 ? 0 : Math.min(orbitRadius, maxRadius);
-  const room = count === 1 ? maxRadius : Math.max(0, maxRadius - orbit);
-  const neighborRoom = count === 1 ? bodyRadius : Math.max(0, orbit * Math.sin(Math.PI / count) - gap / 2);
-  const scale = Math.min(1, room / bodyRadius, neighborRoom / bodyRadius);
+  if (!Number.isFinite(orbitRadius) || orbitRadius < 0)
+    throw new RangeError("radial body layout requires a finite nonnegative orbit radius");
+  const orbit = count === 1 ? 0 : orbitRadius;
   return Array.from({ length: count }, (_, index) => {
     const angle = -Math.PI / 2 + Math.PI * 2 * index / count;
     return { x: count === 1 ? 0 : Math.cos(angle) * orbit,
-      y: count === 1 ? 0 : Math.sin(angle) * orbit, angle, scale };
+      y: count === 1 ? 0 : Math.sin(angle) * orbit, angle };
   });
 }
 
 export function drawRadialBodies(ctx, count, geometry, drawBody) {
-  for (const pose of radialBodyLayout(count, geometry)) {
+  const poses = radialBodyLayout(count, geometry);
+  // Paint the twelve-o'clock body last so it stays in front of overlaps.
+  for (let i = 1; i <= poses.length; i++) {
+    const pose = poses[i % poses.length];
     ctx.save();
     try {
       ctx.translate(pose.x, pose.y);
-      ctx.scale(pose.scale, pose.scale);
       drawBody(ctx, pose);
     } finally { ctx.restore(); }
   }

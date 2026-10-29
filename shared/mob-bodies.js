@@ -1,3 +1,5 @@
+import { accumulateCircleContact, integrateContactMotion } from "./contact-forces.js";
+
 // Reusable circular bodies and linked-circle constraints; no content IDs live here.
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -30,6 +32,7 @@ export function initializeMobBody(mob, bounds, nextId, { count = 1 } = {}) {
     body.homeX = body.x; body.homeY = body.y;
     body.previousX = body.x; body.previousY = body.y;
     body.vx = 0; body.vy = 0;
+    body.pushVx = 0; body.pushVy = 0;
     body.chainId = mob.id;
     body.chainIndex = index; body.chainLength = chain.length;
     // Appearance belongs to the original body, even when a middle part leads a new chain.
@@ -144,9 +147,9 @@ function circleTravel(circle, dx, dy, bounds) {
   return available;
 }
 
-// Correct a pair along a unit normal: positive correction moves A along it
-// and B against it; negative correction reverses both directions. Collision
-// and link callers choose their normal accordingly. Fixed circles never move.
+// Positional correction for rigid links only, never for circular contacts.
+// Positive correction moves A along the normal and B against it; negative
+// correction reverses both directions. Fixed circles never move.
 export function moveCirclePair(a, b, nx, ny, correction, bounds, fixedA = false, fixedB = false) {
   if (!Number.isFinite(correction) || correction === 0 || (fixedA && fixedB)) return 0;
   const sign = Math.sign(correction), total = Math.abs(correction);
@@ -170,72 +173,114 @@ export function moveCirclePair(a, b, nx, ny, correction, bounds, fixedA = false,
   return movedA + movedB;
 }
 
-// Grid bounds select candidates; actual collision tests always use circles.
-export function resolveMobCrowds(mobs, bounds, isFixed, onContact = null) {
+// Only links are position constraints. Contact response must never be injected
+// inside these iterations, nor may nonadjacent circles be projected apart here.
+export function solveMobLinks(mobs, bounds, isFixed = () => false) {
+  const byId = new Map(mobs.map(mob => [mob.id, mob]));
+  const links = mobs.filter(mob => mob.chainId !== undefined && mob.chainPrev)
+    .sort((a, b) => a.chainIndex - b.chainIndex);
+  const solveLink = body => {
+    const lead = byId.get(body.chainPrev);
+    if (!lead || lead.chainId !== body.chainId) return 0;
+    const dx = body.x - lead.x, dy = body.y - lead.y;
+    const distance = Math.hypot(dx, dy), rest = lead.radius + body.radius;
+    const error = distance - rest;
+    const nx = distance > 1e-6 ? dx / distance : -Math.cos(lead.angle);
+    const ny = distance > 1e-6 ? dy / distance : -Math.sin(lead.angle);
+    moveCirclePair(lead, body, nx, ny, error, bounds,
+      !lead.chainPrev || isFixed(lead), isFixed(body));
+    return Math.abs(error);
+  };
+  for (let iteration = 0; iteration < 32 && links.length; iteration++) {
+    let error = 0;
+    for (const body of links) error = Math.max(error, solveLink(body));
+    for (let index = links.length - 1; index >= 0; index--)
+      error = Math.max(error, solveLink(links[index]));
+    if (error < 0.001) break;
+  }
+  for (const body of links) {
+    const lead = byId.get(body.chainPrev);
+    if (lead) body.angle = Math.atan2(lead.y - body.y, lead.x - body.x);
+  }
+}
+
+// Joint position correction cannot leave a cancelled stretch/compression stored
+// in push velocity. Preserve head drive and tangent motion, projecting only the
+// relative normal push component between adjacent links.
+function projectMobLinkPush(mobs, isFixed) {
+  const byId = new Map(mobs.map(mob => [mob.id, mob]));
+  const links = mobs.filter(mob => mob.chainId !== undefined && mob.chainPrev)
+    .sort((a, b) => a.chainIndex - b.chainIndex);
+  const project = body => {
+    const lead = byId.get(body.chainPrev);
+    if (!lead || lead.chainId !== body.chainId) return 0;
+    const fixedLead = !lead.chainPrev || isFixed(lead), fixedBody = isFixed(body);
+    if (fixedLead && fixedBody) return 0;
+    const dx = body.x - lead.x, dy = body.y - lead.y, distance = Math.hypot(dx, dy);
+    if (distance < 1e-8) return 0;
+    const nx = dx / distance, ny = dy / distance;
+    const normal = ((body.pushVx || 0) - (lead.pushVx || 0)) * nx +
+      ((body.pushVy || 0) - (lead.pushVy || 0)) * ny;
+    const largest = Math.max(lead.radius, body.radius);
+    const massLead = (lead.radius / largest) ** 2, massBody = (body.radius / largest) ** 2;
+    const shareLead = fixedLead ? 0 : fixedBody ? 1 : massBody / (massLead + massBody);
+    const shareBody = fixedBody ? 0 : fixedLead ? 1 : massLead / (massLead + massBody);
+    if (!fixedLead) {
+      lead.pushVx = (lead.pushVx || 0) + nx * normal * shareLead;
+      lead.pushVy = (lead.pushVy || 0) + ny * normal * shareLead;
+    }
+    if (!fixedBody) {
+      body.pushVx = (body.pushVx || 0) - nx * normal * shareBody;
+      body.pushVy = (body.pushVy || 0) - ny * normal * shareBody;
+    }
+    return Math.abs(normal);
+  };
+  for (let iteration = 0; iteration < 32 && links.length; iteration++) {
+    let error = 0;
+    for (const body of links) error = Math.max(error, project(body));
+    for (let index = links.length - 1; index >= 0; index--)
+      error = Math.max(error, project(links[index]));
+    if (error < 1e-6) break;
+  }
+}
+
+// Grid bounds select candidates; actual contact tests always use circles.
+// Every pair injects at most one impulse, independent of joint iteration count.
+export function resolveMobCrowds(mobs, bounds, isFixed = () => false, onContact = null, {
+  dt = 0, integrate = true,
+} = {}) {
   const records = mobs.flatMap(mob => mobCircles(mob).map(circle => ({ mob, circle })));
-  const cellSize = 160;
+  const cellSize = 160, grid = new Map();
   const cells = circle => ({
     x0: Math.floor((circle.x - circle.radius) / cellSize),
     x1: Math.floor((circle.x + circle.radius) / cellSize),
     y0: Math.floor((circle.y - circle.radius) / cellSize),
     y1: Math.floor((circle.y + circle.radius) / cellSize),
   });
-  const byId = new Map(mobs.map(mob => [mob.id, mob]));
-  const links = mobs.filter(mob => mob.chainId !== undefined && mob.chainPrev)
-    .sort((a, b) => a.chainIndex - b.chainIndex);
-  const iterations = links.length ? 32 : 3;
-  const solveLink = body => {
-    const lead = byId.get(body.chainPrev);
-    if (!lead || lead.chainId !== body.chainId) return 0;
-    const dx = body.x - lead.x, dy = body.y - lead.y;
-    const distance = Math.hypot(dx, dy);
-    const rest = (lead.radius + body.radius);
-    const error = distance - rest;
-    const nx = distance > 1e-6 ? dx / distance : -Math.cos(lead.angle);
-    const ny = distance > 1e-6 ? dy / distance : -Math.sin(lead.angle);
-    // The head supplies movement; movable followers share correction by area.
-    moveCirclePair(lead, body, nx, ny, error, bounds,
-      !lead.chainPrev || isFixed(lead), isFixed(body));
-    return Math.abs(error);
-  };
-  for (let iteration = 0; iteration < iterations; iteration++) {
-    let maxError = 0;
-    // Symmetric sweeps distribute bends along the chain instead of moving a tail alone.
-    for (const body of links) maxError = Math.max(maxError, solveLink(body));
-    for (let index = links.length - 1; index >= 0; index--)
-      maxError = Math.max(maxError, solveLink(links[index]));
-    const grid = new Map();
-    for (const record of records) {
-      const { mob, circle } = record, range = cells(circle), seen = new Set();
-      for (let x = range.x0; x <= range.x1; x++) for (let y = range.y0; y <= range.y1; y++)
-        for (const other of grid.get(`${x},${y}`) || []) {
-          if (other.mob === mob || seen.has(other)) continue;
-          seen.add(other);
-          const dx = circle.x - other.circle.x, dy = circle.y - other.circle.y;
-          const distance = Math.hypot(dx, dy), reach = circle.radius + other.circle.radius;
-          if (distance >= reach) continue;
-          onContact?.(mob, other.mob);
-          const nx = distance > 1e-6 ? dx / distance : 1;
-          const ny = distance > 1e-6 ? dy / distance : 0;
-          const sameChain = mob.chainId && mob.chainId === other.mob.chainId;
-          const fixed = isFixed(mob) || (sameChain && !mob.chainPrev);
-          const otherFixed = isFixed(other.mob) || (sameChain && !other.mob.chainPrev);
-          const overlap = reach - distance;
-          if (!fixed || !otherFixed) maxError = Math.max(maxError, overlap);
-          moveCirclePair(circle, other.circle, nx, ny, overlap, bounds, fixed, otherFixed);
-        }
-      const updated = cells(circle);
-      for (let x = updated.x0; x <= updated.x1; x++) for (let y = updated.y0; y <= updated.y1; y++) {
-        const key = `${x},${y}`;
-        if (!grid.has(key)) grid.set(key, []);
-        grid.get(key).push(record);
+  for (const record of records) {
+    const { mob, circle } = record, range = cells(circle), seen = new Set();
+    for (let x = range.x0; x <= range.x1; x++) for (let y = range.y0; y <= range.y1; y++)
+      for (const other of grid.get(`${x},${y}`) || []) {
+        if (other.mob === mob || seen.has(other)) continue;
+        seen.add(other);
+        const sameChain = mob.chainId != null && mob.chainId === other.mob.chainId;
+        const adjacent = sameChain && (mob.chainPrev === other.mob.id || other.mob.chainPrev === mob.id);
+        const contact = accumulateCircleContact(circle, other.circle, {
+          fixedA: isFixed(mob) || (sameChain && !mob.chainPrev),
+          fixedB: isFixed(other.mob) || (sameChain && !other.mob.chainPrev),
+          bounds, dt: adjacent ? 0 : dt,
+        });
+        if (contact) onContact?.(mob, other.mob);
       }
+    for (let x = range.x0; x <= range.x1; x++) for (let y = range.y0; y <= range.y1; y++) {
+      const key = `${x},${y}`;
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(record);
     }
-    if (iteration >= 2 && maxError < 0.01) break;
   }
-  // Update only follower facing after the joint solve; don't overwrite head aggro facing.
-  for (const body of links) {
-    const lead = byId.get(body.chainPrev);
-    if (lead) body.angle = Math.atan2(lead.y - body.y, lead.x - body.x);
-  }
+  if (integrate) for (const { mob, circle } of records)
+    integrateContactMotion(circle, dt, bounds, circle.radius, { fixed: isFixed(mob) });
+  solveMobLinks(mobs, bounds, isFixed);
+  if (integrate && dt > 0 && Number.isFinite(dt)) projectMobLinkPush(mobs, isFixed);
 }
+
