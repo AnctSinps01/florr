@@ -1,5 +1,19 @@
 import { TAU, ellipse, legacyLine as line } from "../drawing.js";
 
+// 仙人掌私有表：每张花瓣增加的最大生命值，直接修改各阶数值。
+// 索引8由唯一和永恒共用，直接取表值，不再额外乘成长倍率。
+const BONUS_HP_TABLE = Object.freeze([
+  30,                 // 0 普通
+  90,   // 1 罕见
+  270,                 // 2 稀有
+  810,   // 3 史诗
+  2430,                // 4 传说
+  7290,   // 5 神话
+  21870,                // 6 究极
+  65610,  // 7 超级
+  196830, // 8 唯一/永恒
+]);
+
 const ART = Object.freeze({
   borderColor: "#64745a",
   strokeWidth: 1.6,
@@ -21,8 +35,14 @@ export const definition = {
   hp: 70,
   reload: 3.5,
   radius: 12,
-  bonusHp: 28,
   description: "增加花朵最大生命值。",
+};
+
+export const effects = {
+  bonuses({ rarity = 0 }) {
+    const level = Math.max(0, Math.min(BONUS_HP_TABLE.length - 1, rarity));
+    return { bonusHp: BONUS_HP_TABLE[level] };
+  },
 };
 
 // Caller supplies positioning/rotation; mobs use radius/24, petals their icon size.

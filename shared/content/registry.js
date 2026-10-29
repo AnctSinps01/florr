@@ -1,5 +1,6 @@
 // One module per content type; the server and browser use the same discovered set.
 import { validateNumericStats } from "./stat-contract.js";
+import { UNIQUE_RARITY } from "../config/rarities.js";
 const GROUPS = ["petals", "mobs"];
 const ID = /^[a-z][A-Za-z0-9_-]*$/;
 
@@ -54,15 +55,14 @@ export function validateContent(group, id, module) {
   if (group === "petals" && def.egg !== undefined) {
     if (!def.egg || typeof def.egg !== "object" || Array.isArray(def.egg) ||
         !Number.isSafeInteger(def.egg.count) || def.egg.count <= 0 ||
-        typeof def.egg.mob !== "string" || !ID.test(def.egg.mob) ||
-        !Number.isFinite(def.egg.popDelay) || def.egg.popDelay < 0)
-      throw new Error(`${where}: definition.egg requires integer count>0, mob ID, and nonnegative popDelay`);
+        typeof def.egg.mob !== "string" || !ID.test(def.egg.mob))
+      throw new Error(`${where}: definition.egg requires integer count>0 and mob ID`);
   }
   if (group === "petals") for (const field of ["speedTable", "spinTable"])
     if (def[field] !== undefined &&
-        (!Array.isArray(def[field]) || !def[field].length ||
-         def[field].some(value => !Number.isFinite(value) || value < 0)))
-      throw new Error(`${where}: definition.${field} must be a nonempty array of nonnegative multipliers`);
+        (!Array.isArray(def[field]) || def[field].length !== UNIQUE_RARITY + 1 ||
+         Array.from(def[field]).some(value => !Number.isFinite(value) || value < 0)))
+      throw new Error(`${where}: definition.${field} must contain nine nonnegative finite multipliers (attribute ranks 0..8)`);
   if (module.behavior !== undefined) {
     if (!module.behavior || typeof module.behavior !== "object") throw new Error(`${where}: behavior must be an object`);
     for (const [hook, fn] of Object.entries(module.behavior)) {

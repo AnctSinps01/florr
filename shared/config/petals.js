@@ -21,7 +21,7 @@ export const PETAL_ORBIT = Object.freeze({
   normal: 56,
 });
 
-// 功能加成按稀有度线性增长。单张花瓣可用自己的
-// definition.speedTable / definition.spinTable 覆盖对应表。
-export const PETAL_SPEED_TABLE = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
-export const PETAL_SPIN_TABLE = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
+// 功能加成按0..8共九个属性阶取表，唯一/永恒共用索引8。
+// 单张花瓣可用自己的九项 definition.speedTable / definition.spinTable 覆盖对应表。
+export const PETAL_SPEED_TABLE = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 24]);
+export const PETAL_SPIN_TABLE = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 24]);

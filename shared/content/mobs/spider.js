@@ -30,7 +30,7 @@ export const definition = {
   name: "Spider",
   zh: "蜘蛛",
   color: "#5d526a",
-  hp: 1,
+  hp: 0.6,
   damage: 1,
   xp: 27,
   drops: ["iris", "stinger", "web"],

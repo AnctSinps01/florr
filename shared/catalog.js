@@ -1,7 +1,11 @@
 import { RARITIES } from "./config/rarities.js";
-export { RARITIES, RARITY_COLORS, rarityColor } from "./config/rarities.js";
-import { slotsForLevel } from "./config/craft.js";
-export { CRAFT_CHANCE } from "./config/craft.js";
+export {
+  RARITIES, RARITY_COLORS, rarityColor, ULTRA_RARITY, SUPER_RARITY,
+  UNIQUE_RARITY, ETERNAL_RARITY, rarityStatIndex,
+} from "./config/rarities.js";
+export {
+  CRAFT_CHANCE, UNIQUE_PROTECTION_MS, getCraftRecipe, craftTargets,
+} from "./config/craft.js";
 // Compatibility facade: every content type owns its definition, drawing and hooks.
 import { loadContent } from "./content/registry.js";
 import { resolvePetalStats } from "./content/petal-stats.js";

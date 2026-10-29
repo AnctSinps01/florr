@@ -34,7 +34,7 @@ function fixture() {
   assert.equal(egg.type, "antEgg");
   assert.ok(egg.charges.length > 0);
   for (const charge of egg.charges) Object.assign(charge,
-    { state: "pop", cooldown: 0, popTimer: 1000, hp: charge.maxHp });
+    { state: "pop", cooldown: 0, hp: charge.maxHp });
   const stats = player.petals.filter(Boolean).map(item => petalStats(item.type, item.rarity));
   const speed = PLAYER_BASE_SPEED + stats.reduce((sum, entry) => sum + (entry.speed || 0), 0);
   const spin = 1.9 + stats.reduce((sum, entry) => sum + (entry.spin || 0), 0) + talentState(player.profile).spinBonus;

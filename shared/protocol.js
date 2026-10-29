@@ -16,7 +16,7 @@ export function isValidRequestId(value) {
 export function isProfileCommand(command) {
   return PROFILE_COMMANDS.includes(command);
 }
-export function commandResult({ requestId, command, ok, profile, result, error }) {
+export function commandResult({ requestId, command, ok, profile, result, error, uniqueState }) {
   if (!isValidRequestId(requestId) || !isProfileCommand(command))
     throw new TypeError("Invalid command response identity");
   return {
@@ -24,6 +24,7 @@ export function commandResult({ requestId, command, ok, profile, result, error }
     ...(profile !== undefined ? { profile } : {}),
     ...(result !== undefined ? { result } : {}),
     ...(error !== undefined ? { error } : {}),
+    ...(uniqueState !== undefined ? { uniqueState } : {}),
   };
 }
 export const RESYNC_CLOSE_CODE = 4002;

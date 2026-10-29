@@ -1,4 +1,5 @@
 import { PETALS, MOBS, RARITIES, petalStats } from "/shared/catalog.js";
+import { rarityStatIndex } from "/shared/rarities.js";
 import { compactStat } from "/shared/format.js";
 import { talentState } from "/shared/talents.js";
 import { resolveBodyCount } from "/shared/presentation/multi-body.js";
@@ -43,7 +44,7 @@ export function drawPetalTooltip(ctx, {
   ];
   if (egg) {
     rows.push(["虫卵", `${resolveBodyCount(stats, petal)} 枚 · 每枚独立耐久`]);
-    rows.push(["孵化", `${RARITIES[Math.max(0, rarity - 1)].zh} ${MOBS[egg.mob]?.zh || egg.mob}`]);
+    rows.push(["孵化", `${RARITIES[Math.max(0, rarityStatIndex(rarity) - 1)].zh} ${MOBS[egg.mob]?.zh || egg.mob}`]);
   }
   if (stats.heal) rows.push(["治疗", `${compactStat(stats.heal)} / 秒`]);
   if (stats.bonusHp) rows.push(["最大生命加成", `+${compactStat(stats.bonusHp)}`]);

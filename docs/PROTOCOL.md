@@ -4,7 +4,7 @@
 
 ## 身份与加入
 
-客户端发送 `{"type":"join","name":"小花","token":"可选旧令牌"}`。服务端 `welcome` 包含 `id,token,world,catalogVersion,profile,tickRate,snapshotRate`。令牌只发本人，同一令牌只允许一个活动玩家；接管关闭码为 4001，旧客户端停止自动重连。普通断线按现有退避重新连接。
+客户端发送 `{"type":"join","name":"小花","token":"可选旧令牌"}`。服务端 `welcome` 包含 `id,token,world,catalogVersion,profile,tickRate,snapshotRate,uniqueState`。令牌只发本人，同一令牌只允许一个活动玩家；接管关闭码为 4001，旧客户端停止自动重连。普通断线按现有退避重新连接。
 
 `profile` 包含 `name,level,xp,kills,inventory,loadout,reserve,talents`。库存数量包含主副槽占用；可用量与移动投影共用 [equipment.js](<../shared/equipment.js>)，服务端仍独立校验类型、所有权、解锁槽、存活状态和操作资格。合成只消耗未装备数量。经验、天赋和数值以当前配置为准，不按旧文档数值覆盖用户调参。任务与最近拾取面板已移除，不恢复旧字段或命令。
 
@@ -19,7 +19,7 @@
 | equip | bank、slot、petal 或 null、rarity | 装备或卸下，bank 缺省 main |
 | movePetal | from、to | 库存与主副槽间的原子移动 |
 | swap | slot | 交换对应主副槽 |
-| craft | petal、rarity、all 可选 | 五枚可用材料尝试升级，all 为批量 |
+| craft | petal、rarity、targetRarity 可选、all 可选 | 五枚可用材料尝试配方；Super可选唯一8或永恒9 |
 | unlockTalent | node | 解锁天赋节点 |
 | refundTalent | node | 取消节点及其子节点 |
 | respawn | 无 | 死亡后回出生点 |
@@ -33,6 +33,7 @@
 ```
 
 - `command` 必须等于原命令 type。客户端同时按命令和 requestId 认领结果；无关或无编号 error 不取消其他请求。
+- 数字键可连续发送多条 `swap`，每次独立按下都有独立requestId，不等待前一个swap回执，也不合并同列切换；服务端按WebSocket到达顺序执行。切卡不占用每2秒10次的通用操作额度，继续受每连接每2秒140条消息的总限流与同ID去重保护。其它装备移动、装卡及合成等额度维持原规则。
 - 成功和失败均可带当前权威 profile；客户端先应用资料，再结算对应本地预览。
 - 现代 craft 的业务结果仅放在 `commandResult.result`，不再另发一个 craft 事件，避免双结算。
 - 未知结果或超时先发 `syncProfile`，不自动重发消耗命令。重同步也失败时，关闭当前连接并走重连，不永久保留操作锁。
@@ -42,6 +43,16 @@
 其他操作保持为 `input{x,y,stance}`、`chat{text}` 和 `ping{at}`。输入对角线归一化且超时停止；聊天仍限制长度和频率。消息大小、连接数和操作速率限制沿用当前服务端实现。
 
 移动端点：库存为 `{bank:"inventory",petal:"rose",rarity:0}`，槽位为 `{bank:"main"|"reserve",slot:0}`。库存→槽替换目标，槽→槽交换，槽→库存卸下；三者不修改总拥有量。新装备仍进入既有 reload 生命周期，不凭换位瞬间回血。
+
+## 唯一与永恒合成
+
+稀有度显示ID：Super=7、Unique（唯一）=8、Eternal（永恒）=9。唯一与永恒共用同一属性阶：无私有覆盖的基础成长默认取Super基准3倍，私有特殊属性直接取第九项；8/9都不能继续合成。源0–6仍只允许目标 `rarity+1`。Super的 `targetRarity:8` 为5换1必成，`targetRarity:9` 使用Ultra合Super的同一概率（当前10%），成功耗5、失败耗2。Super省略目标时默认唯一；客户端使用明确目标，`all:true` 在唯一路径最多进行一次，在永恒路径沿用批量规则。`result.rarity` 是实际产物，另带 `sourceRarity,targetRarity`，不能通过源等级加一推断永恒。
+
+每种花瓣全服只有一张唯一卡；首次取得或夺取后保护24小时，配置为 [craft.js](<../shared/config/craft.js>) 的 `UNIQUE_PROTECTION_MS`。截止时间是持久的Unix毫秒时间，不使用世界运行秒数。到期仍由原主保留，其他玩家按服务器收到的有效请求顺序争夺；首个成功请求取得新的24小时保护，之后的请求被拒绝且不扣材料。当前持有者不能用同种唯一再次合成来刷新保护。不同花瓣类型独立判定，永恒不受唯一归属与保护限制。
+
+唯一事务由 [store.js](<../server/store.js>) 同步完成新主扣5Super并获得1唯一、旧主移除唯一及其主副槽并返4Super、更新归属。双方库存与 `__unique` 元数据一起写入同一玩家存档，完成临时文件fsync/rename后才宣布成功；失败在原对象上还原库存、槽位与归属。在线旧主同时重建受影响的运行装备并推送资料，离线旧主下次登录直接读到返卡后的存档。旧主无法在安全整数范围精确接收4张时拒绝转移，不先扣新主材料。永恒没有每人、每种或全服张数配额，存档保留安全整数数量，不受原普通物品百万计数上限裁剪。
+
+`welcome`、craft及syncProfile回执携带 `uniqueState:{serverTime,claims}`，回执失败也可携带；归属变化还按每个接收者广播 `{"type":"uniqueState","serverTime":0,"claims":{}}`。`claims[type]` 只包含 `ownerName,owned,claimedAt,protectedUntil`，`owned` 对当前接收者个性化，绝不发送其他玩家token。客户端按服务器时间加本地经过时间显示等待，到期自动更新按钮；最终资格仍由服务端判定。重放命令保留原业务结果，但附当前资料与唯一状态，不能借重播再次授卡或返卡。
 
 ## 发送队列与失败处理
 
@@ -59,8 +70,8 @@
 
 蚂蚁蛋物品ID从 `egg` 改为 `antEgg`。ProfileStore加载/校验资料时，将各阶旧库存键与已有同阶 `antEgg` 合并，并原位迁移主副槽物品ID后执行原拥有量校验；重复校验不重复增加数量。目录只保留新模块，不注册第二个旧ID类型。迁移过程不直接改写磁盘存档，后续保存沿用原持久化流程。
 
-- 蛋每枚的伤害、最大耐久来自同一花瓣定义和天赋。reload 结束时从花盘位置进入 pop，初始化真实 HP；被击碎只让该枚回 reload，不孵化。
-- pop 正常计时结束后才孵出低一阶友方单位；友方死亡才让对应充能重新 reload。
+- 蛋本体基础hp为1、damage为0，最大耐久沿用现有稀有度与生命天赋成长。reload结束时从花盘位置进入pop并初始化HP；没有固定pop计时，无伤就一直留环。
+- pop阶段一旦受到正伤害，命中的单枚立即破壳，孵出低一阶友方；致命伤也孵化，未耗尽HP也孵化，零伤害不触发。友方死亡才让对应充能重新reload。
 - 槽位卡仍按 `(count − reload数量) / count` 离散显示充能，不把单枚世界实体 HP 与卡面充能计数混为一谈。提示窗显示每枚蛋的真实耐久、伤害及孵化信息。
 - 训练假人不死、不移动，但正常伤害花盘和花瓣，也作为敌人被友方索敌、攻击和承受反击；没有训练伤害豁免。
 - 蚁穴 antHole 与 queen 不声明 boss、无固定 encounter，不原位定点重生；只进入普通自然池，小地图不显示其首领红点。蚁穴仍可保持静止类型特征。
@@ -80,9 +91,9 @@
 
 所有 ring 条目共用采样和出生过渡，直接显示服务端接触力产生的位置，允许短暂接触压缩，不再做圆形硬挤出；蜈蚣客户端也只重建相邻关节，不将非邻接圆硬投影分离。花盘、mob的 `pushVx/pushVy` 仅在服务端运行态保存，发布的 `vx/vy` 是本步总位移所得真实世界速度。已消失成员不从旧快照复活；槽位不再重复采样。白闪身份为 `['petal', ownerId, String(unitKey)]`，不把同槽不同充能混在一起；怪物为 `['mob', id]`。
 
-`hit` 的 kind 为 mob/player/petal，cause 可为 poison。花瓣命中事件保留 owner/id/slot/x/y/damage，另有 `unitKey,petal,rarity,destroyed`；`destroyed:true` 时附 `contact:{id,x,y,radius}`，标识造成该次击碎的怪物圆（蜈蚣为独立节段）。正常孵化或卸装消失不算死亡。花瓣与花盘不显示伤害数字。其它视觉事件仍为 kill、dropSpawn、pickup、level，聊天为 chat，通知为 notice。
+`hit` 的 kind 为 mob/player/petal，cause 可为 poison。花瓣命中事件保留 owner/id/slot/x/y/damage，另有 `unitKey,petal,rarity,destroyed`；`destroyed:true` 时附 `contact:{id,x,y,radius}`，标识造成该次击碎的怪物圆（蜈蚣为独立节段）。蛋受伤孵化时同样以 `destroyed:true` 标记破壳消失，即使伤害尚未耗尽耐久；卸装等无伤消失不伪造命中。花瓣与花盘不显示伤害数字。其它视觉事件仍为 kill、dropSpawn、pickup、level，聊天为 chat，通知为 notice。
 
-击碎残影从当前可见 ring 位置继续运动，在既有淡出结束前到达同一采样怪物的圆形表面；没有 contact 的旧事件退回其 x/y。残影接替事件之前的旧活单元，后续权威快照中的新充能仍可正常出生。这个补间只影响绘制，不继续参与碰撞伤害或延迟实际击碎结算。
+击碎残影从当前可见 ring 位置继续运动，在既有淡出结束前到达权威受伤点，并保留相对接触圆的真实偏移随圆移动；没有 contact 的旧事件退回其 x/y。残影接替事件之前的旧活单元，后续权威快照中的新充能仍可正常出生。这个补间只影响绘制，不继续参与碰撞伤害或延迟实际击碎结算。
 
 调试 `__florrDebug.ring` 返回真实采样条目及 owner、flashIdentity、flashStrength。白闪探针在实际 overlay 绘制期间读取显式实体身份，不能再从缓存宽高猜怪物/花瓣类别；探针是观测通道，不改变产品交互。
 

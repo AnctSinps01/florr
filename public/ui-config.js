@@ -17,9 +17,17 @@ export const PANEL_LAYOUT = Object.freeze({
   inventoryWidth: 260, inventoryHeight: 360, inventoryColumns: 5,
   craftWidth: 386, craftHeight: 520, craftControlsHeight: 176, craftPreviewSize: 64,
 });
+export const CRAFT_UI = Object.freeze({
+  // 沿用原上半预览区底色，材料网格与滚动留白使用同一色。
+  background: "#a9b88b",
+  countdownColor: "#ff3b3b",
+  splitButtons: Object.freeze({ xInset: 10, y: 121, height: 30, gap: 8, fontSize: 11 }),
+  superMinControlsHeight: 168,
+  superInfo: Object.freeze({ chanceY: 80, rulesY: 100, resultY: 165 }),
+});
 export const PANEL_THEMES = Object.freeze({
   inventory: Object.freeze({ fill: "#97b183", edge: "#426047", well: "#c8d5b6" }),
-  craft: Object.freeze({ fill: "#a9b88b", edge: "#506447", well: "#d2dbbc" }),
+  craft: Object.freeze({ fill: CRAFT_UI.background, edge: "#506447", well: CRAFT_UI.background }),
   talents: Object.freeze({ fill: "#a9b88b", edge: "#506447", well: "#d2dbbc" }),
   settings: Object.freeze({ fill: "#a0b38a", edge: "#476247", well: "#ccd8b6" }),
 });

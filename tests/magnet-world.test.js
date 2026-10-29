@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { GameWorld } from "../server/world.js";
-import { PETALS, MOBS } from "../shared/catalog.js";
+import { petalStats, MOBS } from "../shared/catalog.js";
 import { PLAYER_PICKUP_RADIUS } from "../shared/balance.js";
 import { PETAL_ORBIT } from "../shared/config/petals.js";
 import { talentState } from "../shared/talents.js";
@@ -35,16 +35,18 @@ function drop(world, player, id, distance, extra = {}) {
 
 test("pickup radius keeps the baseline and adds only main-slot magnet bonuses", () => {
   for (const example of [
-    { main: [], reserve: [], count: 0, levels: 0 },
-    { main: [], reserve: [card("magnet", 7)], count: 0, levels: 0 },
-    { main: [card("magnet")], reserve: [], count: 1, levels: 0 },
-    { main: [card("magnet"), card("magnet", 3)], reserve: [card("magnet", 7)], count: 2, levels: 3 },
-    { main: [card("magnet")], reserve: [], count: 1, levels: 0, reloading: true },
+    { main: [], reserve: [] },
+    { main: [], reserve: [card("magnet", 7)] },
+    { main: [card("magnet")], reserve: [] },
+    { main: [card("magnet"), card("magnet", 3)], reserve: [card("magnet", 7)] },
+    { main: [card("magnet")], reserve: [], reloading: true },
+    { main: [card("magnet", 8)], reserve: [card("magnet", 9)] },
+    { main: [card("magnet", 9)], reserve: [card("magnet", 8)], reloading: true },
   ]) {
     const { world, player } = fixture(example.main, example.reserve);
     if (example.reloading) Object.assign(player.petals[0], { ready: false, hp: 0, cooldown: 2 });
-    const range = PLAYER_PICKUP_RADIUS + PETALS.magnet.pickupRadius * example.count +
-      PETALS.magnet.pickupRadiusPerRarity * example.levels;
+    const range = PLAYER_PICKUP_RADIUS + example.main.reduce((sum, item) =>
+      sum + (item ? petalStats(item.type, item.rarity).pickupRadius || 0 : 0), 0);
     drop(world, player, "inside", range - 1);
     drop(world, player, "outside", range + 1);
     world.update(0);
@@ -56,7 +58,7 @@ test("pickup radius keeps the baseline and adds only main-slot magnet bonuses", 
 
 test("moving a magnet to reserve removes its bonus and swapping back restores it", () => {
   const { world, player } = fixture([card("magnet")]);
-  drop(world, player, "beyond-base", PLAYER_PICKUP_RADIUS + PETALS.magnet.pickupRadius / 2);
+  drop(world, player, "beyond-base", PLAYER_PICKUP_RADIUS + petalStats("magnet", 0).pickupRadius / 2);
   assert.equal(world.swap(player, { slot: 0 }), undefined);
   world.update(0);
   assert.equal(world.drops.has("beyond-base"), true);
@@ -67,7 +69,7 @@ test("moving a magnet to reserve removes its bonus and swapping back restores it
 
 test("larger pickup radius preserves ownership, availability and expiry gates", () => {
   const { world, player, events } = fixture([card("magnet", 7)]);
-  const distance = PLAYER_PICKUP_RADIUS + PETALS.magnet.pickupRadius / 2;
+  const distance = PLAYER_PICKUP_RADIUS + petalStats("magnet", 7).pickupRadius / 2;
   drop(world, player, "available", distance);
   drop(world, player, "protected", distance, { owner: "another-player", publicAt: world.time + 10 });
   drop(world, player, "in-flight", distance, { availableAt: world.time + 1 });

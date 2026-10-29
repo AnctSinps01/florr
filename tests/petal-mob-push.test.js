@@ -31,7 +31,7 @@ function activate(body, x = 3500, y = 3000) {
   Object.assign(body, { x, y, targetX: x, targetY: y, vx: 0, vy: 0,
     hp: 1e12, maxHp: 1e12, ready: true });
   if (body.index !== undefined) Object.assign(body,
-    { state: "pop", cooldown: 0, popTimer: 100, mobId: null });
+    { state: "pop", cooldown: 0, mobId: null });
   return body;
 }
 function overlapMob(state, body, type = "ant", extra = {}) {
@@ -131,9 +131,10 @@ test("each pop charge of a multi-charge egg uses the ordinary mob recoil path", 
     assertStill(mob, before[index]);
     assert.ok(mob.pushVx > 0, `charge ${charges[index].index} must push its own contacted mob`);
     near(mob.pushVy, 0);
-    assert.equal(charges[index].state, "pop");
+    assert.equal(charges[index].state, "ant");
+    assert.equal(state.world.mobs.get(charges[index].mobId)?.eggCharge, charges[index].index);
     assert.ok(state.events.some(event => event.type === "hit" && event.kind === "petal" &&
-      event.unitKey === `0:${charges[index].index}`));
+      event.destroyed && event.unitKey === `0:${charges[index].index}`));
   }
 });
 

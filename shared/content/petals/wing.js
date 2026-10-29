@@ -19,7 +19,10 @@ export const definition = {
   reload: 1.9,
   radius: 9,
   spin: 0.09,
+  // 0..7为普通至超级，8由唯一/永恒共用；两张表独立调整。
+  spinTable: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9]),
   speed: 5,
+  speedTable: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9]),
   description: "轻薄翅翼略微提高移动与旋转速度，伤害和耐久较低。",
 };
 

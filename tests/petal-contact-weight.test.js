@@ -18,8 +18,8 @@ const invalidWeights = [
 ];
 
 // 只定义回归；本轮未执行此文件。
-test("all eight petal rarities use the shared contact weight without growth", () => {
-  assert.equal(RARITIES.length, 8);
+test("all ten petal rarities use the shared contact weight without growth", () => {
+  assert.equal(RARITIES.length, 10);
   const module = moduleFor();
   for (const [rarity, { scale }] of RARITIES.entries()) {
     const stats = resolvePetalStats(module, rarity, scale);
@@ -29,7 +29,7 @@ test("all eight petal rarities use the shared contact weight without growth", ()
   }
 });
 
-test("definition contact weight stays constant across all eight rarity scales", () => {
+test("definition contact weight stays constant across all ten rarity scales", () => {
   for (const contactWeight of [0.25, 1, 6]) {
     const module = moduleFor({ contactWeight });
     for (const [rarity, { scale }] of RARITIES.entries()) {

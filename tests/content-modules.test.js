@@ -136,7 +136,30 @@ test("unknown drop references fail when the discovered registry is loaded", asyn
   await assert.rejects(loadContent(url), /missingDrop.*unknown drop petal doesNotExist/);
 });
 
-test("filename identity cannot be overridden by a module-exported ID", () => {
+test("egg definitions validate count and mob ID without requiring legacy popDelay", () => {
+  const eggModule = egg => moduleFor("petals", {
+    definition: { ...petalDefinition, egg },
+  });
+  assert.doesNotThrow(() => validateContent("petals", "egg", eggModule({ count: 2, mob: "ant" })));
+  assert.doesNotThrow(() => validateContent("petals", "egg", eggModule({
+    count: 2, mob: "ant", popDelay: "legacy metadata",
+  })));
+  for (const egg of [
+    { count: 0, mob: "ant" },
+    { count: 1.5, mob: "ant" },
+    { count: 1, mob: "bad.mob" },
+    { count: 1, mob: "" },
+  ]) assert.throws(() => validateContent("petals", "egg", eggModule(egg)),
+    /definition\.egg requires integer count>0 and mob ID/);
+});
+
+test("unknown egg mob references fail when the discovered registry is loaded", async t => {
+  const { url, write } = await fixture(t);
+  await write("petals", "egg", { ...petalDefinition, egg: { count: 1, mob: "doesNotExist" } });
+  await assert.rejects(loadContent(url), /petals\/egg\.js: egg references unknown mob doesNotExist/);
+});
+
+
   const module = moduleFor("petals", { id: "pretendOtherType" });
   assert.equal(validateContent("petals", "filenameType", module).id, "filenameType");
   const registry = createRegistry("petals", [["filenameType", module]]);

@@ -21,12 +21,12 @@ export const definition = {
   name: "Ant Egg",
   zh: "蚂蚁蛋",
   color: "#e9d9ba",
-  damage: 19,
-  hp: 48,
+  damage: 0,
+  hp: 1,
   reload: 15,
   radius: 13,
-  egg: { count: BASE_BODY_COUNT, mob: "ant", popDelay: 0.7 },
-  description: "多枚蚂蚁蛋独立孵化；孵化后变成同阶低一级的蚂蚁。",
+  egg: { count: BASE_BODY_COUNT, mob: "ant" },
+  description: "多枚蚂蚁蛋独立存在；受到伤害时破壳孵化为同阶低一级的蚂蚁。",
 };
 
 // Cards use the resolved body count; every physical ring charge draws one egg.

@@ -19,6 +19,8 @@ export const definition = {
   reload: 1.1,
   radius: 7,
   spin: 0.14,
+  // 0..7为普通至超级，8由唯一/永恒共用；各阶可独立调整。
+  spinTable: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9]),
   description: "快速再生，并提高花瓣旋转速度。",
 };
 

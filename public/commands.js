@@ -61,6 +61,15 @@ export class PendingCommands {
   }
 }
 
+// Keyboard swaps are ordered by the socket, so each keypress can own a receipt
+// without waiting for previous swaps. Equipment moves still need exclusive state.
+export function requestSlotSwap(commands, slot, { keyboard = false, beforeSend = () => {} } = {}) {
+  if (commands.has("movePetal") || commands.has("equip") ||
+      (!keyboard && commands.has("swap"))) return null;
+  beforeSend();
+  return commands.request("swap", { slot });
+}
+
 // Deduplicate explicit ownership only. Equal outcomes can be separate crafts.
 export class CraftReceipts {
   constructor(limit = COMMAND_REPLAY_LIMIT) { this.limit = limit; this.ids = new Set(); }

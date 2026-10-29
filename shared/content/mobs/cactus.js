@@ -27,7 +27,7 @@ export const definition = {
   name: "Cactus",
   zh: "仙人掌",
   color: "#71ac70",
-  hp: 1,
+  hp: 0.5,
   damage: 1,
   speed: 0,
   xp: 28,

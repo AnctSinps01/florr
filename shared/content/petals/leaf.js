@@ -22,6 +22,8 @@ export const definition = {
   radius: 10,
   heal: 1.2,
   speed: 8,
+  // 0..7为普通至超级，8由唯一/永恒共用；各阶可独立调整。
+  speedTable: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9]),
   description: "轻微治疗并提高移动速度。",
 };
 

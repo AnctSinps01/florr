@@ -37,29 +37,31 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 扩展必须放在对应内容组：`spawns/showLabel/behavior/presentation/encounters` 属于怪物，`effects` 属于花瓣；放错组时注册器报出类型路径，不静默忽略。`effects.bonuses` 只允许返回 `damage,hp,reload,radius,heal,bonusHp,poison,speed,spin,pickupRadius` 数值字段，不能替换 egg 等能力配置或注入符号字段。收到的 stats 是冻结浅拷贝，返回结果仍需满足相同正值/非负/有限约束。
 
-花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。可选 `definition.egg={ count, mob, popDelay }` 声明蛋类：`count` 个独立充能、孵化目标 mob ID、reload 结束后的固定 pop 间隔秒；`count` 必须为正整数，`popDelay` 非负。蛋类按未孵化充能占轨道位，环上只在 `pop` 阶段绘制蛋、reload 中不绘制；卡面 charge 由卡槽独立显示。孵化出的生物使用低一阶稀有度，生命/伤害沿用原物种规则，大小统一取 `ALLY_SIZE_TABLE`，并保留强制黄色外观；卡面与环上单枚图案由模块的 `draw` 同时处理 `entity.ring`。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
+花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。可选 `definition.egg={ count, mob }` 声明蛋类：`count` 个独立充能和孵化目标 mob ID；`count` 必须为正整数，不再使用固定pop间隔。当前蚂蚁蛋、甲虫蛋的基础 `hp=1`、`damage=0`，继续沿用现有稀有度和生命天赋成长，不新增生命表。reload结束后进入在环 `pop` 状态，未受到正伤害就持续保留；一旦受到正伤害，命中的该枚立即破壳孵化，即使本次伤害致命或仍有剩余生命。蛋类按未孵化充能占轨道位，环上只在 `pop` 阶段绘制蛋、reload 中不绘制；卡面 charge 由卡槽独立显示。已孵化的友方单位使用 `rarityStatIndex(蛋等级)-1`（最低普通），因此唯一与永恒蛋均孵出超级友方，生命/伤害沿用原物种规则，大小统一取 `ALLY_SIZE_TABLE`，并保留强制黄色外观；友方死亡后才让对应充能重新 reload。卡面与环上单枚图案由模块的 `draw` 同时处理 `entity.ring`。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
 
-花瓣可选 `definition.contactWeight` 覆盖 [接触配置](<../shared/config/contact.js>) 的 `CONTACT_MOTION.petalWeight`（默认1）。该值为非负有限的接触权重系数，有效权重为 `radius² × contactWeight`；八阶使用同一个系数，不乘生命/伤害的稀有度倍率、不按阶查表。系数越大，花瓣自身退让越少、mob分担越多；0表示花瓣只被推、不推动mob。省略字段才使用全局值，不能填null或无效数值，也不能通过 `effects.bonuses` 按阶覆盖。例如在某花瓣的基础 `definition` 中加入 `contactWeight: 3` 即可让该类型所有等级都使用三倍接触权重。
+稀有度显示ID为普通0至超级7、唯一（Unique）8、永恒（Eternal）9；颜色只在 [rarities配置](<../shared/config/rarities.js>) 维护。唯一与永恒共用第8属性阶，`rarityStatIndex(9)=8`，通用数值表只新增一行。无私有覆盖的花瓣伤害、耐久、治疗、毒伤、最大生命加成及基础拾取半径，保留Super基准3倍的默认成长；reload、碰撞半径、接触权重及能力数量沿用原有固定语义。移速/公转直接按归一化属性阶0..8取公共或私有表；`effects.bonuses` 在通用成长后以实际属性阶调用一次，私有结果直接覆盖，不再额外乘3。所有私有属性表提供9项，唯一与永恒同取索引8，可独立设置，不能通过读取Super项后乘3代替。自然刷怪和掉卡仍封顶Super，唯一只能由全服归属事务发放，永恒由Super概率合成发放；两者都是终止合成档。配方统一使用 [craft.js](<../shared/craft.js>) 的 `getCraftRecipe` / `craftTargets`，不能仅按 `rarity+1` 推断产物。
+
+花瓣可选 `definition.contactWeight` 覆盖 [接触配置](<../shared/config/contact.js>) 的 `CONTACT_MOTION.petalWeight`（默认1）。该值为非负有限的接触权重系数，有效权重为 `radius² × contactWeight`；所有稀有度使用同一个系数，不乘生命/伤害的稀有度倍率、不按阶查表。系数越大，花瓣自身退让越少、mob分担越多；0表示花瓣只被推、不推动mob。省略字段才使用全局值，不能填null或无效数值，也不能通过 `effects.bonuses` 按阶覆盖。例如在某花瓣的基础 `definition` 中加入 `contactWeight: 3` 即可让该类型所有等级都使用三倍接触权重。
 
 蚂蚁蛋的正式ID为 `antEgg`，模块为 [antEgg.js](<../shared/content/petals/antEgg.js>)；默认数量只在模块的 `BASE_BODY_COUNT` 配置（当前4），定义通过 `egg.count` 引用。服务端用 [multi-body.js](<../shared/presentation/multi-body.js>) 的 `resolveBodyCount(stats)` 创建充能，卡面、提示窗与缓存使用同一解析入口；运行时 `entity.bodyCount / eggCount` 可覆盖卡面的定义默认值，库存堆叠 `entity.count` 不参与主体数解析。后续数量修饰可通过解析属性 `bodyCount` 进入该入口，具体天赋及充能增减生命周期仍需对应任务实现。卡槽快照发布实际 `charges.length` 为 `bodyCount`。
 
 多主体花瓣卡面统一复用 `drawRadialBodies / radialBodyLayout`：单主体居中，多主体从正上方 `-π/2` 起按 `2π/n` 绕中心等分。图案只调主体自身半径（或自身形状尺寸）与中心距离；模块按自身尺寸绘制，通用排布只接收 `{orbitRadius}` 并平移至各中心，不限制外边界、不设置最小间隙，也不因数量或重叠自动缩放。蚂蚁蛋卡面使用模块的 `cardRadius / cardOrbitRadius`，保留当前手调值；甲虫蛋保留自身椭圆尺寸，也使用该通用入口。卡面缓存键包含实际主体数，装备和拖动卡读取运行时数量，掉卡/拾卡沿用相同图案与数量维度。
 
-功能花瓣可通过非负 `pickupRadius` 提供拾取**半径**加成。基础拾取半径在 [balance 配置](<../shared/config/balance.js>) 的 `PLAYER_PICKUP_RADIUS`（当前95）维护；各主槽加成相加，副槽不生效，与现有移速/公转被动一样在 reload 期间保留。新增 [磁铁](<../shared/content/petals/magnet.js>) 用自己的 `effects.bonuses` 计算 `definition.pickupRadius + definition.pickupRadiusPerRarity × rarity`，等级为0–7，不乘生命/伤害的指数倍率；当前基础项160、每阶增量120，八阶分别增加160、280、400、520、640、760、880、1000单位。两项配置均要求非负有限数值。敌对甲虫的掉落池包含磁铁，每张从四项中均匀抽取（磁铁单抽25%，不是每只必掉）；甲虫自然刷新于沙漠、森林和丛林，友方甲虫死亡不掉落。放大范围仍遵守掉落归属、可拾取时间和过期守卫，沿用原拾卡动画与可靠事件投递。
+功能花瓣可通过非负 `pickupRadius` 提供拾取**半径**加成。基础拾取半径在 [balance 配置](<../shared/config/balance.js>) 的 `PLAYER_PICKUP_RADIUS`（当前95）维护；各主槽加成相加，副槽不生效，与现有移速/公转被动一样在 reload 期间保留。新增 [磁铁](<../shared/content/petals/magnet.js>) 用本模块私有九项 `PICKUP_RADIUS_TABLE` 配合 `effects.bonuses` 直接提供每阶拾取半径加成；索引0–7初值为160、280、400、520、640、760、880、1000，索引8初值3000由唯一与永恒共用，所有项均可独立修改。私有结果不乘生命/伤害倍率，也不在顶阶再次乘3；旧 `definition.pickupRadius` / `pickupRadiusPerRarity` 配置入口已移除。敌对甲虫的掉落池包含磁铁，每张从四项中均匀抽取（磁铁单抽25%，不是每只必掉）；甲虫自然刷新于沙漠、森林和丛林，友方甲虫死亡不掉落。放大范围仍遵守掉落归属、可拾取时间和过期守卫，沿用原拾卡动画与可靠事件投递。
 
 `definition.extend` 是可选布尔能力，默认允许延展；`false` 表示进攻/延展时仍取 `PETAL_ORBIT.normal`，不应用延伸天赋，普通与防御位仍按既有规则处理。轨道半径按每片声明选择，普通花瓣和多充能蛋共用同一计算路径，不在世界循环添加类型ID判断。磁铁声明 `extend:false`，碰撞与实际运动仍沿用普通花瓣的共享流程。
 
 普通花瓣和蛋的每个物理充能共用轨道运动前馈。服务端每帧向 [petal-physics.js](<../shared/petal-physics.js>) 提供目标位置及可选 `target.motion={startX,startY,startVx,startVy,endVx,endVy}`，在名义轨道的世界轴误差空间积分原弹簧，包含花主体平移、切向和向心运动。`PETAL_MOTION` 的刚度300、阻尼8保持现值；提供运动帧时，`maxSpeed=1200` 只限制额外追赶速度及位移，不截断正常公转；没有运动帧的旧调用保留原世界速度上限。帧首和帧末使用同一本帧环距及槽位相位，因此延展、收拢或重排由弹簧误差处理，不作为瞬时携带位移。运动帧只在本次 update 的临时 Map 中传递，不持久化、不加入快照；ring继续发布真实世界速度。吸附仍以名义轨道点感知，实际总位移经过完整候选范围查询；接触由共享强力逐步解开，扫掠只守卫高速穿过整圆，不把已重叠条目投影到表面。无接触时保留整步解析弹簧，有接触候选时按接触配置细分并插值同一运动帧。
 
-所有友方共用 [balance 配置](<../shared/config/balance.js>) 的 `ALLY_SIZE_TABLE`，按友方自身稀有度索引（蛋孵化后已经低一阶），不再读取敌对表的当前阶 size。初值独立复制当前八阶尺寸，后续可单独调整；超出表范围沿用最后一项。半径由 `resolveAllyRadius` / `allyRadius` 统一解析：友方默认最低阶半径为 `MOB_BASE_RADIUS × BASE_MOB_SIZE × ALLY_SIZE_TABLE[0]`，公共基础倍率 `BASE_MOB_SIZE` 当前为1；物种声明了私有 `definition.baseSize` 时，沿用其最低阶绝对半径，不重新解释字段单位。最终半径为 `最低阶半径 × (ALLY_SIZE_TABLE[rarity] / ALLY_SIZE_TABLE[0])`，不读取敌对稀有度表。生命、伤害和护甲继续沿用原物种规则，敌对大小解析保持原样。
+所有友方共用 [balance 配置](<../shared/config/balance.js>) 的 `ALLY_SIZE_TABLE`，按友方自身稀有度索引（蛋孵化后已经低一阶），不再读取敌对表的当前阶 size。保留原八阶尺寸，新增第8属性行取Super的3倍；显示等级9先经 `rarityStatIndex` 映射到8，不新增第二行。后续可单独调整，超出已知表范围沿用最后一项。半径由 `resolveAllyRadius` / `allyRadius` 统一解析：友方默认最低阶半径为 `MOB_BASE_RADIUS × BASE_MOB_SIZE × ALLY_SIZE_TABLE[0]`，公共基础倍率 `BASE_MOB_SIZE` 当前为1；物种声明了私有 `definition.baseSize` 时，沿用其最低阶绝对半径，不重新解释字段单位。最终半径为 `最低阶半径 × (ALLY_SIZE_TABLE[rarityStatIndex(rarity)] / ALLY_SIZE_TABLE[0])`，不读取敌对稀有度表。生命、伤害和护甲继续沿用原物种规则，敌对大小解析保持原样。
 
 友方半径在统一生成入口、类型 `behavior.initialize` 之前确定；多节初始化必须沿用该半径计算节距，不得生成后再单独缩放。碰撞、快照、绘制和死亡动画均消费实体的同一个 `radius`，客户端不重复乘友方表；蛋本体和卡片仍用花瓣自身尺寸。
 
 怪物 `definition.drops` 是已注册花瓣 ID 的数组。`spawns` 权重是0至1000的安全整数，0表示不加入该生态的随机池。固定首领和训练对象可以不导出随机权重。不要同时把固定首领放入普通随机池，除非这是明确的设计要求。
 
-怪物默认使用 `MOB_ARMOR_TABLE` 的按阶固定护甲；`definition.armor` 可选，提供后完全覆盖该类型的全局护甲表。护甲是固定点数：实际伤害 = `max(0, 来伤 - armor)`，来伤不超过护甲时不扣血、不触发受伤效果；毒伤不吃护甲。私有表可短于8项，超出部分沿用最后一项。
+怪物默认使用 `MOB_ARMOR_TABLE` 的按阶固定护甲；`definition.armor` 可选，提供后完全覆盖该类型的全局护甲表。护甲是固定点数：实际伤害 = `max(0, 来伤 - armor)`，来伤不超过护甲时不扣血、不触发受伤效果；毒伤不吃护甲。普通至Super的私有短表仍沿用最后一项；唯一/永恒共用索引8，私有表未提供该项时取Super结果的3倍。
 
-怪物经验默认是 `definition.xp × MOB_XP_TABLE[稀有度]`；`definition.xpTable` 可选，提供后完全覆盖该类型的全局经验倍率表。私有表可短于8项，超出部分沿用最后一项，最终经验四舍五入。
+怪物经验默认是 `definition.xp × MOB_XP_TABLE[rarityStatIndex(稀有度)]`；`definition.xpTable` 可选，提供后完全覆盖该类型的全局经验倍率表。普通至Super的私有短表仍沿用最后一项；唯一/永恒共用索引8，私有表未提供该项时取Super结果的3倍，最终经验四舍五入。
 
 ## 绘图与碰撞契约
 
@@ -88,7 +90,7 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 模块可以导入低层 [drawing.js](<../shared/content/drawing.js>)，以及不依赖内容目录的 [balance 配置/纯解析](<../shared/config/balance.js>)，不能反向导入 [catalog.js](<../shared/catalog.js>)、按类型查目录的 [balance 适配](<../shared/balance.js>) 或注册器。这会产生“目录加载类型、类型反过来加载目录”的循环。跨类型效果通过引擎传入的上下文接口取得，不要在模块顶层读取全局目录。
 
-蛋的每枚 pop 充能与普通花瓣共用移动和接触结算，按本体 `hp/damage` 与天赋计算真实耐久、伤害，击碎后只让该枚 reload；正常计时结束才孵化。环条目和命中以 `unitKey` 区分同槽充能，不能以槽号把所有蛋同时判死。槽卡充能显示仍按未进入 reload 的数量离散计算。
+蛋的每枚pop充能与普通花瓣共用移动和接触查询，但本体基础伤害为0；任何正接触伤害均让该枚立即破壳并孵化，无伤或零伤害不触发。不能再等待计时结束，也不能将受伤破壳改成直接reload；对应友方死亡后才回充。环条目和命中以 `unitKey` 区分同槽充能，不能以槽号把所有蛋同时判死。槽卡充能显示仍按未进入 reload 的数量离散计算。
 
 蚁穴 antHole 和 queen 已取消 boss 与固定 encounters，作为普通自然生态小怪，不再原位定点重生或显示地图首领红点。训练假人仍不死、不移动，但正常伤害花盘、花瓣和友方，也是友方索敌目标；不新增训练伤害豁免。
 
@@ -214,7 +216,9 @@ export function draw(ctx, entity = {}, time = 0, def = definition) {
 
 这些 hook 是扩展点，不意味着任何效果都已经由引擎实现。已有服务可直接生成和伤害怪物、发送事件；新增弹体等实体类别或网络协议时，再单独设计共享引擎能力。
 
-花瓣作者可以导入 [petal-stats.js](<../shared/content/petal-stats.js>) 的 `resolvePetalStats(module, rarity, scale)`，独立测试属性效果，无需加载整个目录。稀有度成长中，伤害/耐久/毒伤/治疗按 `scale`，生命加成按 `sqrt(scale)`；移速与转速读取 `PETAL_SPEED_TABLE` / `PETAL_SPIN_TABLE` 的线性倍率（普通×1、超级×8）。单张花瓣可用 `definition.speedTable` / `definition.spinTable` 私有表覆盖对应公共表。
+花瓣作者可以导入 [petal-stats.js](<../shared/content/petal-stats.js>) 的 `resolvePetalStats(module, rarity, scale)`，独立测试属性效果，无需加载整个目录。普通至Super的稀有度成长中，伤害/耐久/毒伤/治疗按 `scale`，生命加成默认按 `sqrt(scale)`；移速与转速读取 `PETAL_SPEED_TABLE` / `PETAL_SPIN_TABLE`，单张花瓣可用 `definition.speedTable` / `definition.spinTable` 私有九项倍率表覆盖，最终值为该卡基础 `speed` / `spin` 乘对应表项。叶片与翅翼各自维护私有移速表，翅翼与轻盈各自维护私有公转表；第九项直接生效，唯一与永恒共用它。注册器拒绝缺少第九项的私有移速/公转表。顶阶只对未被私有功能覆盖的默认成长使用Super基准3倍；之后以归一化属性阶8调用一次 `effects.bonuses`，其返回值是最终特殊属性，不再缩放。
+
+仙人掌花瓣的最大生命加成由 [cactus.js](<../shared/content/petals/cactus.js>) 内私有 `BONUS_HP_TABLE` 维护，9项依次对应普通0至Super7，以及唯一/永恒共用的属性阶8；每项是单张花瓣直接增加的最大生命值。该模块通过现有 `effects.bonuses({ rarity })` 返回 `{ bonusHp }` 覆盖默认公式，不在公共配置或解析器追加仙人掌判断。第九项可独立调整，修改Super项不会连带改变唯一/永恒加血；当前旧八项用户手调值全部保留。其他花瓣仍使用各自定义与既有成长方式；`hp` 始终表示花瓣本体耐久，与该表分开。
 
 `snapshot` 只返回额外元数据，不得覆盖 `id`、`type`、位置、生命、半径等核心同步字段；非法结果会带类型路径报错。客户端会在异步内容和界面事件全部就绪后开放开始按钮，避免首次操作被初始化竞态吞掉。
 

@@ -1,4 +1,7 @@
 // This type owns its icon geometry and colors; the engine supplies orbit pose.
+// 每张磁铁增加的拾取半径：0..7为普通至超级，8由唯一/永恒共用。
+const PICKUP_RADIUS_TABLE = Object.freeze([160, 280, 400, 520, 640, 760, 880, 1000, 1120]);
+
 const ART = Object.freeze({
   red: "#e85e62",
   blue: "#5b96e5",
@@ -25,16 +28,14 @@ export const definition = {
   hp: 18,
   reload: 2,
   radius: 8,
-  pickupRadius: 160,
-  pickupRadiusPerRarity: 120,
   extend: false,
-  description: "增加拾取半径，每升一阶线性增加同等范围。进攻和延展时保留普通轨道，防御时正常收拢。",
+  description: "按稀有度增加拾取半径。进攻和延展时保留普通轨道，防御时正常收拢。",
 };
 
 export const effects = {
-  bonuses({ definition, rarity = 0 }) {
-    const level = Math.max(0, Number.isFinite(rarity) ? Math.floor(rarity) : 0);
-    return { pickupRadius: definition.pickupRadius + definition.pickupRadiusPerRarity * level };
+  bonuses({ rarity = 0 }) {
+    const level = Math.max(0, Math.min(PICKUP_RADIUS_TABLE.length - 1, rarity));
+    return { pickupRadius: PICKUP_RADIUS_TABLE[level] };
   },
 };
 

@@ -8,7 +8,7 @@ import { ProfileStore, cleanName } from "./store.js";
 import { GameWorld } from "./world.js";
 import { ReliableDelivery, CommandReceipts, commandFingerprint } from "./delivery.js";
 import { commandResult, isProfileCommand, isValidRequestId, COMMAND_REPLAY_TOKEN_LIMIT } from "../shared/protocol.js";
-import { WORLD, CONTENT_MANIFEST } from "../shared/catalog.js";
+import { WORLD, PETALS, CONTENT_MANIFEST } from "../shared/catalog.js";
 import { browserManifestSource } from "../shared/content/registry.js";
 // Spawn, pickup and death events own visible entity lifecycles. Keep them in
 // reliable batches so profile backpressure cannot erase a flight or a corpse.
@@ -36,6 +36,7 @@ export function createGameServer({
   port = Number(process.env.PORT) || 3000,
   random = Math.random,
   autoTick = true,
+  uniqueNow = Date.now,
 } = {}) {
   const resolvedData = path.resolve(dataDir);
   if (resolvedData !== ROOT && !resolvedData.startsWith(ROOT + path.sep))
@@ -53,6 +54,14 @@ export function createGameServer({
     const session = [...sessions.values()].find(s => s.ws === ws);
     return session ? session.delivery.send(obj, reliable) : false;
   };
+  const uniqueStateFor = session => {
+    const serverTime = uniqueNow();
+    return { serverTime, claims: store.uniqueState(session?.token, serverTime) };
+  };
+  const broadcastUniqueStates = () => {
+    for (const session of sessions.values()) if (session.player)
+      send(session.ws, { type: "uniqueState", ...uniqueStateFor(session) });
+  };
   const reportSaveFailure = error => {
     console.error("保存失败，脏资料保留等待重试:", error.message);
   };
@@ -62,6 +71,23 @@ export function createGameServer({
   };
   const world = new GameWorld({
     random,
+    claimUnique: (player, type) => {
+      const session = sessions.get(player.id);
+      if (!session?.token || session.player !== player)
+        return { ok: false, error: "请重新连接后合成唯一" };
+      const outcome = store.claimUnique(session.token, type, uniqueNow());
+      if (!outcome.ok) return outcome;
+      const previous = outcome.previousOwnerToken && activeTokens.get(outcome.previousOwnerToken);
+      if (previous?.player) {
+        world.rebuildPetals(previous.player, false, new Set(outcome.removedMainSlots));
+        world.profile(previous.player);
+        if (send(previous.ws, { type: "profile", profile: previous.player.profile }))
+          previous.profileDirty = false;
+        world.emit({ type: "notice", text: `${PETALS[type].zh}的唯一归属已转移，已返还4张超级卡。` }, previous.id);
+      }
+      broadcastUniqueStates();
+      return outcome;
+    },
     onProfile: (p) => {
       store.mark();
       const s = sessions.get(p.id);
@@ -281,6 +307,7 @@ export function createGameServer({
           tickRate: TICK_RATE,
           snapshotRate: SNAPSHOT_RATE,
           profile,
+          uniqueState: uniqueStateFor(session),
           ...(!saved ? { savePending: true } : {}),
         });
         if (welcomed) session.profileDirty = false;
@@ -300,6 +327,8 @@ export function createGameServer({
           const response = commandResult({ requestId: msg.requestId,
             command: msg.type, ok: !error,
             ...(p ? { profile: p.profile } : {}),
+            ...(p && ["craft", "syncProfile"].includes(msg.type)
+              ? { uniqueState: uniqueStateFor(session) } : {}),
             ...(result !== undefined ? { result } : {}),
             ...(error ? { error: { code, message: error } } : {}),
           });
@@ -343,12 +372,16 @@ export function createGameServer({
         }
         if (prior?.response) {
           // Replay the original outcome with the current authoritative profile.
-          const accepted = send(ws, { ...prior.response, profile: p.profile });
+          const accepted = send(ws, { ...prior.response, profile: p.profile,
+            ...(["craft", "syncProfile"].includes(msg.type)
+              ? { uniqueState: uniqueStateFor(session) } : {}) });
           if (accepted) session.profileDirty = false;
           return;
         }
       }
-      if (--session.actions < 0) {
+      // Swaps can arrive as a burst of number keys. The connection-wide message
+      // budget still applies; keep the smaller mutation budget for other actions.
+      if (msg.type !== "swap" && --session.actions < 0) {
         reply("操作太快了，请稍候", "RATE_LIMITED");
         return;
       }
@@ -377,6 +410,7 @@ export function createGameServer({
         else if (msg.type === "syncProfile") {
           if (send(ws, { type: "profile", profile: p.profile }))
             session.profileDirty = false;
+          send(ws, { type: "uniqueState", ...uniqueStateFor(session) });
         }
         return;
       }

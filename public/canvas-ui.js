@@ -2,12 +2,13 @@ import {
   RARITIES,
   PETALS,
   MOBS,
-  CRAFT_CHANCE,
   xpForLevel,
   slotsForLevel,
   petalStats,
 } from "/shared/catalog.js";
 import { freePetalCount, projectEquipmentMove } from "/shared/equipment.js";
+import { craftTargets } from "/shared/craft.js";
+import { SUPER_RARITY, UNIQUE_RARITY } from "/shared/rarities.js";
 import { projectDisplayProfile } from "/ui-state.js";
 import { resolveBodyCount } from "/shared/presentation/multi-body.js";
 import { drawPetalTooltip } from "/petal-tooltip.js";
@@ -21,7 +22,7 @@ import {
   CARD_MOTION, SLOT_LAYOUT, SLOT_SWAP_MOTION, DEATH_BUTTON_MOTION,
   UI_BREAKPOINTS, UI_INPUT, UI_MOTION, CARD_ICON_CACHE,
   CARD_RELOAD_SPIN_N, CARD_DARKEN_AMOUNT, PLAYER_HUD, TALENT_LAYOUT, COUNT_BADGE, STATUS_BAR_STYLE, UI_TEXT_FILL,
-  UI_PALETTE, PANEL_ART, MINIMAP_ART,
+  UI_PALETTE, PANEL_ART, MINIMAP_ART, CRAFT_UI,
 } from "/ui-config.js";
 // 保留既有导入接口；实际调参统一在 ui-config.js。
 export { CARD_RELOAD_SPIN_N, CARD_DARKEN_AMOUNT } from "/ui-config.js";
@@ -547,7 +548,8 @@ export class CanvasUI {
       this.actions.settingsPage(r.page);
       this.setScroll("settings", 0);
     }
-    else if (r.id === "craftBtn" && this.actions.craft) this.actions.craft(!!e?.shiftKey);
+    else if (["craftBtn", "uniqueCraftBtn", "eternalCraftBtn"].includes(r.id) && this.actions.craft)
+      this.actions.craft(!!e?.shiftKey, r.targetRarity);
     else if (r.id === "chatInput") this.actions.openChat();
     else if (r.id === "sendChat") this.actions.submitChat();
     else if (!["panel", "scrollbar", "touch", "joystick"].includes(r.kind))
@@ -826,7 +828,7 @@ export class CanvasUI {
       const sb = PANEL_ART.scrollbar,
         track = { x: r.x + r.w - sb.inset, y: r.y + sb.top,
           w: sb.width, h: r.h - sb.top * 2 };
-      this.box(c, track, UI_PALETTE.scrollTrack, null, 2);
+      this.box(c, track, key === "craft" ? CRAFT_UI.background : UI_PALETTE.scrollTrack, null, 2);
       const thumbH = Math.min(
           track.h,
           Math.max(sb.thumbMin, (track.h * r.h) / contentHeight),
@@ -1140,6 +1142,11 @@ export class CanvasUI {
     const snapshotPlayer = s.snapshot?.players?.find((player) => player.id === s.id),
       runtime = s.player?.petals?.[slot] || snapshotPlayer?.petals?.[slot];
     if (!runtime || runtime.type !== petal.type || runtime.rarity !== petal.rarity) return state;
+    const key = `${bank}:${slot}:${petal.type}:${petal.rarity}`;
+    if ((runtime.reloadCooldown === null || runtime.reloadCooldown === undefined) && this.reloadClocks?.has(key)) {
+      // 回充完成时直接接上当前耐久，不从reload期间的0再做矩形补满动画。
+      this.durabilityClocks?.delete(key);
+    }
     state.bodyCount = resolveBodyCount(PETALS[petal.type], runtime);
     const durability = Number(runtime.cardDurability);
     if (Number.isFinite(durability))
@@ -1154,8 +1161,7 @@ export class CanvasUI {
     const reload = Number(runtime.reloadDuration) ||
         Number(petalStats(petal.type, petal.rarity)?.reload) *
           (1 - talentState(s.profile).reloadBonus),
-      now = Number.isFinite(this.now) ? this.now : performance.now(),
-      key = `${bank}:${slot}:${petal.type}:${petal.rarity}`;
+      now = Number.isFinite(this.now) ? this.now : performance.now();
     this.reloadClocks ||= new Map();
     if (runtime.reloadCooldown === null || runtime.reloadCooldown === undefined) {
       this.reloadClocks.delete(key);
@@ -1504,15 +1510,17 @@ export class CanvasUI {
       pw = Math.min(PANEL_LAYOUT.craftWidth, Math.max(1, w - 2 * margin)),
       ph = Math.min(PANEL_LAYOUT.craftHeight, Math.max(1, h - 2 * margin)),
       y = h - (ph + margin) * this.panelMotion.craft,
-      count = RARITIES.length,
+      count = SUPER_RARITY + 1,
       size = Math.max(1, Math.min(this.panelCardSize(),
         (pw - 2 * pad - 2 * gap - (count - 1) * gap) / count)),
-      controlsHeight = Math.min(PANEL_LAYOUT.craftControlsHeight, Math.max(112, ph - 74)),
+      controlsHeight = Math.min(PANEL_LAYOUT.craftControlsHeight,
+        Math.max(s.craftMaterial?.rarity === SUPER_RARITY ? CRAFT_UI.superMinControlsHeight : 112, ph - 74)),
       gridHeader = 8, types = Object.keys(PETALS),
       contentHeight = types.length * (size + gap) - gap + 4,
       selection = s.craftMaterial, free = selection?.count || 0,
       selectionAvailable = selection ? this.craftAvailableCount(selection.type, selection.rarity, s) : 0,
-      chance = selection ? CRAFT_CHANCE[selection.rarity] : undefined,
+      recipe = selection ? craftTargets(selection.rarity)[0] : null,
+      chance = recipe?.chance, superSelected = selection?.rarity === SUPER_RARITY,
       result = s.ui.craftResult;
     this.compactPanel(c, "craft", { x, y, w: pw, h: ph });
     this.button(c, "closeCraft", "×", {
@@ -1523,7 +1531,7 @@ export class CanvasUI {
     // The operation area stays fixed; selection and results never resize the grid.
     const previewSize = PANEL_LAYOUT.craftPreviewSize, preview = { x: x + pad + 8, y: y + 31, w: previewSize, h: previewSize },
       buttonWidth = 64, buttonHeight = 56, buttonX = x + pw - pad - buttonWidth - 36,
-      dataX = x + 90, dataWidth = Math.max(1, buttonX - dataX - 10);
+      dataX = x + 90, dataWidth = Math.max(1, (superSelected ? x + pw - pad : buttonX) - dataX - 10);
     this.craftPreviewRect = { ...preview };
     this.region("craftPreview", preview, { kind: "craftPreview" });
     this.craftTargets ||= new Map();
@@ -1537,22 +1545,44 @@ export class CanvasUI {
     this.text(c, selection ? RARITIES[selection.rarity].zh + " " + PETALS[selection.type].zh : "选择材料",
       dataX, y + 39, 11, INK, 700, "left", dataWidth);
     this.text(c, "暂存 × " + free, dataX, y + 60, 11, INK, 600, "left", dataWidth);
-    this.text(c, chance === undefined ? (selection ? "最高等级" : "") : "成功率 " + Math.round(chance * 100) + "%",
-      dataX, y + 80, 10, MUTED, 500, "left", dataWidth);
-    this.text(c, selection && chance !== undefined
-      ? (free < 5 ? "还需 " + (5 - free) + " 枚" : "成功耗 5 · 失败耗 2") : "",
-      dataX, y + 100, 9, MUTED, 500, "left", dataWidth);
-    const nativeLabel = s.ui.craft.label,
-      label = nativeLabel.startsWith("正在合成") ? "合成中"
-        : chance === undefined && selection ? "最高等级"
-        : nativeLabel.startsWith("全部") ? "全部合成" : "合成";
-    this.button(c, "craftBtn", label,
-      { x: buttonX, y: y + 42, w: buttonWidth, h: buttonHeight },
-      { primary: true, disabled: s.ui.craft.disabled || !this.shown("craftWindow"), size: 12 });
-    this.text(c, "Shift 全部", buttonX + buttonWidth / 2, y + 87, 8, MUTED, 600, "center", buttonWidth - 6);
-    if (selection && chance !== undefined)
-      this.text(c, "→ " + RARITIES[selection.rarity + 1].zh, preview.x + previewSize / 2, y + 113, 10, MUTED, 500, "center", previewSize + 8);
-    if (result) this.text(c, result, x + pad + 4, y + Math.min(controlsHeight - 17, 148), 10, MUTED, 500, "left", pw - 2 * pad - 8);
+    if (superSelected) {
+      const eternal = craftTargets(selection.rarity).find(target => !target.unique);
+      this.text(c, "唯一 5换1 · 全服1张 · 24h保护", dataX, y + CRAFT_UI.superInfo.chanceY,
+        10, MUTED, 500, "left", dataWidth);
+      this.text(c, `永恒 ${Math.round((eternal?.chance || 0) * 100)}% · 失败耗2返3 · Shift批量`,
+        dataX, y + CRAFT_UI.superInfo.rulesY, 9, MUTED, 500, "left", dataWidth);
+      const layout = CRAFT_UI.splitButtons, inset = pad + layout.xInset,
+        targetWidth = Math.max(1, (pw - inset * 2 - layout.gap) / 2);
+      for (const [index, target] of s.ui.craft.targets.entries()) {
+        const id = target.targetRarity === UNIQUE_RARITY ? "uniqueCraftBtn" : "eternalCraftBtn";
+        this.button(c, id, target.label,
+          { x: x + inset + index * (targetWidth + layout.gap), y: y + layout.y,
+            w: targetWidth, h: layout.height },
+          { primary: true, disabled: target.disabled || s.dead || !s.connected || s.recoveryRequired || !this.shown("craftWindow"),
+            size: layout.fontSize, targetRarity: target.targetRarity,
+            textColor: target.countdown ? CRAFT_UI.countdownColor : undefined });
+      }
+    } else {
+      this.text(c, chance === undefined ? (selection ? "最高等级" : "") : "成功率 " + Math.round(chance * 100) + "%",
+        dataX, y + 80, 10, MUTED, 500, "left", dataWidth);
+      this.text(c, selection && chance !== undefined
+        ? (free < 5 ? "还需 " + (5 - free) + " 枚" : "成功耗 5 · 失败耗 2") : "",
+        dataX, y + 100, 9, MUTED, 500, "left", dataWidth);
+      const nativeLabel = s.ui.craft.label,
+        label = nativeLabel.startsWith("正在合成") ? "合成中"
+          : chance === undefined && selection ? "最高等级"
+          : nativeLabel.startsWith("全部") ? "全部合成" : "合成";
+      this.button(c, "craftBtn", label,
+        { x: buttonX, y: y + 42, w: buttonWidth, h: buttonHeight },
+        { primary: true, disabled: s.ui.craft.disabled || !this.shown("craftWindow"), size: 12,
+          targetRarity: recipe?.targetRarity });
+      this.text(c, "Shift 全部", buttonX + buttonWidth / 2, y + 87, 8, MUTED, 600, "center", buttonWidth - 6);
+      if (recipe)
+        this.text(c, "→ " + RARITIES[recipe.targetRarity].zh, preview.x + previewSize / 2, y + 113, 10, MUTED, 500, "center", previewSize + 8);
+    }
+    if (result) this.text(c, result, x + pad + 4,
+      y + Math.min(controlsHeight - (superSelected ? 11 : 17), superSelected ? CRAFT_UI.superInfo.resultY : 148),
+      10, MUTED, 500, "left", pw - 2 * pad - 8);
 
     const splitY = y + controlsHeight;
     c.save(); c.strokeStyle = UI_PALETTE.divider; c.lineWidth = 1;
@@ -1570,15 +1600,15 @@ export class CanvasUI {
             staged = selection?.type === type && selection.rarity === rarity ? selection.count : 0,
             n = Math.max(0, available - staged - this.craftReturningCount(type, rarity)),
             cr = { x: area.x + gridOffset + rarity * (size + gap), y: cy, w: size, h: size },
-            ready = available >= 5;
+            ready = available >= 5, craftable = craftTargets(rarity).length > 0;
           this.craftTargets.set(key, { ...cr, clip: area });
           if (cy + size < area.y || cy > area.y + area.h) continue;
           this.card(c, n > 0 ? petal : null, cr, { count: n, noLabel: true, empty: true,
-            fill: n === 0 ? UI_PALETTE.previewIdle : ready ? RARITIES[rarity].color : UI_PALETTE.previewReady,
-            border: n > 0 && !ready ? CARD_STYLE.colors.emptyBorder : undefined,
-            borderWidth: n > 0 && !ready ? CARD_STYLE.emptyBorderWidth : undefined });
+            fill: n === 0 ? UI_PALETTE.previewIdle : ready || !craftable ? RARITIES[rarity].color : UI_PALETTE.previewReady,
+            border: n > 0 && !ready && craftable ? CARD_STYLE.colors.emptyBorder : undefined,
+            borderWidth: n > 0 && !ready && craftable ? CARD_STYLE.emptyBorderWidth : undefined });
           this.region("craft-cell-" + type + "-" + rarity, cr, { kind: "craftCell", petal,
-            freeCount: n, clip: area, disabled: !ready || n === 0 || s.craftPending || s.dead || !s.connected || !this.shown("craftWindow") });
+            freeCount: n, clip: area, disabled: !craftable || !ready || n === 0 || s.craftPending || s.recoveryRequired || s.dead || !s.connected || !this.shown("craftWindow") });
         }
       }
     });

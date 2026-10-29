@@ -704,7 +704,28 @@ h1 {
   text-align: center;
   padding: 12px 0 0;
   border-top: 1px solid #dce4ce;
-  background: #fffdf0;
+  background: var(--craft-background);
+}
+.craft-window,
+.craft-window .inventory-list,
+.craft-window .inventory-grid {
+  background: var(--craft-background);
+}
+.craft-window {
+  --scroll-track: var(--craft-background);
+}
+.super-craft-actions {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+.super-craft-actions button {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  padding: 12px 6px;
+  font-size: 11px;
+  letter-spacing: 0;
 }
 #craftPreview {
   font-size: 13px;

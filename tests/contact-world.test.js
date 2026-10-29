@@ -171,7 +171,7 @@ test("flower contact translation reaches every orbit endpoint in the same tick a
   player.stance = "attack";
   for (const item of player.petals.filter(Boolean)) if (item.egg)
     for (const charge of item.charges) Object.assign(charge,
-      { state: "pop", cooldown: 0, popTimer: 100, hp: charge.maxHp });
+      { state: "pop", cooldown: 0, hp: charge.maxHp });
   step(world, 0);
   const bodies = activeBodies(player), spin = 1.9;
   for (const body of bodies) {

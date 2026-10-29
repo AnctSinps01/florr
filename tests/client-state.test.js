@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createUIState, projectDisplayProfile } from "../public/ui-state.js";
-import { PendingCommands, CraftReceipts, requestProfileSync } from "../public/commands.js";
+import { PendingCommands, CraftReceipts, requestProfileSync, requestSlotSwap } from "../public/commands.js";
 import { freePetalCount, projectEquipmentMove } from "../shared/equipment.js";
 import { GameEffects, effectIdentity } from "../public/game-effects.js";
 
@@ -14,6 +14,56 @@ function registry(send = () => true) {
   });
   return { commands, timers, timedOut };
 }
+
+test("number-key swaps all send before any receipt, including repeated presses of the same column", async () => {
+  const sent = [], slots = [0, 1, 2, 0], { commands, timers } = registry(message => { sent.push(message); return true; });
+  let cancellations = 0;
+  const tickets = slots.map(slot => requestSlotSwap(commands, slot,
+    { keyboard: true, beforeSend: () => cancellations++ }));
+  assert.ok(tickets.every(ticket => ticket?.sent));
+  assert.deepEqual(sent.map(message => message.slot), slots);
+  assert.equal(new Set(sent.map(message => message.requestId)).size, slots.length);
+  assert.equal(cancellations, slots.length);
+  assert.equal(commands.pending.size, slots.length);
+  for (const [index, ticket] of tickets.entries()) {
+    commands.receive({ requestId: ticket.requestId, command: "swap", ok: true });
+    assert.equal(commands.pending.size, slots.length - index - 1);
+  }
+  assert.ok((await Promise.all(tickets.map(ticket => ticket.promise))).every(result => result.ok));
+  assert.equal(timers.size, 0);
+});
+
+test("keyboard swaps preserve move/equip exclusion and pointer swaps keep their pending guard", () => {
+  for (const command of ["movePetal", "equip"]) {
+    const sent = [], { commands } = registry(message => { sent.push(message); return true; });
+    const move = commands.request(command);
+    let cancellations = 0;
+    assert.equal(requestSlotSwap(commands, 0,
+      { keyboard: true, beforeSend: () => cancellations++ }), null);
+    assert.equal(cancellations, 0);
+    assert.equal(sent.length, 1);
+    commands.receive({ requestId: move.requestId, command, ok: true });
+    const first = requestSlotSwap(commands, 0, { keyboard: true });
+    assert.equal(first.sent, true);
+    assert.equal(requestSlotSwap(commands, 1), null);
+    assert.equal(requestSlotSwap(commands, 1, { keyboard: true }).sent, true);
+    assert.equal(sent.length, 3);
+    commands.cancel();
+  }
+});
+
+test("disconnect settles every outstanding keyboard swap and leaves no request or timer behind", async () => {
+  const { commands, timers } = registry();
+  const tickets = [0, 1, 0].map(slot => requestSlotSwap(commands, slot, { keyboard: true }));
+  commands.cancel();
+  assert.ok((await Promise.all(tickets.map(ticket => ticket.promise))).every(result => result.disconnected));
+  assert.equal(commands.pending.size, 0);
+  assert.equal(timers.size, 0);
+  const next = requestSlotSwap(commands, 2, { keyboard: true });
+  assert.equal(next.sent, true);
+  commands.receive({ requestId: next.requestId, command: "swap", ok: true });
+  assert.equal((await next.promise).ok, true);
+});
 
 test("UI actions own panels, craft feedback, connection, death, settings and chat", () => {
   const store = createUIState();

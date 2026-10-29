@@ -1,11 +1,12 @@
 // 服务端与客户端共用的玩法平衡配置。
 // 此配置层不依赖内容目录，类型模块可安全导入常量及按定义解析器。
+import { SUPER_RARITY, UNIQUE_RARITY, rarityStatIndex } from "./rarities.js";
 
 export const FLOWER_RADIUS = 20;
 // 玩家基础拾取距离；功能花瓣在此基础上叠加半径加成。
 export const PLAYER_PICKUP_RADIUS = 95;
 export const PLAYER_BASE_SPEED = 160;
-export const PLAYER_HIT_KNOCKBACK_DISTANCE = 6;
+export const PLAYER_HIT_KNOCKBACK_DISTANCE = 12;
 // 玩家死亡后重生获得的无敌时长（秒），不应用于首次进入游戏。
 export const PLAYER_RESPAWN_INVULNERABILITY_SECONDS = 2;
 // 敌对与友方共用的固定索敌距离（世界单位），不随体型或稀有度变化。
@@ -19,19 +20,19 @@ export const PLAYER_BODY_HIT_INTERVAL = 0.25;
 // 蛋孵出的友方单位：召回半径、跟随停止距离、每tick每对接触的战斗次数。
 export const ALLY_RECALL_RADIUS = 550;
 export const ALLY_FOLLOW_DISTANCE = 72;
-export const ALLY_MOB_COMBAT_STEPS = 1;
+export const ALLY_MOB_COMBAT_STEPS = 3;
 
 // 测试用全图自然刷怪比例：先直接抽取超级/究极，剩余概率沿用原地区规则。
 // 因原地区规则也可能刷出高阶，最终高阶比例可以高于这里的直接抽取比例。
 // 两项取值为 0～1，合计不超过 1；都设为 0 即恢复原来的稀有度分布。
 export const NATURAL_SPAWN_RARITY_CHANCES = Object.freeze({
-  ultra: 0.2, // 究极：20% 直接抽取概率，全图一致。
-  super: 0.2, // 超级：20% 直接抽取概率，全图一致。
+  ultra: 0.09, // 究极：20% 直接抽取概率，全图一致。
+  super: 0.06, // 超级：20% 直接抽取概率，全图一致。
 });
 
 // 每阶稀有度的怪物表。所有 mob 的基础 hp/damage 统一为1，
 // 因此本表的 hp/damage 就是各阶最终值；size 仍是相对基础体型的倍率。
-// 索引对应 RARITIES：0 普通 … 7 超级。
+// 索引对应属性阶：0 普通 … 7 超级、8 唯一/永恒。
 export const BASE_MOB_SIZE = 1;
 // 归一化半径基准；敌对与友方分别取自己的 size 表，物种可覆盖基础大小。
 export const MOB_BASE_RADIUS = 24;
@@ -48,11 +49,12 @@ export const MOB_RARITY_TABLE = Object.freeze([
   Object.freeze({ hp: 315900, damage: 2430, size: 3.6 }),
   Object.freeze({ hp: 14580000, damage: 7290, size: 5.76 }),
   Object.freeze({ hp: 437400000, damage: 21870, size: 9.36 }),
+  Object.freeze({ hp: 437400000 * 3, damage: 21870 * 3, size: 9.36 * 3 }),
 ]);
-// 友方单位独立的逐阶 size 表，顺序同 RARITIES；与敌对表分别调参。
-// 先沿用当前体型，仅替换友方的尺寸来源，不改变 hp/damage/armor。
+// 友方单位独立的逐属性阶 size 表；永恒通过 rarityStatIndex 复用唯一行。
+// 与敌对表分别调参，不改变 hp/damage/armor 的解析来源。
 export const ALLY_SIZE_TABLE = Object.freeze([
-  0.72, 0.83, 0.95, 1.08, 1.23, 1.41, 1.64, 1.95,
+  0.72, 0.83, 0.95, 1.08, 1.23, 1.41, 1.64, 1.95, 1.95 * 3,
 ]);
 
 // 最低阶（普通）半径；mob 可用 definition.baseSize 单独覆盖这个值。
@@ -68,29 +70,34 @@ export const MOB_GROWTH = Object.freeze({
 // 全怪物共用的固定护甲表，按稀有度取值；伤害减去护甲，<=0 时不造成伤害。
 // 某种怪物可在自己的 definition.armor 中提供私有表覆盖本表。
 export const MOB_ARMOR_TABLE = Object.freeze([
-  1, 2, 7, 22, 65, 194, 583, 583,
+  1, 2, 7, 22, 65, 194, 583, 583, 583 * 3,
 ]);
 
 // 按稀有度的经验倍率表；基础经验仍来自每个怪物的 definition.xp，
 // 单个类型可用 definition.xpTable 覆盖本表。
 export const MOB_XP_TABLE = Object.freeze([
-  1, 2, 6, 44, 400, 5400, 227000, 14000000,
+  1, 2, 6, 44, 400, 5400, 227000, 14000000, 14000000 * 3,
 ]);
+
+// Private short tables keep their old last-value fallback through Super;
+// a missing Unique row extends that resolved Super value by exactly three.
+const tableValue = (values, level) => level === UNIQUE_RARITY && values[level] === undefined
+  ? (values[SUPER_RARITY] ?? values[values.length - 1]) * 3
+  : values[level] ?? values[values.length - 1];
 
 const xpAt = (table, level) => {
   const values = Array.isArray(table) && table.length ? table : MOB_XP_TABLE;
-  return Math.max(0, Number(values[level] ?? values[values.length - 1]) || 0);
+  return Math.max(0, Number(tableValue(values, level)) || 0);
 };
 
 const armorAt = (table, level) => {
   const values = Array.isArray(table) && table.length ? table : MOB_ARMOR_TABLE;
-  const value = values[level] ?? values[values.length - 1] ?? 0;
-  return Math.max(0, Number(value) || 0);
+  return Math.max(0, Number(tableValue(values, level)) || 0);
 };
 
 // 按 definition 解析属性，不查询目录；调用方负责提供已注册定义。
 export const resolveMobStats = (base, rarity = 0) => {
-  const level = Math.max(0, Number.isFinite(rarity) ? Math.floor(rarity) : 0);
+  const level = rarityStatIndex(Number.isFinite(rarity) ? rarity : 0);
   const row = MOB_RARITY_TABLE[level] || {
     hp: MOB_GROWTH.hp ** level,
     damage: MOB_GROWTH.damage ** level,
@@ -111,7 +118,7 @@ export const resolveMobStats = (base, rarity = 0) => {
 // baseSize 沿用物种既有的最低阶半径语义；未声明时使用公共
 // 基础倍率 1 和友方普通阶大小。整个解析不读取敌对稀有度表。
 export const resolveAllyRadius = (base, rarity = 0) => {
-  const level = Math.max(0, Number.isFinite(rarity) ? Math.floor(rarity) : 0);
+  const level = rarityStatIndex(Number.isFinite(rarity) ? rarity : 0);
   const size = ALLY_SIZE_TABLE[Math.min(level, ALLY_SIZE_TABLE.length - 1)];
   const defaultBaseSize = MOB_BASE_RADIUS * BASE_MOB_SIZE * ALLY_SIZE_TABLE[0];
   const baseSize = Number.isFinite(base.baseSize) && base.baseSize > 0
@@ -121,6 +128,6 @@ export const resolveAllyRadius = (base, rarity = 0) => {
 };
 
 export const resolveMobXp = (base, rarity = 0) => {
-  const level = Math.max(0, Number.isFinite(rarity) ? Math.floor(rarity) : 0);
+  const level = rarityStatIndex(Number.isFinite(rarity) ? rarity : 0);
   return Math.max(0, Math.round((base.xp || 0) * xpAt(base.xpTable, level)));
 };

@@ -5,12 +5,13 @@ import {
   PETAL_TYPES,
   PETALS,
   RARITIES,
-  CRAFT_CHANCE,
   petalStats,
   keyOf,
   xpForLevel,
   slotsForLevel,
 } from "../shared/catalog.js";
+import { getCraftRecipe } from "../shared/craft.js";
+import { ULTRA_RARITY, SUPER_RARITY, rarityStatIndex } from "../shared/rarities.js";
 import { normalizeTalents, talentState, talentUnlockError, TALENT_NODES } from "../shared/talents.js";
 import { playerStatsForLevel } from "../shared/progression.js";
 
@@ -53,8 +54,10 @@ export class GameWorld {
     random = Math.random,
     onProfile = () => {},
     onEvent = () => {},
+    claimUnique = null,
   } = {}) {
     this.random = random;
+    this.claimUnique = claimUnique;
     this.onProfile = onProfile;
     this.onEvent = onEvent;
     this.players = new Map();
@@ -182,7 +185,6 @@ export class GameWorld {
             maxHp: stats.hp * petalHpScale,
             hurtAt: -1,
             cooldown: reload,
-            popTimer: 0,
             mobId: null,
             x: p.x,
             y: p.y,
@@ -386,17 +388,23 @@ export class GameWorld {
   }
   craft(p, msg) {
     const { petal, rarity } = msg;
-    if (
-      typeof petal !== "string" ||
-      !Object.hasOwn(PETALS, petal) ||
-      !Number.isInteger(rarity) ||
-      rarity < 0 ||
-      rarity >= CRAFT_CHANCE.length
-    )
-      return "此花瓣无法继续合成";
+    const recipe = getCraftRecipe(rarity, msg.targetRarity);
+    if (typeof petal !== "string" || !Object.hasOwn(PETALS, petal) || !recipe)
+      return "此花瓣无法按所选路径合成";
     let available = this.available(p, petal, rarity);
     if (available < 5) return "需要五个未装备的同类同稀有度花瓣";
-    const all = msg.all === true, chance = CRAFT_CHANCE[rarity];
+    const all = msg.all === true, { chance, targetRarity } = recipe;
+    if (recipe.unique) {
+      if (!this.claimUnique) return "唯一合成暂不可用";
+      const outcome = this.claimUnique(p, petal);
+      if (!outcome?.ok) return outcome?.error || "唯一合成未完成";
+      // The store transaction already deducted five Super and granted one Unique.
+      this.profile(p);
+      this.emit({ type: "craft", success: true, petal, rarity: targetRarity,
+        sourceRarity: rarity, targetRarity, all, attempts: 1, successes: 1,
+        failures: 0, consumed: 5, protectedUntil: outcome.protectedUntil }, p.id);
+      return;
+    }
     let attempts = 0, successes = 0, consumed = 0;
     if (all && chance === 1) {
       successes = attempts = Math.floor(available / 5);
@@ -413,11 +421,12 @@ export class GameWorld {
     }
     p.profile.inventory[keyOf(petal, rarity)] -= consumed;
     if (successes) {
-      const key = keyOf(petal, rarity + 1);
+      const key = keyOf(petal, targetRarity);
       p.profile.inventory[key] = (p.profile.inventory[key] || 0) + successes;
     }
     this.profile(p);
-    this.emit({ type: "craft", success: successes > 0, petal, rarity: rarity + 1,
+    this.emit({ type: "craft", success: successes > 0, petal, rarity: targetRarity,
+      sourceRarity: rarity, targetRarity,
       all, attempts, successes, failures: attempts - successes, consumed }, p.id);
   }
   respawn(p) {
@@ -453,8 +462,8 @@ export class GameWorld {
       const { ultra, super: superChance } = NATURAL_SPAWN_RARITY_CHANCES;
       const highTierChance = ultra + superChance;
       let roll = this.random();
-      if (roll < superChance) rarity = RARITIES.length - 1;
-      else if (roll < highTierChance) rarity = RARITIES.length - 2;
+      if (roll < superChance) rarity = SUPER_RARITY;
+      else if (roll < highTierChance) rarity = ULTRA_RARITY;
       else {
         // 将剩余抽样区间重新映射到 0～1，保持原地区条件分布。
         roll = (roll - highTierChance) / (1 - highTierChance);
@@ -463,7 +472,7 @@ export class GameWorld {
             (roll > 0.94 ? 3 : roll > 0.78 ? 2 : roll > 0.45 ? 1 : 0) +
             (distance > 0.8 ? 1 : 0),
           0,
-          RARITIES.length - 1,
+          SUPER_RARITY,
         );
       }
     }
@@ -552,11 +561,24 @@ export class GameWorld {
     charge.x = m.x;
     charge.y = m.y;
   }
+  hatchEggCharge(owner, petal, charge) {
+    if (!owner?.alive || !petal?.egg || charge?.state !== "pop") return null;
+    const spec = PETALS[petal.type].egg;
+    const mob = this.spawnMob(spec.mob, Math.max(0, rarityStatIndex(petal.rarity) - 1),
+      { x: charge.x, y: charge.y },
+      { eggOwner: owner.id, eggSlot: petal.slot, eggCharge: charge.index,
+        eggType: petal.type, eggRarity: petal.rarity });
+    charge.state = "ant";
+    charge.mobId = mob.id;
+    charge.hp = 0;
+    charge.cooldown = 0;
+    charge.vx = charge.vy = 0;
+    return mob;
+  }
   reloadEggCharge(owner, petal, charge) {
     charge.state = "reload";
     charge.hp = 0;
     charge.mobId = null;
-    charge.popTimer = 0;
     charge.cooldown = petalStats(petal.type, petal.rarity).reload *
       (1 - talentState(owner.profile).reloadBonus);
     charge.vx = charge.vy = 0;
@@ -586,7 +608,7 @@ export class GameWorld {
     for (let i = 0; i < count; i++) {
       const types = MOBS[m.type].drops,
         type = types[Math.floor(this.random() * types.length)];
-      const rarity = Math.max(0, m.rarity - (this.random() < 0.55 ? 1 : 0));
+      const rarity = clamp(m.rarity - (this.random() < 0.55 ? 1 : 0), 0, SUPER_RARITY);
       const scatterAngle = this.random() * TAU;
       const scatterRadius = 18 + this.random() * 26;
       const drop = {
@@ -622,12 +644,12 @@ export class GameWorld {
     }
     this.emit({ type: "kill", id: m.id, x: m.x, y: m.y, mob: m.type,
       rarity: m.rarity, radius: m.radius, angle: m.angle, egg: !!m.egg, ...mobSnapshot(m, this) });
-    if (m.rarity === RARITIES.length - 1)
+    if (m.rarity === SUPER_RARITY)
       this.emit({
         type: "chat",
         name: "公告",
         text: `${killer?.name || "花朵们"} 击败了超级${MOBS[m.type].zh}！`,
-        color: RARITIES[RARITIES.length - 1].color,
+        color: RARITIES[SUPER_RARITY].color,
       });
   }
   damageMob(m, damage, p, kind = "mob") {
@@ -797,19 +819,23 @@ export class GameWorld {
             for (const mob of targets) {
               if (body.hp <= 0) break combat;
               if (!this.mobs.has(mob.id) || mob.ally) continue;
-              this.damageMob(mob, stats.damage, p);
+              if (stats.damage > 0) this.damageMob(mob, stats.damage, p);
               const damage = mobStats(mob.type, mob.rarity).damage * 0.65;
+              const hatch = !!petal.egg && damage > 0;
               body.hp -= damage;
-              body.hurtAt = this.time;
-              this.emit({
-                type: "hit", kind: "petal", id: p.id, owner: p.id,
-                slot: petal.slot, unitKey, petal: petal.type, rarity: petal.rarity,
-                ring: !!petal.egg, x: body.x, y: body.y,
-                damage: round(damage), destroyed: body.hp <= 0,
-                ...(body.hp <= 0 ? { contact: {
-                  id: mob.id, x: mob.x, y: mob.y, radius: mob.radius,
-                } } : {}),
-              });
+              if (damage > 0) {
+                body.hurtAt = this.time;
+                const destroyed = hatch || body.hp <= 0;
+                this.emit({
+                  type: "hit", kind: "petal", id: p.id, owner: p.id,
+                  slot: petal.slot, unitKey, petal: petal.type, rarity: petal.rarity,
+                  ring: !!petal.egg, x: body.x, y: body.y,
+                  damage: round(damage), destroyed,
+                  ...(destroyed ? { contact: {
+                    id: mob.id, x: mob.x, y: mob.y, radius: mob.radius,
+                  } } : {}),
+                });
+              }
               if (stats.poison && this.mobs.has(mob.id)) {
                 if (stats.poison > mob.poison) {
                   mob.poison = stats.poison;
@@ -820,6 +846,10 @@ export class GameWorld {
               PETAL_TYPES[petal.type]?.effects?.onHit?.({
                 ...this.contentContext(mob), petal: body, stats, owner: p,
               });
+              if (hatch) {
+                this.hatchEggCharge(p, petal, body);
+                break combat;
+              }
               if (body.hp <= 0) {
                 body.hp = 0;
                 if (petal.egg) this.reloadEggCharge(p, petal, body);
@@ -831,19 +861,6 @@ export class GameWorld {
                 break combat;
               }
             }
-          }
-          // A charge must survive its final pop tick to hatch. Contact breakage
-          // switches it to reload first and can never create a friendly unit.
-          if (petal.egg && body.state === "pop" && body.popTimer <= 0) {
-            const spec = PETALS[petal.type].egg;
-            const mob = this.spawnMob(spec.mob, Math.max(0, petal.rarity - 1),
-              { x: body.x, y: body.y },
-              { eggOwner: p.id, eggSlot: petal.slot, eggCharge: body.index,
-                eggType: petal.type, eggRarity: petal.rarity });
-            body.state = "ant";
-            body.mobId = mob.id;
-            body.hp = 0;
-            body.popTimer = 0;
           }
         }
       }
@@ -975,7 +992,6 @@ export class GameWorld {
             ? PETAL_ORBIT.attack + talents.rangeBonus
             : p.stance === "defend" ? PETAL_ORBIT.defend : PETAL_ORBIT.normal;
         if (petal.egg) {
-          const spec = PETALS[petal.type].egg;
           for (const charge of petal.charges) {
             if (charge.state !== "reload" && charge.state !== "pop") continue;
             const angle = p.angle + (TAU * orbitIndex++) / orbitCount;
@@ -988,12 +1004,11 @@ export class GameWorld {
               if (charge.cooldown <= 0) {
                 charge.cooldown = 0;
                 charge.state = "pop";
-                charge.popTimer = spec.popDelay;
                 charge.maxHp = stats.hp * petalHpScale;
                 charge.hp = charge.maxHp;
                 charge.hurtAt = -1;
               }
-            } else charge.popTimer -= dt;
+            }
           }
           continue;
         }

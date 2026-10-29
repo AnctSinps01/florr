@@ -10,9 +10,10 @@ import {
 } from "/shared/catalog.js";
 import { freePetalCount } from "/shared/equipment.js";
 import { resolveBodyCount } from "/shared/presentation/multi-body.js";
-import { createUIState, PANEL_IDS } from "/ui-state.js";
-import { PendingCommands, CraftReceipts, requestProfileSync } from "/commands.js";
-import { rarityColor } from "/shared/rarities.js";
+import { createUIState, PANEL_IDS, uniqueCraftStatus, superCraftTargetState, craftResultMatchesRequest, craftMaterialRemaining } from "/ui-state.js";
+import { getCraftRecipe, craftTargets } from "/shared/craft.js";
+import { PendingCommands, CraftReceipts, requestProfileSync, requestSlotSwap } from "/commands.js";
+import { rarityColor, SUPER_RARITY, UNIQUE_RARITY, ETERNAL_RARITY } from "/shared/rarities.js";
 import { TALENT_NODES, talentState } from "/shared/talents.js";
 import { FLOWER_RADIUS, MOB_BASE_RADIUS } from "/shared/balance.js";
 import { compactStat } from "/shared/format.js";
@@ -22,7 +23,7 @@ import { CanvasUI } from "/canvas-ui.js";
 import {
   UI_BREAKPOINTS, PLAYER_STATUS, MOB_STATUS, STATUS_BAR_STYLE,
   DAMAGE_TEXT, MOB_DEATH, PETAL_DEATH, PLAYER_ART, MOB_ART, SCENE_ART, MINIMAP_ART,
-  PARTICLES, CLIENT_TIMING, AUDIO, UI_PALETTE,
+  PARTICLES, CLIENT_TIMING, AUDIO, UI_PALETTE, CRAFT_UI,
 } from "/ui-config.js";
 import { gameFont, paintText } from "/typography.js";
 import { healthTrails, drawStatusBar } from "/status-bars.js";
@@ -243,6 +244,7 @@ function petalDeath(c, death) {
 function visible(id, show) {
   dispatchUI({ type: "visibility", id, show });
 }
+document.documentElement.style.setProperty("--craft-background", CRAFT_UI.background);
 uiStore.subscribe(state => {
   for (const [key, id] of Object.entries(PANEL_IDS)) $(id)?.classList.toggle("hidden", !state.panels[key]);
   for (const [id, show] of Object.entries(state.visibility)) $(id)?.classList.toggle("hidden", !show);
@@ -256,6 +258,15 @@ uiStore.subscribe(state => {
   $("craftInfo").textContent = state.craft.info;
   $("craftBtn").textContent = state.craft.label;
   $("craftBtn").disabled = state.craft.disabled;
+  const split = state.craft.targets.length === 2;
+  $("craftBtn").classList.toggle("hidden", split);
+  $("superCraftActions").classList.toggle("hidden", !split);
+  for (const [id, rarity] of [["uniqueCraftBtn", UNIQUE_RARITY], ["eternalCraftBtn", ETERNAL_RARITY]]) {
+    const target = state.craft.targets.find(candidate => candidate.targetRarity === rarity);
+    $(id).textContent = target?.label || RARITIES[rarity].zh;
+    $(id).style.color = target?.countdown ? CRAFT_UI.countdownColor : "";
+    $(id).disabled = !target || target.disabled;
+  }
 });
 function toast(text) {
   dispatchUI({ type: "toast", text, expires: performance.now() + CLIENT_TIMING.toastMs });
@@ -297,6 +308,7 @@ const commands = new PendingCommands({
   onTimeout: entry => {
     if (entry.command !== "syncProfile") {
       recoveryRequired = true;
+      renderCraft();
       toast("操作回执超时，正在同步资料…");
       syncProfile();
     }
@@ -323,11 +335,12 @@ function moveEquipment(from, to) {
       !snapshot?.players.find(p => p.id === myId)?.alive) return Promise.resolve(false);
   return commands.request("movePetal", { from, to }).promise.then(result => result.ok === true);
 }
-function swapSlot(slot) {
+function swapSlot(slot, { keyboard = false } = {}) {
   if (!Number.isInteger(slot) || slot < 0 || slot >= slotsForLevel(profile?.level || 1) ||
-      recoveryRequired || equipmentPending() || !snapshot?.players.find(p => p.id === myId)?.alive) return false;
-  ui?.cancel(false, false);
-  const ticket = commands.request("swap", { slot });
+      recoveryRequired || !snapshot?.players.find(p => p.id === myId)?.alive) return false;
+  const ticket = requestSlotSwap(commands, slot, { keyboard,
+    beforeSend: () => ui?.cancel(false, false) });
+  if (!ticket) return false;
   if (ticket.sent) ui?.animateSwap?.(slot);
   ticket.promise.then(() => renderProfile());
   return ticket.sent;
@@ -402,6 +415,7 @@ function connect() {
     if (socket !== ws) return;
     clearTimeout(connectTimer);
     socket = null;
+    dispatchUI({ type: "resetUnique" });
     cancelMoves();
     talentPending = false;
     abandonCraftRequest();
@@ -456,6 +470,8 @@ function handle(m) {
       ui?.cancel();
       if (m.token) storage.set("florr-token", m.token);
       profile = m.profile;
+      dispatchUI({ type: "resetUnique" });
+      if (m.uniqueState) dispatchUI({ type: "uniqueState", value: m.uniqueState });
       profileRevision++;
       joined = true;
       recoveryRequired = false;
@@ -498,6 +514,7 @@ function handle(m) {
     case "commandResult": {
       const owned = commands.receive(m);
       if (!owned) break;
+      if (m.uniqueState) dispatchUI({ type: "uniqueState", value: m.uniqueState });
       if (m.ok && ["movePetal", "equip"].includes(m.command) && ui?.pendingMove) ui.pendingMove.acknowledged = true;
       if (m.profile) applyProfile(m.profile);
       if (m.ok && m.command === "craft" && m.result)
@@ -513,6 +530,10 @@ function handle(m) {
       if (m.profile) applyProfile(m.profile);
       break;
     }
+    case "uniqueState":
+      dispatchUI({ type: "uniqueState", value: m });
+      renderCraft();
+      break;
     case "profile":
       applyProfile(m.profile);
       break;
@@ -585,29 +606,22 @@ function event(e, modernCraft = false) {
     keys.clear();
   }
   if (e.type === "craft") {
-    if (craftRequest && ((e.requestId && e.requestId !== craftRequest.requestId) ||
-        craftRequest.material.type !== e.petal || craftRequest.material.rarity !== e.rarity - 1)) return;
-    // A no-ID legacy result belongs only to the active request; otherwise it
-    // cannot be distinguished from a delayed echo and must not mutate staging.
-    if (!modernCraft && !e.requestId && !craftRequest) return;
-    const receiptId = e.requestId || craftRequest?.requestId;
+    if (!craftResultMatchesRequest(e, craftRequest)) return;
+    // A no-ID legacy result belongs only to the active request. The stored
+    // target also distinguishes Eternal from the adjacent Unique rarity.
+    const receiptId = e.requestId || craftRequest.requestId;
     if (!receipts.accept(e, receiptId)) return;
     if (!modernCraft && craftRequest?.requestId && !e.requestId) {
       commands.receive({ type: "commandResult", requestId: craftRequest.requestId, command: "craft", ok: true });
     }
     const request = craftRequest;
-    const material = request?.material || craftMaterial;
-    if (material && material.type === e.petal && material.rarity === e.rarity - 1) {
-      const successes = Number.isFinite(e.successes) ? e.successes : e.success ? 1 : 0;
-      const failures = Number.isFinite(e.failures) ? e.failures
-        : Number.isFinite(e.attempts) ? Math.max(0, e.attempts - successes) : e.success ? 0 : 1;
-      const consumed = Number.isFinite(e.consumed) ? Math.max(0, e.consumed) : successes * 5 + failures * 2;
-      if (request && profileRevision === request.profileRevision)
-        craftSettlement = { type: material.type, rarity: material.rarity,
-          count: Math.max(0, request.freeBefore - consumed) };
-      const remaining = Math.max(0, material.count - consumed);
-      if (craftMaterial) releaseCraftMaterial(remaining);
-    }
+    const material = request.material;
+    const { consumed, remaining } = craftMaterialRemaining(material, e);
+    if (profileRevision === request.profileRevision)
+      craftSettlement = { type: material.type, rarity: material.rarity,
+        count: Math.max(0, request.freeBefore - consumed) };
+    craftMaterial = null;
+    ui?.animateCraftRelease?.(material, remaining);
     craftRequest = null;
     const text = e.all
       ? "批量合成 " + e.attempts + " 次：成功 " + e.successes + "，失败 " + e.failures
@@ -787,17 +801,29 @@ function renderInventory() {
 }
 function renderCraft() {
   let preview = "选择材料", info = "未装备总数满5可移入；普通点击最多移入5张，余量不足5时全部移入。Shift 点击移入全部同类同等级材料。",
-    disabled = true, label = craftRequest ? "正在合成…" : "合成";
+    disabled = true, label = craftRequest ? "正在合成…" : "合成", targets = [];
   if (craftMaterial) {
-    const { type, rarity, count: n, all } = craftMaterial, chance = CRAFT_CHANCE[rarity];
+    const { type, rarity, count: n, all } = craftMaterial, recipes = craftTargets(rarity), recipe = recipes[0];
+    const blocked = !!craftRequest || recoveryRequired || equipmentPending() ||
+      socket?.readyState !== WebSocket.OPEN || !snapshot?.players.find(player => player.id === myId)?.alive;
     preview = `${RARITIES[rarity].zh} · ${PETALS[type].zh} × ${n}`;
-    info = chance === undefined ? "已达到最高品质" : `5 合 1 · 成功率 ${Math.round(chance * 100)}% · 失败消耗 2 枚。已装备花瓣不参与合成。按住 Shift 点击可全部合成。`;
-    disabled = n < 5 || chance === undefined || craftRequest || recoveryRequired;
-    label = craftRequest ? "正在合成…" : chance === undefined ? "已达最高品质"
-      : n < 5 ? `还需要 ${5 - n} 枚未装备花瓣`
-      : all || shiftCraft() ? `全部合成为${RARITIES[rarity + 1].zh}花瓣` : `合成为${RARITIES[rarity + 1].zh}花瓣`;
+    disabled = n < 5 || !recipe || blocked;
+    if (rarity === SUPER_RARITY) {
+      const unique = uniqueCraftStatus(uiState.unique, type);
+      info = `唯一：5换1，每种全服1张，取得后保护24小时；保护结束可夺取，原持有者返4枚超级。永恒：成功率 ${Math.round((getCraftRecipe(rarity, ETERNAL_RARITY)?.chance || 0) * 100)}%，失败耗2返3，可无限合成。Shift 批量，唯一仅合成一次。`;
+      targets = recipes.map(target => superCraftTargetState(target, {
+        count: n, bulk: all || shiftCraft(), pendingTargetRarity: craftRequest?.targetRarity,
+        blocked, unique,
+      }));
+      label = "选择合成目标";
+    } else {
+      info = !recipe ? "已达到最高品质" : `5 合 1 · 成功率 ${Math.round(recipe.chance * 100)}% · 失败消耗 2 枚。已装备花瓣不参与合成。按住 Shift 点击可全部合成。`;
+      label = craftRequest ? "正在合成…" : !recipe ? "已达最高品质"
+        : n < 5 ? `还需要 ${5 - n} 枚未装备花瓣`
+        : all || shiftCraft() ? `全部合成为${RARITIES[recipe.targetRarity].zh}花瓣` : `合成为${RARITIES[recipe.targetRarity].zh}花瓣`;
+    }
   }
-  dispatchUI({ type: "craft", value: { preview, info, disabled, label } });
+  dispatchUI({ type: "craft", value: { preview, info, disabled, label, targets } });
 }
 function craftAvailable(type, rarity) {
   if (craftRequest?.material.type === type && craftRequest.material.rarity === rarity)
@@ -818,7 +844,7 @@ function abandonCraftRequest() {
   releaseCraftMaterial();
 }
 function stageCraftMaterial(petal, all = false, originRect) {
-  if (!uiState.panels.craft || recoveryRequired || craftRequest || equipmentPending() || !PETALS[petal?.type] || !RARITIES[petal.rarity] ||
+  if (!uiState.panels.craft || recoveryRequired || craftRequest || equipmentPending() || !PETALS[petal?.type] || !RARITIES[petal.rarity] || !craftTargets(petal.rarity).length ||
       !snapshot?.players.find(player => player.id === myId)?.alive) return;
   const available = craftAvailable(petal.type, petal.rarity);
   if (available < 5) return;
@@ -912,14 +938,18 @@ $("craftTab").onclick = () => togglePanel("craft");
 function shiftCraft() {
   return keys.has("ShiftLeft") || keys.has("ShiftRight");
 }
-function requestCraft(all = false) {
-  if (!uiState.panels.craft || recoveryRequired || craftRequest || !craftMaterial || CRAFT_CHANCE[craftMaterial.rarity] === undefined) return;
+function requestCraft(all = false, targetRarity) {
+  if (!uiState.panels.craft || recoveryRequired || craftRequest || equipmentPending() || !craftMaterial ||
+      socket?.readyState !== WebSocket.OPEN || !snapshot?.players.find(player => player.id === myId)?.alive) return;
+  const recipe = getCraftRecipe(craftMaterial.rarity, targetRarity ?? craftTargets(craftMaterial.rarity)[0]?.targetRarity);
+  if (!recipe || (recipe.unique && !uniqueCraftStatus(uiState.unique, craftMaterial.type).available)) return;
   const bulk = !!(all || shiftCraft() || craftMaterial.all);
   if (bulk) stageCraftMaterial(craftMaterial, true);
   if (!craftMaterial || craftMaterial.count < 5 || craftAvailable(craftMaterial.type, craftMaterial.rarity) < 5) return;
-  craftRequest = { material: { ...craftMaterial },
+  craftRequest = { material: { ...craftMaterial }, targetRarity: recipe.targetRarity,
     freeBefore: craftAvailable(craftMaterial.type, craftMaterial.rarity), profileRevision };
-  const ticket = commands.request("craft", { petal: craftMaterial.type, rarity: craftMaterial.rarity, all: bulk });
+  const ticket = commands.request("craft", { petal: craftRequest.material.type,
+    rarity: craftRequest.material.rarity, targetRarity: craftRequest.targetRarity, all: bulk });
   craftRequest.requestId = ticket.requestId;
   ticket.promise.then(result => {
     if (!result.ok && craftRequest?.requestId === ticket.requestId) {
@@ -930,6 +960,8 @@ function requestCraft(all = false) {
   renderCraft();
 }
 $("craftBtn").onclick = e => requestCraft(!!e.shiftKey);
+$("uniqueCraftBtn").onclick = e => requestCraft(!!e.shiftKey, UNIQUE_RARITY);
+$("eternalCraftBtn").onclick = e => requestCraft(!!e.shiftKey, ETERNAL_RARITY);
 function requestRespawn() {
   if (commands.has("respawn")) return;
   const ticket = commands.request("respawn");
@@ -994,7 +1026,7 @@ window.addEventListener("keydown", (e) => {
   if (numberKey) {
     e.preventDefault();
     const slot = numberKey[1] === "0" ? 9 : Number(numberKey[1]) - 1;
-    swapSlot(slot);
+    swapSlot(slot, { keyboard: true });
     return;
   }
   if (e.code === "KeyZ") togglePanel("inventory");
@@ -1765,6 +1797,7 @@ function frame(now) {
   ctx.restore();
   if (now - lastHud > CLIENT_TIMING.hudRefreshMs) {
     hud();
+    if (uiState.panels.craft && craftMaterial?.rarity === SUPER_RARITY) renderCraft();
     lastHud = now;
   }
   if (now - lastMini > CLIENT_TIMING.minimapRefreshMs) {
