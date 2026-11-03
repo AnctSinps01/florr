@@ -52,7 +52,7 @@ export const definition = {
   color: "#cf9a54",
   hp: 1,
   damage: 1,
-  xp: 35,
+  xp: 1,
   drops: ["stinger", "iris"],
 };
 export const spawns = { desert: 2, antHell: 1 };

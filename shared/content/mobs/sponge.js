@@ -25,7 +25,7 @@ export const definition = {
   hp: 1,
   damage: 1,
   speed: 0,
-  xp: 26,
+  xp: 1,
   drops: ["coral", "pearl", "shell"],
 };
 export const spawns = { ocean: 2 };

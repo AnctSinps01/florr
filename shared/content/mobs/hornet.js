@@ -53,7 +53,7 @@ export const definition = {
   color: "#e9b84f",
   hp: 1,
   damage: 1,
-  xp: 23,
+  xp: 1,
   drops: ["stinger", "wing", "dahlia"],
 };
 export const spawns = { garden: 1, forest: 1, jungle: 2 };

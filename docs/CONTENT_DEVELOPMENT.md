@@ -37,7 +37,7 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 扩展必须放在对应内容组：`spawns/showLabel/behavior/presentation/encounters` 属于怪物，`effects` 属于花瓣；放错组时注册器报出类型路径，不静默忽略。`effects.bonuses` 只允许返回 `damage,hp,reload,radius,heal,bonusHp,poison,speed,spin,pickupRadius` 数值字段，不能替换 egg 等能力配置或注入符号字段。收到的 stats 是冻结浅拷贝，返回结果仍需满足相同正值/非负/有限约束。
 
-花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。可选 `definition.egg={ count, mob }` 声明蛋类：`count` 个独立充能和孵化目标 mob ID；`count` 必须为正整数，不再使用固定pop间隔。当前蚂蚁蛋、甲虫蛋的基础 `hp=1`、`damage=0`，继续沿用现有稀有度和生命天赋成长，不新增生命表。reload结束后进入在环 `pop` 状态，未受到正伤害就持续保留；一旦受到正伤害，命中的该枚立即破壳孵化，即使本次伤害致命或仍有剩余生命。蛋类按未孵化充能占轨道位，环上只在 `pop` 阶段绘制蛋、reload 中不绘制；卡面 charge 由卡槽独立显示。已孵化的友方单位使用 `rarityStatIndex(蛋等级)-1`（最低普通），因此唯一与永恒蛋均孵出超级友方，生命/伤害沿用原物种规则，大小统一取 `ALLY_SIZE_TABLE`，并保留强制黄色外观；友方死亡后才让对应充能重新 reload。卡面与环上单枚图案由模块的 `draw` 同时处理 `entity.ring`。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 该类型最低阶大小 `baseSize × (当前阶size / 普通阶size)`；`baseSize` 默认取全局 `MOB_BASE_SIZE`，某个 mob 可在自己的 `definition` 写 `baseSize` 覆盖最低阶大小，但不会改变各阶比例。mob 不再保存私有 `radius`。
+花瓣的 `definition` 只写基础值；稀有度成长由 `RARITIES[rarity].scale` 在 `petalStats` 中统一应用，不在每个花瓣文件里维护各阶数值。可选 `definition.egg={ count, mob }` 声明蛋类：`count` 个独立充能和孵化目标 mob ID；`count` 必须为正整数，不再使用固定pop间隔。当前蚂蚁蛋、甲虫蛋的基础 `hp=1`、`damage=0`，继续沿用现有稀有度和生命天赋成长，不新增生命表。reload结束后进入在环 `pop` 状态，未受到正伤害就持续保留；一旦受到正伤害，命中的该枚立即破壳孵化，即使本次伤害致命或仍有剩余生命。蛋类按未孵化充能占轨道位，环上只在 `pop` 阶段绘制蛋、reload 中不绘制；卡面 charge 由卡槽独立显示。已孵化的友方单位使用 `rarityStatIndex(蛋等级)-1`（最低普通），因此唯一与永恒蛋均孵出超级友方，生命/伤害沿用原物种规则，大小统一取 `ALLY_SIZE_TABLE`，并保留强制黄色外观；友方死亡后才让对应充能重新 reload。卡面与环上单枚图案由模块的 `draw` 同时处理 `entity.ring`。怪物同理：`definition` 只写基础 `hp / damage`，当前所有 mob 的这两个基础值统一为 1，因此 `MOB_RARITY_TABLE` 的 hp/damage 就是各阶最终值；各阶倍率由该表统一提供。半径 = 默认最低阶半径 × `definition.baseSize` × (当前阶size / 普通阶size)；`baseSize` 是倍率，`1.0` 表示默认大小，省略按 `1` 处理，不改变各阶比例。mob 不再保存私有 `radius`。
 
 稀有度显示ID为普通0至超级7、唯一（Unique）8、永恒（Eternal）9；颜色只在 [rarities配置](<../shared/config/rarities.js>) 维护。唯一与永恒共用第8属性阶，`rarityStatIndex(9)=8`，通用数值表只新增一行。无私有覆盖的花瓣伤害、耐久、治疗、毒伤、最大生命加成及基础拾取半径，保留Super基准3倍的默认成长；reload、碰撞半径、接触权重及能力数量沿用原有固定语义。移速/公转直接按归一化属性阶0..8取公共或私有表；`effects.bonuses` 在通用成长后以实际属性阶调用一次，私有结果直接覆盖，不再额外乘3。所有私有属性表提供9项，唯一与永恒同取索引8，可独立设置，不能通过读取Super项后乘3代替。自然刷怪和掉卡仍封顶Super，唯一只能由全服归属事务发放，永恒由Super概率合成发放；两者都是终止合成档。配方统一使用 [craft.js](<../shared/craft.js>) 的 `getCraftRecipe` / `craftTargets`，不能仅按 `rarity+1` 推断产物。
 
@@ -61,7 +61,7 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 怪物默认使用 `MOB_ARMOR_TABLE` 的按阶固定护甲；`definition.armor` 可选，提供后完全覆盖该类型的全局护甲表。护甲是固定点数：实际伤害 = `max(0, 来伤 - armor)`，来伤不超过护甲时不扣血、不触发受伤效果；毒伤不吃护甲。普通至Super的私有短表仍沿用最后一项；唯一/永恒共用索引8，私有表未提供该项时取Super结果的3倍。
 
-怪物经验默认是 `definition.xp × MOB_XP_TABLE[rarityStatIndex(稀有度)]`；`definition.xpTable` 可选，提供后完全覆盖该类型的全局经验倍率表。普通至Super的私有短表仍沿用最后一项；唯一/永恒共用索引8，私有表未提供该项时取Super结果的3倍，最终经验四舍五入。
+怪物经验为 `definition.xp × MOB_XP_TABLE[rarityStatIndex(稀有度)]`，其中表项是按阶基准经验，`definition.xp` 是该物种的独立经验倍率。当前所有可奖励mob的基础xp统一为1，因此实际获得经验等于表值；以后只改某物种的xp即可得到不同倍率，例如xp:2为两倍经验。`definition.xpTable` 可选，提供后完全覆盖该类型的全局基准经验表，仍乘该物种xp；最终奖励四舍五入。保留 `definition.xp: 0` 和 `training:true` 的零经验语义，友方单位死亡仍不发经验。普通至Super的私有短表仍沿用最后一项；唯一/永恒共用索引8，私有表未提供该项时取Super表值的3倍。
 
 ## 绘图与碰撞契约
 

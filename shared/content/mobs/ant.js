@@ -44,7 +44,7 @@ export const definition = {
   color: "#3b3b3b",
   hp: 1,
   damage: 1,
-  xp: 18,
+  xp: 1,
   drops: ["antEgg", "leaf"],
 };
 export const spawns = { garden: 2, desert: 2, forest: 1, antHell: 2 };

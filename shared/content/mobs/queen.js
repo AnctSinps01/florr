@@ -60,9 +60,9 @@ export const definition = {
   name: "Queen Ant",
   zh: "蚁后",
   color: "#b87c54",
-  hp: 1,
+  hp: 5,
   damage: 1,
-  xp: 200,
+  xp: 1,
   drops: ["antEgg", "rose", "rock"],
 };
 export const spawns = { forest: 1, antHell: 1 };

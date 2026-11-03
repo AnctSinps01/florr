@@ -14,6 +14,9 @@
 
 ## 最新补充：状态条、经验与天赋
 
+- 2026-11-03 用户最终选择保留物种经验倍率：[balance配置](<../shared/config/balance.js>) 的 `resolveMobXp` 使用 `definition.xp × 公共MOB_XP_TABLE或私有definition.xpTable的按阶值`，可奖励mob基础xp全部统一为1。当前实际经验因此等于用户表值，未来可单独调整各物种xp（例如2为双倍），不再使用旧14/28/200等基础xp放大奖励。训练dummy保持xp0，训练对象/友方死亡零经验语义不变；原经验表值、升级曲线、唯一/永恒索引8映射与私有短表回退不变。同步公共/私有表倍率、分数倍率取整及不同物种实际击杀到账回归源码；历史等级、经验和存档不改。本轮仅静态源码审阅，未运行测试、语法/浏览器验证或服务操作，需用户重启后端后生效。
+- 2026-11-03 加血花瓣装备/卸下/替换/拖动主副槽/数字键swap统一经 [world.js](<../server/world.js>) 的 `rebuildPetals` 请求 `refreshStats` 按旧hp/maxHp比例换算新hp；最大生命相同时不重复换算。允许卸下加血卡、治疗提升百分比后再装回保留新百分比，适用于所有返回bonusHp的类型。初次加入/复活与升级原本满血、生命天赋更新不主动回血等原规则保留；正常回血速度不变。补充换装、低血/半血/满血、反复swap、卸下治疗再装回回归源码。本次仅源码与文档静态审阅，未运行命令、测试、语法/浏览器验证或服务操作，需用户重启后端后生效。
+
 - 2026-10-29 花瓣特殊私表统一为9个属性级，唯一8/永恒9归一为索引8共用第九项；[叶片](<../shared/content/petals/leaf.js>)与[翅翼](<../shared/content/petals/wing.js>)各自声明独立 `speedTable`，翅翼与[轻盈](<../shared/content/petals/light.js>)各自声明独立 `spinTable`（这些表为倍率，乘本卡基础speed/spin）。[仙人掌](<../shared/content/petals/cactus.js>)的绝对加血私表补第九项，当前用户手调前八项30/90/270/810/2430/7290/21870/65610原样保留，第九项初值196830；[磁铁](<../shared/content/petals/magnet.js>)由线性字段改为九项绝对拾取范围私表，前八阶与旧顶阶强度保留，第九项初值3000。以上第九项都可独立编辑，不能用Super项自动×3代替。
 - 公共属性解析器先算默认基础成长，移速/公转按实际属性阶直接取表，最后只调用一次 `effects.bonuses`，私有结果覆盖后不再缩放；固定reload/radius/contactWeight保持原语义。注册器要求私有speedTable/spinTable恰好9个有限非负项，稀疏数组也被拒绝。无私有覆盖的其他加成保留通用成长；蛋的固定主体数不改成按阶表。已同步九阶取值/非3倍/0值/缺项拒绝及磁铁stat/world回归源码，静态交叉审阅完成，未执行任何命令、测试、语法/浏览器验证或服务操作。需用户重启后端并刷新页面生效。
 
@@ -125,7 +128,7 @@
 
 | 位置 | 交接时数值 |
 | --- | --- |
-| [balance.js](<../shared/balance.js>) | 花盘半径20；玩家基础移速 `PLAYER_BASE_SPEED=165`；受击击退 **6**；索敌距离固定为 `MOB_AGGRO_RADIUS=207.36` 世界单位，敌对 mob 与友方单位相同，与种类、稀有度和体型无关；所有移动 mob 默认速度 `MOB_BASE_SPEED=60`，`definition.speed` 可私有覆盖；mob 血量/伤害按 `MOB_RARITY_TABLE` 的每阶表取值（所有 mob 基础 hp/damage 已统一为1，表值即最终值，普通到超级各一行）；半径 = `baseSize × (该阶size / 普通阶size)`，`baseSize` 默认 `MOB_BASE_SIZE`，mob 私有 `definition.baseSize` 可覆盖最低阶大小、不改变比例；mob 不保存私有 radius；`MOB_ARMOR_TABLE` 提供按阶固定护甲，mob 私有 `definition.armor` 可覆盖；毒伤不吃护甲；mob 经验使用 `definition.xp × MOB_XP_TABLE`，mob 私有 `definition.xpTable` 可覆盖；`MOB_GROWTH` 仅作超范围兼容 |
+| [balance.js](<../shared/balance.js>) | 花盘半径20；玩家基础移速 `PLAYER_BASE_SPEED=165`；受击击退 **6**；索敌距离固定为 `MOB_AGGRO_RADIUS=207.36` 世界单位，敌对 mob 与友方单位相同，与种类、稀有度和体型无关；所有移动 mob 默认速度 `MOB_BASE_SPEED=60`，`definition.speed` 可私有覆盖；mob 血量/伤害按 `MOB_RARITY_TABLE` 的每阶表取值（所有 mob 基础 hp/damage 已统一为1，表值即最终值，普通到超级各一行）；半径 = 默认最低阶半径 × `definition.baseSize` × (该阶size / 普通阶size)，`baseSize` 为倍率、`1.0`=默认、省略按1；mob 不保存私有 radius；`MOB_ARMOR_TABLE` 提供按阶固定护甲，mob 私有 `definition.armor` 可覆盖；毒伤不吃护甲；mob 经验为 `definition.xp × MOB_XP_TABLE`，当前可奖励物种xp统一为1，mob 私有 `definition.xpTable` 可覆盖基准表；xp:0/训练对象保留零经验；`MOB_GROWTH` 仅作超范围兼容 |
 | [petal-physics.js](<../shared/petal-physics.js>) | 吸附 `radiusMultiplier=4.5`、`weight=56`；其他弹簧和接触参数也按当前源码保留 |
 | [ui-config.js](<../public/ui-config.js>) | `CARD_RELOAD_SPIN_N=3`、`CARD_DARKEN_AMOUNT=42`；有卡边框2.6，空卡边框1.6，内边距派生为1+2.6/2=2.3 |
 

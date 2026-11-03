@@ -24,7 +24,7 @@ export const definition = {
   color: "#b9a7dd",
   hp: 1,
   damage: 1,
-  xp: 26,
+  xp: 1,
   drops: ["iris", "pearl", "web"],
 };
 export const spawns = { ocean: 2 };

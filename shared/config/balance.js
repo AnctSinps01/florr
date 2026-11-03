@@ -5,16 +5,16 @@ import { SUPER_RARITY, UNIQUE_RARITY, rarityStatIndex } from "./rarities.js";
 export const FLOWER_RADIUS = 20;
 // 玩家基础拾取距离；功能花瓣在此基础上叠加半径加成。
 export const PLAYER_PICKUP_RADIUS = 95;
-export const PLAYER_BASE_SPEED = 160;
+export const PLAYER_BASE_SPEED = 225;
 export const PLAYER_HIT_KNOCKBACK_DISTANCE = 12;
 // 玩家死亡后重生获得的无敌时长（秒），不应用于首次进入游戏。
 export const PLAYER_RESPAWN_INVULNERABILITY_SECONDS = 2;
 // 敌对与友方共用的固定索敌距离（世界单位），不随体型或稀有度变化。
 export const MOB_AGGRO_RADIUS = 570;
 // 有效仇恨目标的锁定秒数；到期后在范围内随机选择其他可用目标。
-export const MOB_TARGET_LOCK_SECONDS = 3;
+export const MOB_TARGET_LOCK_SECONDS = 5;
 // 所有 mob 的默认移速；definition.speed 可提供同等级固定的私有绝对值。
-export const MOB_BASE_SPEED = 128;
+export const MOB_BASE_SPEED = 192;
 // 玩家体伤对接触怪物的结算间隔。
 export const PLAYER_BODY_HIT_INTERVAL = 0.25;
 // 蛋孵出的友方单位：召回半径、跟随停止距离、每tick每对接触的战斗次数。
@@ -57,7 +57,7 @@ export const ALLY_SIZE_TABLE = Object.freeze([
   0.72, 0.83, 0.95, 1.08, 1.23, 1.41, 1.64, 1.95, 1.95 * 3,
 ]);
 
-// 最低阶（普通）半径；mob 可用 definition.baseSize 单独覆盖这个值。
+// 默认最低阶（普通）半径；definition.baseSize 是相对它的倍率，1.0 表示默认。
 export const MOB_BASE_SIZE = MOB_BASE_RADIUS * BASE_MOB_SIZE * MOB_RARITY_TABLE[0].size;
 
 // 兼容旧公式；仅用于超出表范围（例如测试或异常快照）的稀有度。
@@ -73,8 +73,8 @@ export const MOB_ARMOR_TABLE = Object.freeze([
   1, 2, 7, 22, 65, 194, 583, 583, 583 * 3,
 ]);
 
-// 按稀有度的经验倍率表；基础经验仍来自每个怪物的 definition.xp，
-// 单个类型可用 definition.xpTable 覆盖本表。
+// 按稀有度的基准经验值表；最终经验 = 表值 × 怪物 definition.xp（物种倍率）。
+// 各可奖励mob当前倍率统一为1；私有 definition.xpTable 可覆盖基准表，xp:0不给经验。
 export const MOB_XP_TABLE = Object.freeze([
   1, 2, 6, 44, 400, 5400, 227000, 14000000, 14000000 * 3,
 ]);
@@ -103,9 +103,10 @@ export const resolveMobStats = (base, rarity = 0) => {
     damage: MOB_GROWTH.damage ** level,
     size: MOB_GROWTH.size ** level,
   };
-  const baseSize = Number.isFinite(base.baseSize) && base.baseSize > 0
+  const baseSizeScale = Number.isFinite(base.baseSize) && base.baseSize > 0
       ? base.baseSize
-      : MOB_BASE_SIZE,
+      : 1,
+    baseSize = MOB_BASE_SIZE * baseSizeScale,
     sizeRatio = row.size / (MOB_RARITY_TABLE[0]?.size || 1);
   return {
     hp: base.hp * row.hp,
@@ -115,19 +116,20 @@ export const resolveMobStats = (base, rarity = 0) => {
   };
 };
 
-// baseSize 沿用物种既有的最低阶半径语义；未声明时使用公共
-// 基础倍率 1 和友方普通阶大小。整个解析不读取敌对稀有度表。
+// baseSize 是相对默认最低阶半径的倍率：1.0 表示默认大小，不写也按 1 处理。
+// 友方不读取敌对稀有度表。
 export const resolveAllyRadius = (base, rarity = 0) => {
   const level = rarityStatIndex(Number.isFinite(rarity) ? rarity : 0);
   const size = ALLY_SIZE_TABLE[Math.min(level, ALLY_SIZE_TABLE.length - 1)];
   const defaultBaseSize = MOB_BASE_RADIUS * BASE_MOB_SIZE * ALLY_SIZE_TABLE[0];
-  const baseSize = Number.isFinite(base.baseSize) && base.baseSize > 0
+  const baseSizeScale = Number.isFinite(base.baseSize) && base.baseSize > 0
     ? base.baseSize
-    : defaultBaseSize;
-  return baseSize * (size / ALLY_SIZE_TABLE[0]);
+    : 1;
+  return defaultBaseSize * baseSizeScale * (size / ALLY_SIZE_TABLE[0]);
 };
 
 export const resolveMobXp = (base, rarity = 0) => {
+  if (base.training || base.xp === 0) return 0;
   const level = rarityStatIndex(Number.isFinite(rarity) ? rarity : 0);
   return Math.max(0, Math.round((base.xp || 0) * xpAt(base.xpTable, level)));
 };

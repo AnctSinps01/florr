@@ -56,7 +56,7 @@ export const definition = {
   color: "#ed6262",
   hp: 1,
   damage: 1,
-  xp: 14,
+  xp: 1,
   drops: ["basic", "rose"],
 };
 export const spawns = { garden: 4 };

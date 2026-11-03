@@ -52,9 +52,9 @@ export const definition = {
   name: "Bee",
   zh: "蜜蜂",
   color: "#f6cd55",
-  hp: 1,
-  damage: 1,
-  xp: 18,
+  hp: 0.5,
+  damage: 2,
+  xp: 1,
   drops: ["stinger", "light"],
 };
 export const spawns = { garden: 2 };

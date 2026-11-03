@@ -68,7 +68,7 @@ test("generic growth tables add exactly one threefold row without changing old v
   }
 });
 
-test("every current mob and ally resolves Unique and Eternal to identical threefold Super stats", () => {
+test("every current mob and ally resolves Unique and Eternal to identical top-tier stats", () => {
   for (const [id, { definition }] of Object.entries(MOB_TYPES)) {
     const baseline = resolveMobStats(definition, SUPER_RARITY);
     const unique = resolveMobStats(definition, UNIQUE_RARITY);
@@ -78,18 +78,19 @@ test("every current mob and ally resolves Unique and Eternal to identical threef
     const ally = resolveAllyRadius(definition, UNIQUE_RARITY);
     assert.equal(resolveAllyRadius(definition, ETERNAL_RARITY), ally, id);
     closeTo(ally, resolveAllyRadius(definition, SUPER_RARITY) * 3, `${id}.allyRadius`);
-    assert.equal(resolveMobXp(definition, ETERNAL_RARITY), resolveMobXp(definition, UNIQUE_RARITY), id);
-    assert.equal(resolveMobXp(definition, UNIQUE_RARITY), resolveMobXp(definition, SUPER_RARITY) * 3, id);
+    const expectedXp = definition.training || definition.xp === 0 ? 0 : MOB_XP_TABLE[UNIQUE_RARITY];
+    assert.equal(resolveMobXp(definition, UNIQUE_RARITY), expectedXp, id);
+    assert.equal(resolveMobXp(definition, ETERNAL_RARITY), expectedXp, id);
   }
 });
 
 test("private mob short tables keep old fallback and extend its Super value by three", () => {
-  const base = { hp: 1, damage: 1, xp: 1, armor: [2, 4], xpTable: [3, 7], baseSize: 12 };
+  const base = { hp: 1, damage: 1, xp: 2, armor: [2, 4], xpTable: [3, 7], baseSize: 12 };
   assert.equal(resolveMobStats(base, SUPER_RARITY).armor, 4);
-  assert.equal(resolveMobXp(base, SUPER_RARITY), 7);
+  assert.equal(resolveMobXp(base, SUPER_RARITY), 14);
   for (const rarity of [UNIQUE_RARITY, ETERNAL_RARITY]) {
     assert.equal(resolveMobStats(base, rarity).armor, 12);
-    assert.equal(resolveMobXp(base, rarity), 21);
+    assert.equal(resolveMobXp(base, rarity), 42);
   }
 });
 

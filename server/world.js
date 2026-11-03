@@ -207,7 +207,7 @@ export class GameWorld {
         vy: 0,
       };
     });
-    this.refreshStats(p);
+    this.refreshStats(p, !initial);
     this.releaseOrphanAllies(p, freshSlots);
   }
   releaseOrphanAllies(p, freshSlots = null) {
@@ -219,8 +219,9 @@ export class GameWorld {
         this.killMob(m, null);
     }
   }
-  refreshStats(p) {
-    const growth = playerStatsForLevel(p.profile.level);
+  refreshStats(p, preserveHealthRatio = false) {
+    const previousMaxHp = p.maxHp,
+      growth = playerStatsForLevel(p.profile.level);
     p.bodyDamage = growth.bodyDamage;
     p.maxHp =
       growth.health * (1 + talentState(p.profile).healthBonus) +
@@ -229,7 +230,9 @@ export class GameWorld {
           sum + (item ? petalStats(item.type, item.rarity).bonusHp : 0),
         0,
       );
-    p.hp = Math.min(p.hp, p.maxHp);
+    p.hp = preserveHealthRatio && previousMaxHp > 0 && p.maxHp !== previousMaxHp
+      ? p.maxHp * clamp(p.hp / previousMaxHp, 0, 1)
+      : Math.min(p.hp, p.maxHp);
   }
   refreshPetalHealth(p) {
     const scale = 1 + talentState(p.profile).petalHealthBonus;

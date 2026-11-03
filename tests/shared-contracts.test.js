@@ -4,7 +4,7 @@ import {
   equippedCounts, freePetalCount, projectEquipmentMove,
 } from "../shared/equipment.js";
 import {
-  FLOWER_RADIUS, MOB_RARITY_TABLE, resolveMobStats, resolveMobXp,
+  FLOWER_RADIUS, MOB_RARITY_TABLE, MOB_XP_TABLE, resolveMobStats, resolveMobXp,
 } from "../shared/config/balance.js";
 import { mobStats, mobXp } from "../shared/balance.js";
 import { MOBS } from "../shared/catalog.js";
@@ -112,19 +112,28 @@ test("malformed move endpoints are no-ops", () => {
     { bank: "main", slot: 0 }, { bank: "unknown", slot: 0 }), profile);
 });
 
-test("mob pure resolvers use explicit definitions and the current shared tables", () => {
-  const definition = { hp: 3, damage: 2, baseSize: 10, armor: [0, 4], xp: 7, xpTable: [2, 5] };
+test("mob XP resolvers multiply public/private baseline XP by the species multiplier", () => {
+  const privateDefinition = { hp: 3, damage: 2, baseSize: 10, armor: [0, 4], xp: 7, xpTable: [2, 5] },
+    publicA = { hp: 1, damage: 1, xp: 1 },
+    publicB = { hp: 1, damage: 1, xp: 3 };
   const row = MOB_RARITY_TABLE[1];
   assert.ok(FLOWER_RADIUS > 0);
-  assert.deepEqual(resolveMobStats(definition, 1), {
+  assert.deepEqual(resolveMobStats(privateDefinition, 1), {
     hp: 3 * row.hp, damage: 2 * row.damage,
     radius: 10 * (row.size / MOB_RARITY_TABLE[0].size), armor: 4,
   });
-  assert.equal(resolveMobStats(definition, 3).armor, 4);
-  assert.equal(resolveMobXp(definition, 0), 14);
-  assert.equal(resolveMobXp(definition, 3), 35);
-  assert.deepEqual(resolveMobStats(definition, -1), resolveMobStats(definition, 0));
-  assert.deepEqual(resolveMobStats(definition, NaN), resolveMobStats(definition, 0));
+  assert.equal(resolveMobStats(privateDefinition, 3).armor, 4);
+  assert.equal(resolveMobXp(privateDefinition, 0), 14);
+  assert.equal(resolveMobXp(privateDefinition, 3), 35);
+  assert.equal(resolveMobXp(publicA, 0), MOB_XP_TABLE[0]);
+  assert.equal(resolveMobXp(publicB, 0), MOB_XP_TABLE[0] * 3);
+  assert.equal(resolveMobXp(publicA, 3), MOB_XP_TABLE[3]);
+  assert.equal(resolveMobXp(publicB, 3), MOB_XP_TABLE[3] * 3);
+  assert.equal(resolveMobXp({ xp: 1.5, xpTable: [3] }, 0), 5);
+  assert.equal(resolveMobXp({ xp: 999, training: true }, 3), 0);
+  assert.equal(resolveMobXp({ xp: 0 }, 3), 0);
+  assert.deepEqual(resolveMobStats(privateDefinition, -1), resolveMobStats(privateDefinition, 0));
+  assert.deepEqual(resolveMobStats(privateDefinition, NaN), resolveMobStats(privateDefinition, 0));
 });
 
 test("legacy mob type adapters retain the same current numerical results", () => {

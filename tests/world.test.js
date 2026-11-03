@@ -244,6 +244,69 @@ test("equipment cannot exceed owned quantities or unlocked slots; unequipping fr
   );
 });
 
+test("health-bonus equipment preserves the owner's health ratio across equip, unload and swaps", () => {
+  for (const [type, rarity] of [["cactus", 0], ["cactus", 8], ["coral", 7], ["pearl", 9]]) {
+    for (const ratio of [0.01, 0.5, 1]) {
+      const profile = freshProfile("比例换装");
+      profile.inventory[`${type}:${rarity}`] = 1;
+      profile.loadout = profile.loadout.map(() => null);
+      profile.reserve = profile.reserve.map(() => null);
+      const { world, player } = fixture(profile), baseMax = player.maxHp,
+        bonus = petalStats(type, rarity).bonusHp;
+      player.hp = baseMax * ratio;
+      const check = maxHp => {
+        assert.equal(player.maxHp, maxHp);
+        assert.ok(Math.abs(player.hp / player.maxHp - ratio) < 1e-12, `${type}:${rarity} ${ratio}`);
+      };
+      assert.equal(world.equip(player, { slot: 0, petal: type, rarity }), undefined);
+      check(baseMax + bonus);
+      assert.equal(world.equip(player, { slot: 0, petal: null }), undefined);
+      check(baseMax);
+      assert.equal(world.movePetal(player, { from: { bank: "inventory", petal: type, rarity },
+        to: { bank: "main", slot: 0 } }), undefined);
+      check(baseMax + bonus);
+      assert.equal(world.movePetal(player, { from: { bank: "main", slot: 0 },
+        to: { bank: "inventory" } }), undefined);
+      check(baseMax);
+      assert.equal(world.equip(player, { bank: "reserve", slot: 0, petal: type, rarity }), undefined);
+      check(baseMax);
+      for (let i = 0; i < 8; i++) {
+        assert.equal(world.swap(player, { slot: 0 }), undefined);
+        check(i % 2 === 0 ? baseMax + bonus : baseMax);
+      }
+      assert.equal(world.movePetal(player, { from: { bank: "reserve", slot: 0 },
+        to: { bank: "main", slot: 1 } }), undefined);
+      check(baseMax + bonus);
+      assert.equal(world.movePetal(player, { from: { bank: "main", slot: 1 },
+        to: { bank: "main", slot: 2 } }), undefined);
+      check(baseMax + bonus);
+    }
+  }
+});
+
+test("healing with a health-bonus petal unloaded keeps the recovered percentage when reequipped", () => {
+  const profile = freshProfile("卸下回血");
+  profile.inventory["cactus:8"] = 1;
+  profile.inventory["rose:0"] = 1;
+  profile.loadout = profile.loadout.map(() => null);
+  profile.reserve = profile.reserve.map(() => null);
+  profile.loadout[0] = { type: "cactus", rarity: 8 };
+  profile.loadout[1] = { type: "rose", rarity: 0 };
+  const { world, player } = fixture(profile), boostedMax = player.maxHp;
+  world.encounters = [];
+  world.spawnTimer = -Infinity;
+  player.hp = boostedMax * 0.5;
+  assert.equal(world.equip(player, { slot: 0, petal: null }), undefined);
+  const beforeHeal = player.hp;
+  world.update(0.05);
+  assert.ok(player.hp > beforeHeal);
+  const recoveredRatio = player.hp / player.maxHp;
+  assert.equal(world.equip(player, { slot: 0, petal: "cactus", rarity: 8 }), undefined);
+  assert.equal(player.maxHp, boostedMax);
+  assert.ok(Math.abs(player.hp / player.maxHp - recoveredRatio) < 1e-12);
+  assert.ok(player.hp > boostedMax * 0.5);
+});
+
 function killPlayer(world, player) {
   world.mobs.clear();
   player.x = 1800;

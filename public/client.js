@@ -130,6 +130,28 @@ import { mobCircles } from "/shared/mob-bodies.js";
 
 const mobDeaths = new Map(), deadMobIds = new Map(), visibleMobs = new Map(),
   petalDeaths = new Map(), petalHp = new Map(), deadFlowerAngles = new Map();
+
+// 场景绘制层级：数字越小越靠下。新增实体种类只需在 renderLayer 里归入
+// 已有层级，或在 RENDER_LAYER 增加一层，不必改动排序逻辑。
+const RENDER_LAYER = Object.freeze({
+  MOB: 0,
+  ALLY: 1,
+  PLAYER: 2,
+});
+
+function renderLayer(kind, entity) {
+  switch (kind) {
+    case "mob":
+    case "mob-death":
+      return entity.ally === true ? RENDER_LAYER.ALLY : RENDER_LAYER.MOB;
+    case "petal-death":
+    case "flower":
+    case "dead-flower":
+      return RENDER_LAYER.PLAYER;
+    default:
+      return RENDER_LAYER.MOB;
+  }
+}
 function queueMobDeath(e) {
   const now = performance.now();
   let source = visibleMobs.get(e.id) || snapshot?.mobs.find(m => m.id === e.id);
@@ -1685,12 +1707,27 @@ function frame(now) {
     drops = effects.getDrops(now);
     // Ring entries share authoritative soft-contact motion and timeline sampling.
     // Do not project sampled overlaps away on the client.
+    const selfIndex = players.findIndex((p) => p.id === myId),
+      selfPlayer = players[selfIndex];
+    if (selfPlayer && renderedPlayer && selfPlayer.id === renderedPlayer.id &&
+        selfPlayer.alive === renderedPlayer.alive && CLIENT_TIMING.selfPositionTimeMs > 0 &&
+        Math.hypot(selfPlayer.x - renderedPlayer.x, selfPlayer.y - renderedPlayer.y) <= CLIENT_TIMING.selfPositionSnapDistance) {
+      const k = 1 - Math.exp(-dt * 1000 / CLIENT_TIMING.selfPositionTimeMs),
+        x = lerp(renderedPlayer.x, selfPlayer.x, k),
+        y = lerp(renderedPlayer.y, selfPlayer.y, k),
+        offsetX = x - selfPlayer.x,
+        offsetY = y - selfPlayer.y;
+      // 主体和整环共用显示平移，保留花瓣相对主体的原采样位移，不另加追赶或公转平滑。
+      players[selfIndex] = { ...selfPlayer, x, y,
+        ring: (selfPlayer.ring || []).map(petal => ({ ...petal,
+          x: petal.x + offsetX, y: petal.y + offsetY })) };
+    }
+    // 缓存实际可见位置，让破壳/死亡残影仍从当前显示位置衔接至权威接触点。
     updatePetalDeaths(players, now);
-    renderedPlayer = players.find((p) => p.id === myId) || renderedPlayer;
+    renderedPlayer = players[selfIndex] || renderedPlayer;
     if (renderedPlayer) {
-      const k = 1 - Math.exp(-dt * CLIENT_TIMING.cameraFollowRate);
-      camera.x = lerp(camera.x, renderedPlayer.x, k);
-      camera.y = lerp(camera.y, renderedPlayer.y, k);
+      camera.x = renderedPlayer.x;
+      camera.y = renderedPlayer.y;
     }
   } else {
     camera.x = CLIENT_TIMING.demoCamera.x + Math.sin(t * CLIENT_TIMING.demoCamera.speedX) * CLIENT_TIMING.demoCamera.swayX;
@@ -1734,11 +1771,9 @@ function frame(now) {
       ...[...petalDeaths.values()].map(death => ({ kind: "petal-death", e: death })),
       ...players.filter((p) => p.alive).map((p) => ({ kind: "flower", e: p })),
       ...players.filter((p) => !p.alive).map((p) => ({ kind: "dead-flower", e: p })),
-    ].sort((a, b) => {
-      // Friendly summons sit under players/mobs so they cannot cover the flower.
-      const ally = (entry) => entry.e.ally === true ? -1 : 0;
-      return ally(a) - ally(b) || a.e.y - b.e.y;
-    });
+    ]
+      .map((entry) => ({ ...entry, layer: renderLayer(entry.kind, entry.e) }))
+      .sort((a, b) => a.layer - b.layer || a.e.y - b.e.y);
     for (const { kind, e, death } of entities) {
       const bodyReach = e.segments?.reduce((reach, circle) => Math.max(reach,
         Math.hypot(circle.x - e.x, circle.y - e.y) + circle.radius * 2), 0) || 0;

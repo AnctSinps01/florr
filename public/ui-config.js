@@ -352,6 +352,7 @@ export const PETAL_TOOLTIP = Object.freeze({
 export const CLIENT_TIMING = Object.freeze({
   hudRefreshMs: 120, minimapRefreshMs: 200, maxFrameDt: 0.05,
   cameraFollowRate: 6, fpsSmoothing: 0.04, dprMax: 2,
+  selfPositionTimeMs: 50, selfPositionSnapDistance: 500,
   demoCamera: Object.freeze({ x: 720, y: 2100, swayX: 30, swayY: 24, speedX: 0.065, speedY: 0.075 }),
   snapshotFallbackMs: 100, fallbackSnapshotRate: 10, fallbackFps: 60,
   snapshotClampMinMs: 20, snapshotClampMaxMs: 500,
