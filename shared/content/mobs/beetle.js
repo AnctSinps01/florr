@@ -74,7 +74,7 @@ export const definition = {
   zh: "甲虫",
   color: "#9a63c6",
   hp: 1,
-  damage: 2,
+  damage: 3,
   xp: 1,
   drops: ["rock", "iris", "beetleEgg", "magnet"],
   baseSize: 1.5,

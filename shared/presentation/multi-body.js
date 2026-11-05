@@ -9,6 +9,17 @@ export function resolveBodyCount(definition = {}, entity = {}) {
   return 1;
 }
 
+// Resolved runtime counts already include bonuses. Inventory stack counts never do.
+export function resolvePetalBodyCount(definition = {}, entity = {}, bonuses = {}) {
+  for (const value of [entity.bodyCount, entity.eggCount])
+    if (positiveCount(value)) return value;
+  const base = resolveBodyCount(definition),
+    extra = Number.isSafeInteger(bonuses.duplicateBonus) && bonuses.duplicateBonus > 0
+      ? bonuses.duplicateBonus : 0,
+    count = base >= 2 ? base + extra : base;
+  return positiveCount(count) ? count : base;
+}
+
 // Unit centers start at twelve o'clock. Artwork owns each body's radius;
 // layout uses the configured orbit distance directly, including overlaps.
 export function radialBodyLayout(count, { orbitRadius }) {

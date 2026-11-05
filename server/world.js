@@ -10,20 +10,22 @@ import {
   xpForLevel,
   slotsForLevel,
 } from "../shared/catalog.js";
-import { getCraftRecipe } from "../shared/craft.js";
+import { getCraftRecipe, CRAFT_FAILURE_COSTS } from "../shared/craft.js";
 import { ULTRA_RARITY, SUPER_RARITY, rarityStatIndex } from "../shared/rarities.js";
 import { normalizeTalents, talentState, talentUnlockError, TALENT_NODES } from "../shared/talents.js";
 import { playerStatsForLevel } from "../shared/progression.js";
 
 import { advancePetal } from "../shared/petal-physics.js";
-import { resolveBodyCount } from "../shared/presentation/multi-body.js";
+import { resolvePetalBodyCount } from "../shared/presentation/multi-body.js";
 import { freePetalCount, projectEquipmentMove } from "../shared/equipment.js";
 import { SpatialIndex } from "../shared/spatial-index.js";
 import { PETAL_ORBIT } from "../shared/config/petals.js";
 import { TICK_SECONDS, DROP_FLIGHT_SECONDS, SNAPSHOT_VIEW_MARGIN,
   TRAINING_DPS_RESET_SECONDS, TRAINING_DPS_MIN_SECONDS, PETAL_COMBAT_HITS } from "../shared/simulation.js";
 import { FLOWER_RADIUS, PLAYER_PICKUP_RADIUS, PLAYER_BASE_SPEED, PLAYER_HIT_KNOCKBACK_DISTANCE, PLAYER_RESPAWN_INVULNERABILITY_SECONDS, MOB_AGGRO_RADIUS, MOB_TARGET_LOCK_SECONDS, MOB_BASE_SPEED,
-  PLAYER_BODY_HIT_INTERVAL, ALLY_RECALL_RADIUS, ALLY_FOLLOW_DISTANCE, ALLY_MOB_COMBAT_STEPS, NATURAL_SPAWN_RARITY_CHANCES, mobStats, allyRadius, mobXp } from "../shared/balance.js";
+  PLAYER_BODY_HIT_INTERVAL, ALLY_RECALL_RADIUS, ALLY_RECALL_STATE_COOLDOWN, ALLY_FOLLOW_DISTANCE, ALLY_MOB_COMBAT_STEPS,
+  MOB_WANDER_DISTANCE_MIN, MOB_WANDER_DISTANCE_MAX, MOB_WANDER_PAUSE_MIN, MOB_WANDER_PAUSE_MAX, MOB_WANDER_SPEED_FACTOR,
+  NATURAL_SPAWN_RARITY_CHANCES, mobStats, allyRadius, mobXp } from "../shared/balance.js";
 
 import { mobCircles, resolveMobCrowds } from "../shared/mob-bodies.js";
 import { accumulateCircleContact, integrateContactMotion, CONTACT_MOTION } from "../shared/contact-forces.js";
@@ -32,10 +34,14 @@ const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const round = (v) => Math.round(v * 10) / 10;
-const activePetalUnits = item => item.egg
-  ? item.charges.filter(charge => charge.state === "pop" && charge.hp > 0)
-  : item.ready && item.hp > 0 ? [item] : [];
-const petalUnitKey = (item, body) => item.egg ? `${item.slot}:${body.index}` : `${item.slot}`;
+const activePetalUnits = item => {
+  if (item.egg) return item.charges.filter(charge => charge.state === "pop" && charge.hp > 0);
+  if (item.bodies) return item.bodies.filter(body => body.ready && body.hp > 0);
+  return item.ready && item.hp > 0 ? [item] : [];
+};
+const petalUnitKey = (item, body) => item.egg
+  ? `${item.slot}:${body.index}`
+  : item.bodies ? `${item.slot}:body:${body.index}` : `${item.slot}`;
 const SNAPSHOT_FIELDS = new Set(["id", "type", "mob", "rarity", "x", "y", "vx", "vy", "hp", "maxHp", "radius", "angle", "hurtAt", "egg", "ally", "aggro"]);
 const mobSnapshot = (mob, world) => {
   const extra = MOB_TYPES[mob.type]?.behavior?.snapshot?.(world.contentContext(mob)) || {};
@@ -150,6 +156,44 @@ export class GameWorld {
     for (const mob of [...this.mobs.values()])
       if (mob.ally && mob.eggOwner === player.id) this.killMob(mob, null);
   }
+  syncPetalBodyCounts(p) {
+    const talents = talentState(p.profile),
+      reloadScale = 1 - talents.reloadBonus,
+      petalHpScale = 1 + talents.petalHealthBonus;
+    for (const item of p.petals) {
+      if (!item) continue;
+      const stats = petalStats(item.type, item.rarity),
+        target = resolvePetalBodyCount(stats, {}, talents),
+        current = item.egg ? item.charges.length : item.bodies?.length || 1;
+      if (target === current) continue;
+      if (item.egg) {
+        if (target > current) for (let index = current; index < target; index++)
+          item.charges.push({ type: item.type, rarity: item.rarity, slot: item.slot, index, state: "reload", hp: 0,
+            maxHp: stats.hp * petalHpScale, hurtAt: -1,
+            cooldown: stats.reload * reloadScale, mobId: null, x: p.x, y: p.y, vx: 0, vy: 0 });
+        else {
+          for (const charge of item.charges.splice(target)) {
+            if (charge.mobId) {
+              const mob = this.mobs.get(charge.mobId);
+              if (mob) this.killMob(mob, null);
+            }
+          }
+        }
+        item.eggCount = target;
+        continue;
+      }
+      if (!item.bodies) {
+        item.bodies = [{ ...item, index: 0 }];
+        item.bodyCount = 1;
+      }
+      if (target > current) for (let index = current; index < target; index++)
+        item.bodies.push({ type: item.type, rarity: item.rarity, slot: item.slot, index, hurtAt: -1, hp: 0,
+          maxHp: stats.hp * petalHpScale, ready: false,
+          cooldown: stats.reload * reloadScale, x: p.x, y: p.y, vx: 0, vy: 0 });
+      else item.bodies.splice(target);
+      item.bodyCount = target;
+    }
+  }
   rebuildPetals(p, initial = false, freshSlots = null) {
     const old = p.petals;
     const talents = talentState(p.profile),
@@ -169,7 +213,7 @@ export class GameWorld {
         return existing;
       const egg = PETALS[item.type]?.egg;
       if (egg) {
-        const count = resolveBodyCount(stats),
+        const count = resolvePetalBodyCount(stats, {}, talents),
           reload = stats.reload * reloadScale;
         return {
           ...item,
@@ -193,6 +237,21 @@ export class GameWorld {
           })),
         };
       }
+      const bodyCount = resolvePetalBodyCount(stats, {}, talents);
+      if (bodyCount > 1) return {
+        ...item,
+        slot: i,
+        bodyCount,
+        bodies: Array.from({ length: bodyCount }, (_, index) => ({
+          ...item,
+          slot: i, index, hurtAt: -1,
+          hp: initial ? stats.hp * petalHpScale : 0,
+          maxHp: stats.hp * petalHpScale,
+          ready: initial,
+          cooldown: initial ? 0 : stats.reload * reloadScale,
+          x: p.x, y: p.y, vx: 0, vy: 0,
+        })),
+      };
       return {
         ...item,
         slot: i,
@@ -239,7 +298,7 @@ export class GameWorld {
     for (const petal of p.petals) {
       if (!petal) continue;
       const maxHp = petalStats(petal.type, petal.rarity).hp * scale;
-      for (const body of petal.egg ? petal.charges : [petal]) {
+      for (const body of petal.egg ? petal.charges : petal.bodies || [petal]) {
         const ratio = body.maxHp > 0 ? body.hp / body.maxHp : 1;
         body.maxHp = maxHp;
         body.hp = Math.min(maxHp, Math.max(0, maxHp * ratio));
@@ -251,6 +310,7 @@ export class GameWorld {
     const error = talentUnlockError(p.profile, msg?.node);
     if (error) return error;
     p.profile.talents = [...talentState(p.profile).unlocked, msg.node];
+    this.syncPetalBodyCounts(p);
     this.refreshStats(p);
     this.refreshPetalHealth(p);
     this.profile(p);
@@ -275,6 +335,7 @@ export class GameWorld {
       [...unlocked].filter(id => !removed.has(id)),
       p.profile.level,
     );
+    this.syncPetalBodyCounts(p);
     this.refreshStats(p);
     this.refreshPetalHealth(p);
     this.profile(p);
@@ -415,7 +476,8 @@ export class GameWorld {
     } else {
       do {
         const success = this.random() < chance;
-        const cost = success ? 5 : 2;
+        const cost = success ? 5
+          : CRAFT_FAILURE_COSTS[Math.floor(this.random() * CRAFT_FAILURE_COSTS.length)];
         attempts++;
         if (success) successes++;
         consumed += cost;
@@ -718,10 +780,15 @@ export class GameWorld {
     for (const record of current) spatial.index.update(record.circle, record);
     spatial.records.set(mob, current);
   }
-  selectAggroTarget(m, candidates) {
+  selectAggroTarget(m, candidates, sticky = false, allowNew = true) {
     const previous = m.aggroTarget;
-    if (previous && candidates.has(previous) && this.time < m.aggroTargetUntil)
+    if (previous && candidates.has(previous) && (sticky || this.time < m.aggroTargetUntil))
       return previous;
+    if (!allowNew) {
+      m.aggroTarget = null;
+      m.aggroTargetUntil = 0;
+      return null;
+    }
     const choices = [...candidates];
     if (choices.length > 1 && candidates.has(previous))
       choices.splice(choices.indexOf(previous), 1);
@@ -731,36 +798,81 @@ export class GameWorld {
     m.aggroTargetUntil = target ? this.time + MOB_TARGET_LOCK_SECONDS : 0;
     return target;
   }
+  startWander(m) {
+    m.wanderState = "walk";
+    m.wanderAngle = this.random() * TAU;
+    m.wanderDistance = MOB_WANDER_DISTANCE_MIN +
+      this.random() * (MOB_WANDER_DISTANCE_MAX - MOB_WANDER_DISTANCE_MIN);
+  }
+  wanderStep(m, base, dt) {
+    const speed = base.speed ?? MOB_BASE_SPEED;
+    if (!(speed > 0) || base.training) return null;
+    if (m.wanderState === "pause") {
+      m.wanderTimer -= dt;
+      if (m.wanderTimer > 0) return { angle: m.wanderAngle, speed: 0 };
+      this.startWander(m);
+    } else if (m.wanderState !== "walk" || !(m.wanderDistance > 0)) {
+      this.startWander(m);
+    }
+    const maxSpeed = speed * MOB_WANDER_SPEED_FACTOR,
+      step = Math.min(m.wanderDistance, maxSpeed * dt);
+    m.wanderDistance -= step;
+    if (m.wanderDistance <= 1e-6) {
+      m.wanderDistance = 0;
+      m.wanderState = "pause";
+      m.wanderTimer = MOB_WANDER_PAUSE_MIN +
+        this.random() * (MOB_WANDER_PAUSE_MAX - MOB_WANDER_PAUSE_MIN);
+    }
+    return { angle: m.wanderAngle, speed: step / dt };
+  }
   simulateAlly(m, dt, spatial = this.rebuildMobIndex()) {
     const base = MOBS[m.type],
       owner = this.players.get(m.eggOwner),
       speed = base.speed ?? MOB_BASE_SPEED,
       ownerDistance = owner ? dist2(owner, m) : Infinity,
+      recall = !!(owner && ownerDistance > ALLY_RECALL_RADIUS ** 2);
+    if (recall) {
+      // 召回优先，但不清除已有目标；回到范围内且目标仍有效时立即恢复索敌。
+      m.recallUntil = this.time + ALLY_RECALL_STATE_COOLDOWN;
+    }
+    const holdingRecall =
+        recall || (!!owner && this.time < (m.recallUntil || 0)),
       candidates = new Set();
-    if (!(owner && ownerDistance > ALLY_RECALL_RADIUS ** 2)) {
+    if (!recall) {
       for (const { mob: other, circle } of spatial.index.queryCircle(m.x, m.y, MOB_AGGRO_RADIUS)) {
         if (other.ally || other.id === m.id || !this.mobs.has(other.id)) continue;
         if (dist2(circle, m) < MOB_AGGRO_RADIUS ** 2) candidates.add(other);
       }
     }
-    const target = this.selectAggroTarget(m, candidates);
-    let desired = null;
-    if (owner && ownerDistance > ALLY_RECALL_RADIUS ** 2) {
+    // 已有目标在召回范围内保持索敌；冷却只限制召回后重新获取新目标。
+    const target = recall ? null
+      : this.selectAggroTarget(m, candidates, true, !holdingRecall);
+    let desired = null,
+      moveSpeed = speed;
+    if (recall) {
       desired = Math.atan2(owner.y - m.y, owner.x - m.x);
       m.aggro = false;
     } else if (target) {
       desired = Math.atan2(target.y - m.y, target.x - m.x);
       m.aggro = true;
+    } else if (holdingRecall && owner) {
+      desired = Math.atan2(owner.y - m.y, owner.x - m.x);
+      m.aggro = false;
     } else if (owner && ownerDistance > ALLY_FOLLOW_DISTANCE ** 2) {
       desired = Math.atan2(owner.y - m.y, owner.x - m.x);
       m.aggro = false;
     } else {
+      const wander = this.wanderStep(m, base, dt);
+      if (wander) {
+        desired = wander.angle;
+        moveSpeed = wander.speed;
+      }
       m.aggro = false;
     }
     if (desired === null) return;
     m.angle = desired;
-    m.x = clamp(m.x + Math.cos(desired) * speed * dt, m.radius, WORLD.width - m.radius);
-    m.y = clamp(m.y + Math.sin(desired) * speed * dt, m.radius, WORLD.height - m.radius);
+    m.x = clamp(m.x + Math.cos(desired) * moveSpeed * dt, m.radius, WORLD.width - m.radius);
+    m.y = clamp(m.y + Math.sin(desired) * moveSpeed * dt, m.radius, WORLD.height - m.radius);
   }
   resolveAllyCombats(contacts) {
     for (const [ally, mob] of contacts.values()) {
@@ -981,7 +1093,7 @@ export class GameWorld {
       let healing = 1;
       const orbitCount = Math.max(1, p.petals.reduce((count, petal) => {
         if (!petal) return count;
-        if (!petal.egg) return count + 1;
+        if (!petal.egg) return count + (petal.bodies?.length || 1);
         return count + petal.charges.filter(charge =>
           charge.state === "reload" || charge.state === "pop").length;
       }, 0));
@@ -1015,26 +1127,31 @@ export class GameWorld {
           }
           continue;
         }
-        const angle = p.angle + (TAU * orbitIndex++) / orbitCount;
-        setOrbitTarget(petal, angle, radius);
-        if (!petal.ready) {
-          petal.x = p.x;
-          petal.y = p.y;
-          petal.vx = petal.vy = 0;
-          petal.cooldown -= dt;
-          if (petal.cooldown <= 0) {
-            petal.ready = true;
-            petal.maxHp = stats.hp * petalHpScale;
-            petal.hp = petal.maxHp;
-            petal.hurtAt = -1;
-            // 出生点在花盘中心；后续由弹簧拉回轨道，并在花盘下层绘制。
-            petal.x = p.x;
-            petal.y = p.y;
-            petal.vx = petal.vy = 0;
+        const bodies = petal.bodies || [petal];
+        let cardReady = false;
+        for (const body of bodies) {
+          const angle = p.angle + (TAU * orbitIndex++) / orbitCount;
+          setOrbitTarget(body, angle, radius);
+          if (!body.ready) {
+            body.x = p.x;
+            body.y = p.y;
+            body.vx = body.vy = 0;
+            body.cooldown -= dt;
+            if (body.cooldown <= 0) {
+              body.ready = true;
+              body.maxHp = stats.hp * petalHpScale;
+              body.hp = body.maxHp;
+              body.hurtAt = -1;
+              body.x = p.x;
+              body.y = p.y;
+              body.vx = body.vy = 0;
+            }
           }
+          if (body.ready) cardReady = true;
         }
-        if (petal.ready)
+        if (cardReady)
           healing += stats.heal * (p.stance === "attack" ? 0.5 : 1);
+
       }
       p.hp = Math.min(p.maxHp, p.hp + healing * dt);
       for (const drop of this.drops.values()) {
@@ -1100,12 +1217,14 @@ export class GameWorld {
         if (target) {
           m.angle = Math.atan2(target.y - m.y, target.x - m.x);
         } else {
-          if (this.time > m.walkUntil) {
-            m.walkAngle = this.random() * TAU;
-            m.walkUntil = this.time + 2 + this.random() * 4;
+          const wander = this.wanderStep(m, base, dt);
+          m.aggro = false;
+          if (wander) {
+            m.angle = wander.angle;
+            speed = wander.speed;
+          } else {
+            speed = 0;
           }
-          m.angle = m.walkAngle;
-          speed *= 0.3;
         }
         m.angle = behavior?.steer?.(this.contentContext(m, {
           dt, target, speed, previousAngle, desiredAngle: m.angle,
@@ -1179,7 +1298,7 @@ export class GameWorld {
       // extra spring error or a hard post-physics correction of its petals.
       for (const item of p.petals) {
         if (!item) continue;
-        for (const body of (item.egg ? item.charges : [item])) {
+        for (const body of (item.egg ? item.charges : item.bodies || [item])) {
           const motion = orbitMotions.get(body);
           if (!motion) continue;
           body.targetX += dx;
@@ -1238,7 +1357,25 @@ export class GameWorld {
         reloadCooldown: latest ? latest.cooldown : null,
       };
     }
+    if (item.bodies) {
+      const maxHp = item.bodies.reduce((sum, body) => sum + body.maxHp, 0),
+        hp = item.bodies.reduce((sum, body) => sum + body.hp, 0),
+        reloading = item.bodies.filter(body => !body.ready),
+        latest = reloading.reduce((best, body) =>
+          (best === null || body.cooldown > best.cooldown ? body : best), null);
+      return {
+        bodyCount: item.bodies.length,
+        hp: round(hp),
+        maxHp: round(maxHp),
+        ready: reloading.length === 0,
+        cardDurability: maxHp > 0 ? clamp(hp / maxHp, 0, 1) : 0,
+        cardDurabilityDiscrete: false,
+        reloadDuration,
+        reloadCooldown: latest ? latest.cooldown : null,
+      };
+    }
     return {
+      bodyCount: 1,
       ready: item.ready,
       cardDurability: item.maxHp > 0 ? clamp(item.hp / item.maxHp, 0, 1) : 0,
       cardDurabilityDiscrete: false,
@@ -1259,6 +1396,7 @@ export class GameWorld {
           type: item.type,
           rarity: item.rarity,
           slot: item.slot,
+          bodyCount: 1,
           ring: !!item.egg,
           ready: true,
           hp: round(body.hp),

@@ -160,7 +160,9 @@ try {
   const craftEvent = craftAck.result;
   assert.equal(craftEvent.all, true);
   assert.equal(craftEvent.attempts, craftEvent.successes + craftEvent.failures);
-  assert.equal(craftEvent.consumed, craftEvent.successes * 5 + craftEvent.failures * 2);
+  assert.ok(Number.isInteger(craftEvent.consumed));
+  assert.ok(craftEvent.consumed >= craftEvent.successes * 5 + craftEvent.failures);
+  assert.ok(craftEvent.consumed <= craftEvent.successes * 5 + craftEvent.failures * 4);
   assert.ok(craftEvent.attempts > 0);
   assert.equal(app.world.available(p, "basic", 0), freeBefore - craftEvent.consumed);
   assert.ok(app.world.available(p, "basic", 0) < 5);

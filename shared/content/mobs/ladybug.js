@@ -54,7 +54,7 @@ export const definition = {
   name: "Ladybug",
   zh: "瓢虫",
   color: "#ed6262",
-  hp: 1,
+  hp: 0.6,
   damage: 1,
   xp: 1,
   drops: ["basic", "rose"],

@@ -201,22 +201,129 @@ test("craft success consumes five unequipped petals and retains equipped copies"
   assert.deepEqual(player.profile, before);
 });
 
-test("craft failure consumes only two unequipped materials and creates no upgrade", () => {
+test("craft failure draws an independent loss of one to four unequipped materials", () => {
+  for (const [lossRoll, cost] of [[0, 1], [0.125, 1], [0.25 - Number.EPSILON, 1],
+    [0.25, 2], [0.375, 2], [0.5 - Number.EPSILON, 2], [0.5, 3], [0.625, 3],
+    [0.75 - Number.EPSILON, 3], [0.75, 4], [0.875, 4], [1 - Number.EPSILON, 4]]) {
+    const profile = freshProfile();
+    profile.inventory["basic:1"] = 7;
+    profile.loadout[0] = { type: "basic", rarity: 1 };
+    profile.reserve[0] = { type: "basic", rarity: 1 };
+    const { world, player, events } = fixture(profile), draws = [0.99, lossRoll];
+    const banks = structuredClone([profile.loadout, profile.reserve]);
+    let calls = 0;
+    world.random = () => {
+      assert.ok(calls < draws.length, "one outcome draw plus one independent loss draw");
+      return draws[calls++];
+    };
+    assert.equal(world.craft(player, { petal: "basic", rarity: 1 }), undefined);
+    assert.equal(calls, 2);
+    assert.equal(profile.inventory["basic:1"], 7 - cost);
+    assert.equal(profile.inventory["basic:2"], undefined);
+    assert.equal(events.at(-1).success, false);
+    assert.equal(events.at(-1).consumed, cost);
+    assert.deepEqual([profile.loadout, profile.reserve], banks);
+    const before = structuredClone(profile);
+    assert.equal(typeof world.craft(player, { petal: "basic", rarity: 1 }), "string");
+    assert.deepEqual(profile, before, "remaining free materials below five cannot trigger another attempt");
+    for (const rarity of [-1, 0.5, "1", null])
+      assert.equal(typeof world.craft(player, { petal: "basic", rarity }), "string");
+  }
+});
+
+test("all probability recipes, including Super to Eternal, use the same four failure-loss bands", () => {
+  for (let rarity = 1; rarity <= 7; rarity++) for (let cost = 1; cost <= 4; cost++) {
+    const profile = freshProfile();
+    profile.loadout = profile.loadout.map(() => null);
+    profile.reserve = profile.reserve.map(() => null);
+    profile.inventory[`basic:${rarity}`] = 7;
+    profile.loadout[0] = { type: "basic", rarity };
+    profile.reserve[0] = { type: "basic", rarity };
+    const { world, player, events } = fixture(profile), banks = structuredClone([profile.loadout, profile.reserve]),
+      targetRarity = rarity === 7 ? 9 : rarity + 1,
+      targetBefore = profile.inventory[`basic:${targetRarity}`] || 0,
+      draws = [0.999999, (cost - 1) / 4];
+    let calls = 0;
+    world.random = () => {
+      assert.ok(calls < draws.length);
+      return draws[calls++];
+    };
+    assert.equal(world.craft(player, { petal: "basic", rarity, targetRarity }), undefined);
+    assert.equal(calls, 2);
+    const result = events.at(-1);
+    assert.equal(result.targetRarity, targetRarity);
+    assert.equal(result.consumed, cost);
+    assert.equal(result.failures, 1);
+    assert.equal(result.successes, 0);
+    assert.equal(profile.inventory[`basic:${rarity}`], 7 - cost);
+    assert.equal(profile.inventory[`basic:${targetRarity}`] || 0, targetBefore);
+    assert.deepEqual([profile.loadout, profile.reserve], banks);
+  }
+});
+
+test("all-failure batches recompute available cards after every independently drawn loss", () => {
+  for (let cost = 1; cost <= 4; cost++) {
+    const profile = freshProfile();
+    profile.inventory["basic:1"] = 11;
+    profile.loadout[0] = { type: "basic", rarity: 1 };
+    profile.reserve[0] = { type: "basic", rarity: 1 };
+    const { world, player, events } = fixture(profile), expectedAttempts = Math.floor((9 - 5) / cost) + 1;
+    let calls = 0;
+    world.random = () => {
+      assert.ok(calls < expectedAttempts * 2, "no draw is allowed once fewer than five free cards remain");
+      return calls++ % 2 === 0 ? 0.99 : (cost - 1) / 4;
+    };
+    assert.equal(world.craft(player, { petal: "basic", rarity: 1, all: true }), undefined);
+    const result = events.at(-1);
+    assert.equal(calls, expectedAttempts * 2);
+    assert.equal(result.attempts, expectedAttempts);
+    assert.equal(result.failures, expectedAttempts);
+    assert.equal(result.successes, 0);
+    assert.equal(result.consumed, expectedAttempts * cost);
+    assert.equal(world.available(player, "basic", 1), 9 - result.consumed);
+    assert.ok(world.available(player, "basic", 1) < 5);
+    assert.equal(profile.inventory["basic:1"], 11 - result.consumed);
+    assert.deepEqual(profile.loadout[0], { type: "basic", rarity: 1 });
+    assert.deepEqual(profile.reserve[0], { type: "basic", rarity: 1 });
+  }
+});
+
+test("craft success takes one outcome draw and never draws a failure loss", () => {
+  const { world, player, events } = fixture();
+  let calls = 0;
+  world.random = () => {
+    assert.equal(calls++, 0, "success must not consume a loss draw");
+    return 0;
+  };
+  assert.equal(world.craft(player, { petal: "basic", rarity: 0 }), undefined);
+  assert.equal(calls, 1);
+  assert.equal(events.at(-1).consumed, 5);
+});
+
+test("mixed bulk crafting sums actual losses and stops when fewer than five free cards remain", () => {
   const profile = freshProfile();
-  profile.inventory["basic:1"] = 6;
+  profile.inventory["basic:1"] = 22;
   profile.loadout[0] = { type: "basic", rarity: 1 };
-  const { world, player, events } = fixture(profile);
-  world.random = () => 0.99;
-  assert.equal(world.craft(player, { petal: "basic", rarity: 1 }), undefined);
-  assert.equal(profile.inventory["basic:1"], 4);
-  assert.equal(profile.inventory["basic:2"], undefined);
-  assert.equal(events.at(-1).success, false);
-  assert.deepEqual(profile.loadout[0], { type: "basic", rarity: 1 });
-  for (const rarity of [-1, 0.5, 6, "1", null])
-    assert.equal(
-      typeof world.craft(player, { petal: "basic", rarity }),
-      "string",
-    );
+  profile.reserve[0] = { type: "basic", rarity: 1 };
+  const { world, player, events } = fixture(profile), banks = structuredClone([profile.loadout, profile.reserve]),
+    // 20 free -> fail1 -> success5 -> fail2 -> fail3 -> fail4 -> success5 -> zero.
+    draws = [0.99, 0, 0, 0.99, 0.25, 0.99, 0.5, 0.99, 0.75, 0];
+  let calls = 0;
+  world.random = () => {
+    assert.ok(calls < draws.length, "bulk must stop immediately when fewer than five remain");
+    return draws[calls++];
+  };
+  assert.equal(world.craft(player, { petal: "basic", rarity: 1, all: true }), undefined);
+  const result = events.at(-1);
+  assert.equal(calls, draws.length);
+  assert.equal(result.attempts, 6);
+  assert.equal(result.successes, 2);
+  assert.equal(result.failures, 4);
+  assert.equal(result.consumed, 20);
+  assert.equal(world.available(player, "basic", 1), 0);
+  assert.equal(profile.inventory["basic:1"], 2, "equipped copies cannot be spent");
+  assert.equal(profile.inventory["basic:2"], 2);
+  assert.deepEqual([profile.loadout, profile.reserve], banks);
 });
 
 test("equipment cannot exceed owned quantities or unlocked slots; unequipping frees one copy", () => {

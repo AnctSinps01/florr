@@ -43,7 +43,9 @@ Node 在模块初始化时扫描两个目录并加载类型。浏览器读取服
 
 花瓣可选 `definition.contactWeight` 覆盖 [接触配置](<../shared/config/contact.js>) 的 `CONTACT_MOTION.petalWeight`（默认1）。该值为非负有限的接触权重系数，有效权重为 `radius² × contactWeight`；所有稀有度使用同一个系数，不乘生命/伤害的稀有度倍率、不按阶查表。系数越大，花瓣自身退让越少、mob分担越多；0表示花瓣只被推、不推动mob。省略字段才使用全局值，不能填null或无效数值，也不能通过 `effects.bonuses` 按阶覆盖。例如在某花瓣的基础 `definition` 中加入 `contactWeight: 3` 即可让该类型所有等级都使用三倍接触权重。
 
-蚂蚁蛋的正式ID为 `antEgg`，模块为 [antEgg.js](<../shared/content/petals/antEgg.js>)；默认数量只在模块的 `BASE_BODY_COUNT` 配置（当前4），定义通过 `egg.count` 引用。服务端用 [multi-body.js](<../shared/presentation/multi-body.js>) 的 `resolveBodyCount(stats)` 创建充能，卡面、提示窗与缓存使用同一解析入口；运行时 `entity.bodyCount / eggCount` 可覆盖卡面的定义默认值，库存堆叠 `entity.count` 不参与主体数解析。后续数量修饰可通过解析属性 `bodyCount` 进入该入口，具体天赋及充能增减生命周期仍需对应任务实现。卡槽快照发布实际 `charges.length` 为 `bodyCount`。
+普通花瓣可用 `definition.bodyCount` 声明基础主体数（正安全整数，缺省1），用 `definition.bodyOrbitRadius` 指定卡面主体中心距离（非负有限数，缺省使用定义radius），`draw` 仍只画一个主体，由通用呈现器从正上方按实际数量等分。当前 [light.js](<../shared/content/petals/light.js>) 的基础主体数为5；每个普通主体独立移动、碰撞、受伤、破碎和reload，卡的移速、公转、治疗、加血等被动仍按卡计算一次。
+
+蚂蚁蛋的正式ID为 `antEgg`，模块为 [antEgg.js](<../shared/content/petals/antEgg.js>)；基础数量只在模块 `BASE_BODY_COUNT` 配置，定义通过 `egg.count` 引用。服务端、卡面与提示共用 [multi-body.js](<../shared/presentation/multi-body.js>) 的 `resolvePetalBodyCount(definition, entity, talentState)`：先取权威 `entity.bodyCount / eggCount`，无权威数量时从 `definition.bodyCount / egg.count` 得到基础值；基础>=2才加duplicate档位，基础1不受影响，不能将已解析数量再次加成。库存堆叠 `entity.count` 与物理主体数无关。Duplicate分支仅两级 `duplicate1 / duplicate2`，均需2点、接在root后顺序解锁，分别提供总计+1/+2主体；不是1级加1、2级再加2。购买/撤回只增删末尾主体，保留已有主体的生命、位置和冷却；新增主体进入reload，删掉的蛋对应友方一并释放，不通过天赋刷新现有身体。卡槽快照发布实际总主体数；每个独立ring条目显式 `bodyCount:1`，避免五主体卡在环上被重复画25次。
 
 多主体花瓣卡面统一复用 `drawRadialBodies / radialBodyLayout`：单主体居中，多主体从正上方 `-π/2` 起按 `2π/n` 绕中心等分。图案只调主体自身半径（或自身形状尺寸）与中心距离；模块按自身尺寸绘制，通用排布只接收 `{orbitRadius}` 并平移至各中心，不限制外边界、不设置最小间隙，也不因数量或重叠自动缩放。蚂蚁蛋卡面使用模块的 `cardRadius / cardOrbitRadius`，保留当前手调值；甲虫蛋保留自身椭圆尺寸，也使用该通用入口。卡面缓存键包含实际主体数，装备和拖动卡读取运行时数量，掉卡/拾卡沿用相同图案与数量维度。
 

@@ -3,7 +3,7 @@ import { TAU, ellipse, legacyLine as line } from "../drawing.js";
 const ART = Object.freeze({
   borderColor: "#64745a",
   strokeWidth: 1.6,
-  bodyRadius: 6,
+  bodyRadius: 4.5,
   bodyStroke: 1.6,
   highlight: "#ffffffb0",
   highlightRadius: 2,
@@ -13,11 +13,13 @@ export const order = 1;
 export const definition = {
   name: "Light",
   zh: "轻盈",
-  color: "#fffbd7",
+  color: "#ffffff",
   damage: 8,
   hp: 17,
   reload: 1.1,
   radius: 7,
+  bodyCount: 5,
+  bodyOrbitRadius: 8,
   spin: 0.14,
   // 0..7为普通至超级，8由唯一/永恒共用；各阶可独立调整。
   spinTable: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9]),

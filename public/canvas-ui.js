@@ -10,7 +10,7 @@ import { freePetalCount, projectEquipmentMove } from "/shared/equipment.js";
 import { craftTargets } from "/shared/craft.js";
 import { SUPER_RARITY, UNIQUE_RARITY } from "/shared/rarities.js";
 import { projectDisplayProfile } from "/ui-state.js";
-import { resolveBodyCount } from "/shared/presentation/multi-body.js";
+import { resolvePetalBodyCount } from "/shared/presentation/multi-body.js";
 import { drawPetalTooltip } from "/petal-tooltip.js";
 import { compactNumber } from "/shared/format.js";
 import { gameFont, paintText } from "/typography.js";
@@ -647,7 +647,7 @@ export class CanvasUI {
   drawCardIcon(c, petal, x, y, size) {
     if (!petal) return;
     this.cardIcons ||= new Map();
-    const bodyCount = resolveBodyCount(PETALS[petal.type], petal);
+    const bodyCount = resolvePetalBodyCount(PETALS[petal.type], petal, talentState(this.getState().profile));
     const key = `${petal.type}:${petal.rarity ?? 0}:${bodyCount}`;
     let icon = this.cardIcons.get(key);
     if (!icon) {
@@ -1138,7 +1138,14 @@ export class CanvasUI {
   }
   slotCardState(s, bank, slot, petal) {
     const state = { durability: 1 };
-    if (!petal || bank !== "main") return state;
+    if (!petal) return state;
+    const bonuses = talentState(s.profile);
+    state.bodyCount = resolvePetalBodyCount(PETALS[petal.type], petal, bonuses);
+    if (bank !== "main") return state;
+    const now = s.dead
+      ? (this.deadCardNow ??= (Number.isFinite(this.now) ? this.now : performance.now()))
+      : this.now;
+    if (!s.dead) this.deadCardNow = null;
     const snapshotPlayer = s.snapshot?.players?.find((player) => player.id === s.id),
       runtime = s.player?.petals?.[slot] || snapshotPlayer?.petals?.[slot];
     if (!runtime || runtime.type !== petal.type || runtime.rarity !== petal.rarity) return state;
@@ -1147,21 +1154,20 @@ export class CanvasUI {
       // 回充完成时直接接上当前耐久，不从reload期间的0再做矩形补满动画。
       this.durabilityClocks?.delete(key);
     }
-    state.bodyCount = resolveBodyCount(PETALS[petal.type], runtime);
+    state.bodyCount = resolvePetalBodyCount(PETALS[petal.type], runtime, bonuses);
     const durability = Number(runtime.cardDurability);
     if (Number.isFinite(durability))
       state.durability = this.smoothDurability(bank, slot, petal,
-        clamp(durability, 0, 1), s, runtime.cardDurabilityDiscrete === true);
+        clamp(durability, 0, 1), s, runtime.cardDurabilityDiscrete === true, now);
     else {
       const hp = Number(runtime.hp), maxHp = Number(runtime.maxHp);
       if (Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0)
         state.durability = this.smoothDurability(bank, slot, petal,
-          clamp(hp / maxHp, 0, 1), s);
+          clamp(hp / maxHp, 0, 1), s, false, now);
     }
     const reload = Number(runtime.reloadDuration) ||
         Number(petalStats(petal.type, petal.rarity)?.reload) *
-          (1 - talentState(s.profile).reloadBonus),
-      now = Number.isFinite(this.now) ? this.now : performance.now();
+          (1 - talentState(s.profile).reloadBonus);
     this.reloadClocks ||= new Map();
     if (runtime.reloadCooldown === null || runtime.reloadCooldown === undefined) {
       this.reloadClocks.delete(key);
@@ -1185,11 +1191,11 @@ export class CanvasUI {
   slotDurability(s, bank, slot, petal) {
     return this.slotCardState(s, bank, slot, petal).durability;
   }
-  smoothDurability(bank, slot, petal, target, s, discrete = false) {
+  smoothDurability(bank, slot, petal, target, s, discrete = false,
+    now = Number.isFinite(this.now) ? this.now : performance.now()) {
     if (!(target >= 0)) return target;
     this.durabilityClocks ||= new Map();
-    const key = `${bank}:${slot}:${petal.type}:${petal.rarity}`,
-      now = Number.isFinite(this.now) ? this.now : performance.now();
+    const key = `${bank}:${slot}:${petal.type}:${petal.rarity}`;
     let state = this.durabilityClocks.get(key);
     if (!state || discrete) {
       this.durabilityClocks.set(key, { value: target, at: now });
@@ -1549,7 +1555,7 @@ export class CanvasUI {
       const eternal = craftTargets(selection.rarity).find(target => !target.unique);
       this.text(c, "唯一 5换1 · 全服1张 · 24h保护", dataX, y + CRAFT_UI.superInfo.chanceY,
         10, MUTED, 500, "left", dataWidth);
-      this.text(c, `永恒 ${Math.round((eternal?.chance || 0) * 100)}% · 失败耗2返3 · Shift批量`,
+      this.text(c, `永恒 ${Math.round((eternal?.chance || 0) * 100)}% · 失败等概率耗1–4 · Shift批量`,
         dataX, y + CRAFT_UI.superInfo.rulesY, 9, MUTED, 500, "left", dataWidth);
       const layout = CRAFT_UI.splitButtons, inset = pad + layout.xInset,
         targetWidth = Math.max(1, (pw - inset * 2 - layout.gap) / 2);
@@ -1566,7 +1572,7 @@ export class CanvasUI {
       this.text(c, chance === undefined ? (selection ? "最高等级" : "") : "成功率 " + Math.round(chance * 100) + "%",
         dataX, y + 80, 10, MUTED, 500, "left", dataWidth);
       this.text(c, selection && chance !== undefined
-        ? (free < 5 ? "还需 " + (5 - free) + " 枚" : "成功耗 5 · 失败耗 2") : "",
+        ? (free < 5 ? "还需 " + (5 - free) + " 枚" : "成功耗5 · 失败等概率耗1–4") : "",
         dataX, y + 100, 9, MUTED, 500, "left", dataWidth);
       const nativeLabel = s.ui.craft.label,
         label = nativeLabel.startsWith("正在合成") ? "合成中"

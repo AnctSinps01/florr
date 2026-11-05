@@ -9,7 +9,7 @@ import {
   petalStats,
 } from "/shared/catalog.js";
 import { freePetalCount } from "/shared/equipment.js";
-import { resolveBodyCount } from "/shared/presentation/multi-body.js";
+import { resolvePetalBodyCount } from "/shared/presentation/multi-body.js";
 import { createUIState, PANEL_IDS, uniqueCraftStatus, superCraftTargetState, craftResultMatchesRequest, craftMaterialRemaining } from "/ui-state.js";
 import { getCraftRecipe, craftTargets } from "/shared/craft.js";
 import { PendingCommands, CraftReceipts, requestProfileSync, requestSlotSwap } from "/commands.js";
@@ -226,7 +226,7 @@ function notePetalDestruction(e) {
   const rendered = renderedScene?.players.find(player => player.id === e.owner)?.ring?.find(petal => petal.key === unitKey),
     previous = petalHp.get(key)?.petal,
     source = rendered || previous || { type: e.petal, rarity: e.rarity, x: e.x, y: e.y,
-      key: unitKey, ring: !!PETALS[e.petal]?.egg };
+      key: unitKey, bodyCount: 1, ring: !!PETALS[e.petal]?.egg };
   if (!PETALS[source.type] || !Number.isFinite(source.x) || !Number.isFinite(source.y)) return;
   queuePetalDeath(key, { ...source }, performance.now(), e);
 }
@@ -638,18 +638,23 @@ function event(e, modernCraft = false) {
     }
     const request = craftRequest;
     const material = request.material;
-    const { consumed, remaining } = craftMaterialRemaining(material, e);
-    if (profileRevision === request.profileRevision)
+    const settlement = craftMaterialRemaining(material, e);
+    if (settlement && profileRevision === request.profileRevision)
       craftSettlement = { type: material.type, rarity: material.rarity,
-        count: Math.max(0, request.freeBefore - consumed) };
+        count: Math.max(0, request.freeBefore - settlement.consumed) };
     craftMaterial = null;
-    ui?.animateCraftRelease?.(material, remaining);
+    if (settlement) ui?.animateCraftRelease?.(material, settlement.remaining);
     craftRequest = null;
+    if (!settlement) {
+      recoveryRequired = true;
+      syncProfile();
+    }
     const text = e.all
       ? "批量合成 " + e.attempts + " 次：成功 " + e.successes + "，失败 " + e.failures
       : e.success
       ? `合成成功！获得${RARITIES[e.rarity]?.zh || ""}${PETALS[e.petal]?.zh || e.petal}`
-      : "合成未成功，消耗了 2 枚花瓣";
+      : settlement ? `合成未成功，消耗了 ${settlement.consumed} 枚花瓣`
+      : "合成未成功，正在同步实际消耗…";
     dispatchUI({ type: "craftResult", text });
     toast(text);
     sound("craft");
@@ -683,12 +688,12 @@ function applyProfile(next) {
   }
   renderProfile();
 }
-function icon(c, type, rarity) {
+function icon(c, type, rarity, entity = null) {
   const x = c.getContext("2d");
   c.width = c.height = CLIENT_TIMING.inventoryIconSize;
   x.translate(CLIENT_TIMING.inventoryIconSize / 2, CLIENT_TIMING.inventoryIconSize / 2);
   x.scale(CLIENT_TIMING.inventoryIconScale, CLIENT_TIMING.inventoryIconScale);
-  drawPetal(x, type, rarity, 0);
+  drawPetal(x, type, rarity, 0, entity);
 }
 function unlockTalent(nodeId) {
   if (!joined || !profile || talentPending || recoveryRequired) return false;
@@ -746,7 +751,8 @@ function renderEquipment() {
       btn.dataset.rarity = p.rarity;
       btn.style.setProperty("--rarity", rarityColor(p.rarity));
       const c = document.createElement("canvas");
-      icon(c, p.type, p.rarity);
+      const runtime = renderedPlayer?.petals?.[i] || snapshot?.players?.find(player => player.id === myId)?.petals?.[i];
+      icon(c, p.type, p.rarity, runtime?.type === p.type && runtime?.rarity === p.rarity ? runtime : p);
       btn.append(c);
       const n = document.createElement("span");
       n.className = "slot-name";
@@ -794,9 +800,11 @@ function renderInventory() {
     btn.dataset.testid = `petal-${type}-${rarity}`;
     btn.dataset.rarity = rarity;
     btn.style.setProperty("--rarity", rarityColor(rarity));
-    const stats = petalStats(type, rarity),
-      petalHp = stats.hp * (1 + talentState(profile).petalHealthBonus);
-    btn.title = `${RARITIES[rarity]?.zh} · ${PETALS[type].description}\n伤害 ${compactStat(stats.damage)} · 耐久 ${compactStat(petalHp)}\n库存 ${count} · 未装备 ${freeCount(type, rarity)}`;
+    const stats = petalStats(type, rarity), bonuses = talentState(profile),
+      petalHp = stats.hp * (1 + bonuses.petalHealthBonus),
+      bodyCount = resolvePetalBodyCount(stats, {}, bonuses),
+      bodies = bodyCount > 1 ? `主体 ${bodyCount} · 每主体` : "";
+    btn.title = `${RARITIES[rarity]?.zh} · ${PETALS[type].description}\n${bodies}伤害 ${compactStat(stats.damage)} · 耐久 ${compactStat(petalHp)}\n库存 ${count} · 未装备 ${freeCount(type, rarity)}`;
     const c = document.createElement("canvas");
     icon(c, type, rarity);
     const name = document.createElement("span");
@@ -832,14 +840,14 @@ function renderCraft() {
     disabled = n < 5 || !recipe || blocked;
     if (rarity === SUPER_RARITY) {
       const unique = uniqueCraftStatus(uiState.unique, type);
-      info = `唯一：5换1，每种全服1张，取得后保护24小时；保护结束可夺取，原持有者返4枚超级。永恒：成功率 ${Math.round((getCraftRecipe(rarity, ETERNAL_RARITY)?.chance || 0) * 100)}%，失败耗2返3，可无限合成。Shift 批量，唯一仅合成一次。`;
+      info = `唯一：5换1，每种全服1张，取得后保护24小时；保护结束可夺取，原持有者返4枚超级。永恒：成功率 ${Math.round((getCraftRecipe(rarity, ETERNAL_RARITY)?.chance || 0) * 100)}%，失败等概率消耗1/2/3/4枚，可无限合成。Shift 批量，唯一仅合成一次。`;
       targets = recipes.map(target => superCraftTargetState(target, {
         count: n, bulk: all || shiftCraft(), pendingTargetRarity: craftRequest?.targetRarity,
         blocked, unique,
       }));
       label = "选择合成目标";
     } else {
-      info = !recipe ? "已达到最高品质" : `5 合 1 · 成功率 ${Math.round(recipe.chance * 100)}% · 失败消耗 2 枚。已装备花瓣不参与合成。按住 Shift 点击可全部合成。`;
+      info = !recipe ? "已达到最高品质" : `5 合 1 · 成功率 ${Math.round(recipe.chance * 100)}% · 失败消耗1/2/3/4枚，各25%。已装备花瓣不参与合成。按住 Shift 点击可全部合成。`;
       label = craftRequest ? "正在合成…" : !recipe ? "已达最高品质"
         : n < 5 ? `还需要 ${5 - n} 枚未装备花瓣`
         : all || shiftCraft() ? `全部合成为${RARITIES[recipe.targetRarity].zh}花瓣` : `合成为${RARITIES[recipe.targetRarity].zh}花瓣`;
@@ -1244,8 +1252,10 @@ function line(c, points, color = SCENE_ART.helperLine, lw = SCENE_ART.helperWidt
   c.stroke();
 }
 function drawPetal(c, type = "basic", rarity = 0, t = 0, entity = null) {
+  const model = { ...entity,
+    bodyCount: resolvePetalBodyCount(PETALS[type], entity || {}, talentState(profile)) };
   c.save();
-  try { c.rotate(t); drawPetalModel(c, type, rarity, t, null, entity); }
+  try { c.rotate(t); drawPetalModel(c, type, rarity, t, null, model); }
   finally { c.restore(); }
 }
 function flower(c, p, t, self = false) {
@@ -1281,7 +1291,7 @@ function flower(c, p, t, self = false) {
       c,
       `petal:${petal.type}`,
       (body) => drawPetal(body, petal.type, petal.rarity,
-        t * PLAYER_ART.petalSpinFactor, petal),
+        t * PLAYER_ART.petalSpinFactor, { ...petal, bodyCount: petal.bodyCount ?? 1 }),
       flash,
       PLAYER_ART.flashBounds,
       effectIdentity("petal", p.id, petal.key ?? String(petal.slot ?? slot)),
@@ -1748,7 +1758,7 @@ function frame(now) {
         PARTICLES.pickupRarityGlowRy, color + PARTICLES.pickupGlowAlpha, null);
       ctx.rotate(pose.angle);
       ctx.scale(pose.scale, pose.scale);
-      const bodyCount = resolveBodyCount(PETALS[d.type], d);
+      const bodyCount = resolvePetalBodyCount(PETALS[d.type], d, talentState(profile));
       effects.drawCard(ctx, `${d.type}:${d.rarity ?? 0}:${bodyCount}`, color,
         body => drawPetal(body, d.type, d.rarity, 0, { ...d, bodyCount }));
       ctx.restore();
@@ -1760,7 +1770,7 @@ function frame(now) {
       ctx.translate(flight.x, flight.y);
       ctx.rotate(flight.angle);
       ctx.scale(flight.scale, flight.scale);
-      const bodyCount = resolveBodyCount(PETALS[flight.type], flight);
+      const bodyCount = resolvePetalBodyCount(PETALS[flight.type], flight, talentState(profile));
       effects.drawCard(ctx, `${flight.type}:${flight.rarity ?? 0}:${bodyCount}`, rarityColor(flight.rarity),
         body => drawPetal(body, flight.type, flight.rarity, 0, { ...flight, bodyCount }));
       ctx.restore();

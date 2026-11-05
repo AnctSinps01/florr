@@ -46,7 +46,7 @@
 
 ## 唯一与永恒合成
 
-稀有度显示ID：Super=7、Unique（唯一）=8、Eternal（永恒）=9。唯一与永恒共用同一属性阶：无私有覆盖的基础成长默认取Super基准3倍，私有特殊属性直接取第九项；8/9都不能继续合成。源0–6仍只允许目标 `rarity+1`。Super的 `targetRarity:8` 为5换1必成，`targetRarity:9` 使用Ultra合Super的同一概率（当前10%），成功耗5、失败耗2。Super省略目标时默认唯一；客户端使用明确目标，`all:true` 在唯一路径最多进行一次，在永恒路径沿用批量规则。`result.rarity` 是实际产物，另带 `sourceRarity,targetRarity`，不能通过源等级加一推断永恒。
+稀有度显示ID：Super=7、Unique（唯一）=8、Eternal（永恒）=9。唯一与永恒共用同一属性阶：无私有覆盖的基础成长默认取Super基准3倍，私有特殊属性直接取第九项；8/9都不能继续合成。源0–6仍只允许目标 `rarity+1`。Super的 `targetRarity:8` 为5换1必成，`targetRarity:9` 使用Ultra合Super的同一概率（当前10%），成功耗5、每次失败独立等概率耗1/2/3/4枚（各25%，与成功判定分开抽取）。所有概率合成路线共用此损耗规则；批量每次按实际消耗递减可用材料，不足5枚时停止，结果 `consumed` 是逐次消耗总和，客户端必须据此返余料，不能从失败次数推定固定消耗。Super省略目标时默认唯一；客户端使用明确目标，`all:true` 在唯一路径最多进行一次，在永恒路径沿用批量规则。`result.rarity` 是实际产物，另带 `sourceRarity,targetRarity`，不能通过源等级加一推断永恒。
 
 每种花瓣全服只有一张唯一卡；首次取得或夺取后保护24小时，配置为 [craft.js](<../shared/config/craft.js>) 的 `UNIQUE_PROTECTION_MS`。截止时间是持久的Unix毫秒时间，不使用世界运行秒数。到期仍由原主保留，其他玩家按服务器收到的有效请求顺序争夺；首个成功请求取得新的24小时保护，之后的请求被拒绝且不扣材料。当前持有者不能用同种唯一再次合成来刷新保护。不同花瓣类型独立判定，永恒不受唯一归属与保护限制。
 
@@ -86,8 +86,8 @@
 
 玩家的两组数据明确分工：
 
-- `petals` 是槽位元数据：`type,rarity,slot,hp,maxHp,ready,cooldown,hurtAt` 和 `cardDurability,reloadDuration,reloadCooldown,cardDurabilityDiscrete` 等卡面信息；不再承载运动坐标。
-- `ring` 是唯一可绘制花瓣运动数据：稳定 `key/unitKey`，普通为槽号字符串，多充能为 `slot:index`；包含 `type,rarity,slot,x,y,vx,vy,hp,maxHp,hurtAt,ready`，多充能可带 chargeIndex/ring 标志。
+- `petals` 是槽位元数据：`type,rarity,slot,hp,maxHp,ready,cooldown,hurtAt` 和 `bodyCount,cardDurability,reloadDuration,reloadCooldown,cardDurabilityDiscrete` 等卡面信息；不再承载运动坐标。bodyCount为包含Duplicate的实际总数；普通多主体hp/maxHp为身体合计、耐久为合计比例，蛋仍按未进入reload的充能数量离散显示。
+- `ring` 是唯一可绘制花瓣运动数据：稳定 `key/unitKey`，单主体普通卡为槽号字符串，蛋充能为 `slot:index`，普通多主体为 `slot:body:index`；包含 `type,rarity,slot,x,y,vx,vy,hp,maxHp,hurtAt,ready`，每条显式 `bodyCount:1`，不能在每个环上主体再次套用天赋复制。蛋可带 chargeIndex/ring 标志。
 
 所有 ring 条目共用采样和出生过渡，直接显示服务端接触力产生的位置，允许短暂接触压缩，不再做圆形硬挤出；蜈蚣客户端也只重建相邻关节，不将非邻接圆硬投影分离。花盘、mob的 `pushVx/pushVy` 仅在服务端运行态保存，发布的 `vx/vy` 是本步总位移所得真实世界速度。已消失成员不从旧快照复活；槽位不再重复采样。白闪身份为 `['petal', ownerId, String(unitKey)]`，不把同槽不同充能混在一起；怪物为 `['mob', id]`。
 

@@ -88,7 +88,8 @@ export function craftMaterialRemaining(material, event) {
   const successes = Number.isFinite(event.successes) ? event.successes : event.success ? 1 : 0;
   const failures = Number.isFinite(event.failures) ? event.failures
     : Number.isFinite(event.attempts) ? Math.max(0, event.attempts - successes) : event.success ? 0 : 1;
-  const consumed = Number.isFinite(event.consumed) ? Math.max(0, event.consumed) : successes * 5 + failures * 2;
+  if (!Number.isFinite(event.consumed) && failures > 0) return null;
+  const consumed = Number.isFinite(event.consumed) ? Math.max(0, event.consumed) : successes * 5;
   return { consumed, remaining: Math.max(0, material.count - consumed) };
 }
 

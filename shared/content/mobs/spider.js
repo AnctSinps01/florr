@@ -31,7 +31,7 @@ export const definition = {
   zh: "蜘蛛",
   color: "#5d526a",
   hp: 0.6,
-  damage: 1,
+  damage: 1.5,
   xp: 1,
   drops: ["iris", "stinger", "web"],
 };

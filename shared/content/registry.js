@@ -52,6 +52,12 @@ export function validateContent(group, id, module) {
   }
   if (group === "petals" && def.extend !== undefined && typeof def.extend !== "boolean")
     throw new Error(`${where}: definition.extend must be boolean`);
+  if (group === "petals" && def.bodyCount !== undefined &&
+      (!Number.isSafeInteger(def.bodyCount) || def.bodyCount <= 0))
+    throw new Error(`${where}: definition.bodyCount must be a positive safe integer`);
+  if (group === "petals" && def.bodyOrbitRadius !== undefined &&
+      (!Number.isFinite(def.bodyOrbitRadius) || def.bodyOrbitRadius < 0))
+    throw new Error(`${where}: definition.bodyOrbitRadius must be nonnegative and finite`);
   if (group === "petals" && def.egg !== undefined) {
     if (!def.egg || typeof def.egg !== "object" || Array.isArray(def.egg) ||
         !Number.isSafeInteger(def.egg.count) || def.egg.count <= 0 ||

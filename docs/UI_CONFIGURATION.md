@@ -201,8 +201,10 @@ CARD_INNER_INSET = CARD_STYLE.borderInset + CARD_STYLE.borderWidth / 2
 经验和天赋的玩法数据属于共享服务端配置，不能只改 UI 假装生效：
 
 - [progression.js](<../shared/progression.js>) 的 `XP_CURVE` 定义升级成本：Lv1→2为15，早期每级×1.274取整到Lv30→31约16745，Lv30之后每级×1.1275取整；等级无上限。`xpForLevel(L)` 返回 L→L+1 成本。存档保留当前等级，本级经验超过新成本时按新曲线结转，不按总累计经验重算或降级。`PLAYER_STAT_CURVE` 提供Lv1 216生命/27体伤，等比到Lv60的11634/1454，之后封顶；等级无上限。
-- [talents.js](<../shared/talents.js>) 的 `TALENT_NODES` 维护节点ID、父节点、成本、分支加成与树内位置。root 消耗1点；生命/转速/冷却/花瓣延伸/花瓣生命五条链各节点2点，必须先解锁父节点，服务器拒绝重复购买/余额不足/越过前置。
+- [talents.js](<../shared/talents.js>) 的 `TALENT_NODES` 维护节点ID、父节点、成本、分支加成与树内位置。root 消耗1点；生命/转速/冷却/花瓣延伸/花瓣生命/Duplicate六条链各节点2点，必须先解锁父节点，服务器拒绝重复购买/余额不足/越过前置。
 - 同分支只取最高已解锁档位：生命为绝对比例，转速直接给总公转速度加固定弧度/秒，冷却按 `基础reload × (1 - reloadBonus)`（最高 -75%），延伸只作用于进攻/延展位，基础轨道在 `PETAL_ORBIT` 中配置（进攻/普通/防御），花瓣生命最高+300%。基础生命由 `PLAYER_STAT_CURVE.health` 按等级取整，花瓣额外生命在天赋计算后相加，不被放大。购买只提升上限/即时属性，不回复当前生命。已解锁ID写入本人profile的 `talents` 并持久保存。
+
+- Duplicate有两级（root→duplicate1→duplicate2），基础主体数>=2的卡分别总计+1/+2主体；light基础5，依次为5/6/7，蛋按自身egg.count基数增长。单主体不增，卡的被动仍按卡计一次。购买/撤回只增删末尾身体，已有身体状态保留，新增进入reload；节点树高度继续由TALENT_NODES最大y自适应。卡面与提示使用 `resolvePetalBodyCount`，权威bodyCount/eggCount优先，否则按当前玩家天赋解析；库存count不参与，环上单元bodyCount=1。图案缓存包括最终主体数，普通多主体用定义bodyOrbitRadius绕中心均分，蛋沿用模块已有排布，不重复套层。
 
 UI/纯绘图变更刷新页面生效；经验、天赋定义、服务端结算与同步变更，需要用户应用服务端变更后再刷新。本轮未授权时 agent 不自行执行检查或启停服务。
 

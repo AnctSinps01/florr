@@ -9,7 +9,7 @@ export const PETAL_MOTION = Object.freeze({
 });
 
 export const PETAL_ATTRACTION = Object.freeze({
-  radiusMultiplier: 4.5,
+  radiusMultiplier: 3.0,
   weight: 32,
 });
 

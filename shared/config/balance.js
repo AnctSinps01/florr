@@ -10,7 +10,7 @@ export const PLAYER_HIT_KNOCKBACK_DISTANCE = 12;
 // 玩家死亡后重生获得的无敌时长（秒），不应用于首次进入游戏。
 export const PLAYER_RESPAWN_INVULNERABILITY_SECONDS = 2;
 // 敌对与友方共用的固定索敌距离（世界单位），不随体型或稀有度变化。
-export const MOB_AGGRO_RADIUS = 570;
+export const MOB_AGGRO_RADIUS = 700;
 // 有效仇恨目标的锁定秒数；到期后在范围内随机选择其他可用目标。
 export const MOB_TARGET_LOCK_SECONDS = 5;
 // 所有 mob 的默认移速；definition.speed 可提供同等级固定的私有绝对值。
@@ -18,16 +18,25 @@ export const MOB_BASE_SPEED = 192;
 // 玩家体伤对接触怪物的结算间隔。
 export const PLAYER_BODY_HIT_INTERVAL = 0.25;
 // 蛋孵出的友方单位：召回半径、跟随停止距离、每tick每对接触的战斗次数。
-export const ALLY_RECALL_RADIUS = 550;
-export const ALLY_FOLLOW_DISTANCE = 72;
-export const ALLY_MOB_COMBAT_STEPS = 3;
+export const ALLY_RECALL_RADIUS = 800;
+export const ALLY_FOLLOW_DISTANCE = 240;
+export const ALLY_MOB_COMBAT_STEPS = 1;
+// 召回后重新获取新目标的冷却；已有目标在召回期间保留，回到范围内立即恢复索敌。
+export const ALLY_RECALL_STATE_COOLDOWN = 3;
+// 无目标、无牵引时的闲逛循环：走一段距离、随机停一会儿、随机转向。
+export const MOB_WANDER_DISTANCE_MIN = 80;
+export const MOB_WANDER_DISTANCE_MAX = 220;
+export const MOB_WANDER_PAUSE_MIN = 1.2;
+export const MOB_WANDER_PAUSE_MAX = 3.5;
+export const MOB_WANDER_SPEED_FACTOR = 0.3;
+
 
 // 测试用全图自然刷怪比例：先直接抽取超级/究极，剩余概率沿用原地区规则。
 // 因原地区规则也可能刷出高阶，最终高阶比例可以高于这里的直接抽取比例。
 // 两项取值为 0～1，合计不超过 1；都设为 0 即恢复原来的稀有度分布。
 export const NATURAL_SPAWN_RARITY_CHANCES = Object.freeze({
-  ultra: 0.09, // 究极：20% 直接抽取概率，全图一致。
-  super: 0.06, // 超级：20% 直接抽取概率，全图一致。
+  ultra: 0.1, // 究极：20% 直接抽取概率，全图一致。
+  super: 0.1, // 超级：20% 直接抽取概率，全图一致。
 });
 
 // 每阶稀有度的怪物表。所有 mob 的基础 hp/damage 统一为1，

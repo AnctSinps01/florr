@@ -90,12 +90,28 @@ test("Eternal receipts belong to the stored target and request material", () => 
   assert.equal(craftResultMatchesRequest({ petal: "basic", rarity: 3 }, ordinary), true);
 });
 
-test("failed Eternal returns three source cards and bulk Unique consumes only the receipt amount", () => {
+test("failed Eternal returns the actual unconsumed source cards and missing loss stays unknown", () => {
   const material = { type: "basic", rarity: 7, count: 5 };
-  assert.deepEqual(craftMaterialRemaining(material, { rarity: 9, success: false, consumed: 2 }),
-    { consumed: 2, remaining: 3 });
-  assert.deepEqual(craftMaterialRemaining(material, { rarity: 9, success: false }),
-    { consumed: 2, remaining: 3 });
+  for (const consumed of [1, 2, 3, 4]) {
+    assert.deepEqual(craftMaterialRemaining(material, { rarity: 9, success: false, consumed }),
+      { consumed, remaining: 5 - consumed });
+    assert.deepEqual(craftMaterialRemaining(material,
+      { rarity: 9, all: true, successes: 0, failures: 1, consumed }),
+      { consumed, remaining: 5 - consumed });
+  }
+  assert.equal(craftMaterialRemaining(material, { rarity: 9, success: false }), null);
+  assert.equal(craftMaterialRemaining({ ...material, count: 19 },
+    { rarity: 9, all: true, attempts: 3, successes: 2, failures: 1 }), null);
+  assert.equal(craftMaterialRemaining({ ...material, count: 19 },
+    { rarity: 9, success: true, all: true, attempts: 3, successes: 2 }), null);
+  assert.deepEqual(craftMaterialRemaining(material, { rarity: 9, success: true }),
+    { consumed: 5, remaining: 0 });
+  assert.deepEqual(craftMaterialRemaining({ ...material, count: 19 },
+    { rarity: 9, all: true, attempts: 2, successes: 2, failures: 0 }),
+    { consumed: 10, remaining: 9 });
+  assert.deepEqual(craftMaterialRemaining({ ...material, count: 19 },
+    { rarity: 9, all: true, attempts: 3, successes: 2, failures: 1, consumed: 14 }),
+    { consumed: 14, remaining: 5 });
   assert.deepEqual(craftMaterialRemaining({ ...material, count: 19 },
     { rarity: 8, success: true, all: true, attempts: 1, successes: 1, failures: 0, consumed: 5 }),
     { consumed: 5, remaining: 14 });

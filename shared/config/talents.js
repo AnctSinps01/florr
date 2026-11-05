@@ -52,6 +52,16 @@ export const TALENT_NODES = [
     x: (index + 1) * 140,
     y: 380,
   })),
+  ...[1, 2].map((duplicateBonus, index) => ({
+    id: `duplicate${index + 1}`,
+    parent: index === 0 ? "root" : `duplicate${index}`,
+    label: `Duplicate · 多主体花瓣 +${duplicateBonus} 主体`,
+    short: `复制+${duplicateBonus}`,
+    cost: 2,
+    duplicateBonus,
+    x: (index + 1) * 140,
+    y: 480,
+  })),
 ];
 
 const talentPoints = (level) =>
@@ -90,6 +100,7 @@ export function talentState(profile) {
     reloadBonus: best("reloadBonus"),
     rangeBonus: best("rangeBonus"),
     petalHealthBonus: best("petalHealthBonus"),
+    duplicateBonus: best("duplicateBonus"),
   };
 }
 

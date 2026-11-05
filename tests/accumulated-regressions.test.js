@@ -73,9 +73,9 @@ test("bulk crafting consumes all eligible free copies while preserving both equi
     assert.equal(world.craft(p, { petal: "basic", rarity: 1, all: true }), undefined);
     const result = events.find(event => event.type === "craft");
     assert.equal(result.all, true);
-    assert.equal(result.attempts, success ? 3 : 7);
-    assert.equal(result.consumed, success ? 15 : 14);
-    assert.equal(world.available(p, "basic", 1), success ? 3 : 4);
+    assert.equal(result.attempts, success ? 3 : 4);
+    assert.equal(result.consumed, success ? 15 : 16);
+    assert.equal(world.available(p, "basic", 1), success ? 3 : 2);
     assert.deepEqual([p.profile.loadout, p.profile.reserve], banks);
     assert.equal(p.profile.inventory["basic:2"] || 0, success ? 3 : 0);
   }

@@ -2,7 +2,7 @@ import { PETALS, MOBS, RARITIES, petalStats } from "/shared/catalog.js";
 import { rarityStatIndex } from "/shared/rarities.js";
 import { compactStat } from "/shared/format.js";
 import { talentState } from "/shared/talents.js";
-import { resolveBodyCount } from "/shared/presentation/multi-body.js";
+import { resolvePetalBodyCount } from "/shared/presentation/multi-body.js";
 import { gameFont, paintText } from "./typography.js";
 import { PETAL_TOOLTIP } from "./ui-config.js";
 
@@ -36,15 +36,20 @@ export function drawPetalTooltip(ctx, {
   const talents = talentState(profile),
     reload = stats.reload * (1 - talents.reloadBonus),
     hp = stats.hp * (1 + talents.petalHealthBonus);
-  const egg = PETALS[petal.type].egg;
+  const egg = PETALS[petal.type].egg,
+    bodyCount = resolvePetalBodyCount(stats, petal, talents);
   const rows = [
-    ["伤害", compactStat(stats.damage)],
-    ["耐久", compactStat(hp)],
+    [!egg && bodyCount > 1 ? "每主体伤害" : "伤害", compactStat(stats.damage)],
+    [!egg && bodyCount > 1 ? "每主体耐久" : "耐久", compactStat(hp)],
     ["再生时间", `${compactStat(reload)} 秒`],
   ];
   if (egg) {
-    rows.push(["虫卵", `${resolveBodyCount(stats, petal)} 枚 · 每枚独立耐久`]);
+    rows.push(["虫卵", `${bodyCount} 枚 · 每枚独立耐久`]);
     rows.push(["孵化", `${RARITIES[Math.max(0, rarityStatIndex(rarity) - 1)].zh} ${MOBS[egg.mob]?.zh || egg.mob}`]);
+  }
+  if (!egg && bodyCount > 1) {
+    rows.push(["主体", `${bodyCount} 枚 · 每枚独立耐久`]);
+    rows.push(["总伤害", compactStat(stats.damage * bodyCount)]);
   }
   if (stats.heal) rows.push(["治疗", `${compactStat(stats.heal)} / 秒`]);
   if (stats.bonusHp) rows.push(["最大生命加成", `+${compactStat(stats.bonusHp)}`]);

@@ -46,8 +46,8 @@ export const definition = {
   name: "Crab",
   zh: "螃蟹",
   color: "#da8668",
-  hp: 1,
-  damage: 1,
+  hp: 0.75,
+  damage: 2.5,
   xp: 1,
   drops: ["shell", "claw", "sand"],
 };

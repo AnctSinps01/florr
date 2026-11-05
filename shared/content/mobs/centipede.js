@@ -34,7 +34,7 @@ export const definition = {
   name: "Centipede",
   zh: "蜈蚣",
   color: "#b77b58",
-  hp: 0.25,
+  hp: 0.5,
   damage: 1,
   xp: 1,
   drops: ["fang", "iris", "pincer"],

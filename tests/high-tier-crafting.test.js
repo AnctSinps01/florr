@@ -250,7 +250,7 @@ test("Unique protects for 24h, transfers to the first valid claimant, clears the
     (sum, player) => sum + (player.profile.inventory[uniqueKey] || 0), 0), 1);
 });
 
-test("Eternal uses the Ultra-to-Super 10% boundary, consumes 5 or 2, batches leftovers and rejects both terminal tiers", async t => {
+test("Eternal uses the Ultra-to-Super 10% boundary, draws failure losses independently and batches actual leftovers", async t => {
   const { app, url, rng } = await fixture(t);
   const client = await connect(t, url, "永恒测试");
   const player = seed(app, client, 5);
@@ -275,30 +275,31 @@ test("Eternal uses the Ultra-to-Super 10% boundary, consumes 5 or 2, batches lef
   assert.equal(rng.calls - before, 1, "receipt replay cannot roll or consume again");
 
   seed(app, client, 5);
-  rng.rolls.push(0.1);
+  rng.rolls.push(0.1, 0.25);
   before = rng.calls;
   const failure = await client.command(craft("eternal-failure", ETERNAL_RARITY));
   assertCraft(failure, { targetRarity: ETERNAL_RARITY, successes: 0, consumed: 2 });
-  assert.equal(rng.calls - before, 1);
+  assert.equal(rng.calls - before, 2);
+  assert.equal(rng.rolls.length, 0);
   assert.equal(failure.profile.inventory[superKey], 3, "failed five-card preview returns three materials");
   assert.equal(failure.profile.inventory[eternalKey], 1);
   assert.equal(failure.profile.inventory[uniqueKey] || 0, 0);
 
-  // 14 -> success leaves 9 -> failure leaves 7 -> success leaves 2; then stop.
+  // 14 -> success leaves 9 -> failure loses four, leaving 5 -> success leaves zero.
   seed(app, client, 14);
-  rng.rolls.push(0, 0.9, 0.05);
+  rng.rolls.push(0, 0.9, 0.75, 0.05);
   before = rng.calls;
   const batchRequest = craft("eternal-all", ETERNAL_RARITY, true);
   const batch = await client.command(batchRequest);
-  assertCraft(batch, { targetRarity: ETERNAL_RARITY, all: true, attempts: 3, successes: 2, consumed: 12 });
-  assert.equal(rng.calls - before, 3);
+  assertCraft(batch, { targetRarity: ETERNAL_RARITY, all: true, attempts: 3, successes: 2, consumed: 14 });
+  assert.equal(rng.calls - before, 4);
   assert.equal(rng.rolls.length, 0);
-  assert.equal(batch.profile.inventory[superKey], 2);
+  assert.equal(batch.profile.inventory[superKey] || 0, 0);
   assert.equal(batch.profile.inventory[eternalKey], 3);
   assert.equal(batch.profile.inventory[uniqueKey] || 0, 0);
   const batchReplay = await client.command(batchRequest);
   assert.deepEqual(batchReplay.profile, batch.profile);
-  assert.equal(rng.calls - before, 3);
+  assert.equal(rng.calls - before, 4);
 
   // Eternal has five materials; Unique keeps its legal one-card ownership limit.
   // Recipe assertions establish that neither tier has an outgoing craft path.

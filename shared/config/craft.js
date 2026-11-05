@@ -4,6 +4,8 @@ import { SUPER_RARITY, UNIQUE_RARITY, ETERNAL_RARITY } from "./rarities.js";
 const LEGACY_CRAFT_CHANCE = [1, 0.8, 0.6, 0.4, 0.25, 0.15, 0.1];
 export const CRAFT_CHANCE = Object.freeze([...LEGACY_CRAFT_CHANCE, LEGACY_CRAFT_CHANCE[6]]);
 export const UNIQUE_PROTECTION_MS = 24 * 60 * 60 * 1000;
+// 每次失败独立等概率抽取一项；成功仍消耗5张。
+export const CRAFT_FAILURE_COSTS = Object.freeze([1, 2, 3, 4]);
 
 export function getCraftRecipe(rarity, targetRarity) {
   if (!Number.isInteger(rarity) || rarity < 0 || rarity > SUPER_RARITY) return null;

@@ -197,7 +197,9 @@ try {
     assert.equal(result.petal, "iris");
     assert.equal(result.rarity, 1);
     assert.equal(result.attempts, 1);
-    assert.equal(result.consumed, result.successes * 5 + result.failures * 2);
+    assert.ok(Number.isInteger(result.consumed));
+    assert.ok(result.consumed >= result.successes * 5 + result.failures);
+    assert.ok(result.consumed <= result.successes * 5 + result.failures * 4);
     assert.equal(p.profile.inventory["iris:0"], beforeCraft.inventory["iris:0"] - result.consumed);
     assert.equal(p.profile.inventory["iris:1"], beforeCraft.inventory["iris:1"] + result.successes);
     assert.deepEqual(p.profile.loadout, beforeCraft.loadout);

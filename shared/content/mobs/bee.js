@@ -52,8 +52,8 @@ export const definition = {
   name: "Bee",
   zh: "蜜蜂",
   color: "#f6cd55",
-  hp: 0.5,
-  damage: 2,
+  hp: 0.35,
+  damage: 5,
   xp: 1,
   drops: ["stinger", "light"],
 };
